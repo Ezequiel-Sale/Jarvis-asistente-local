@@ -6,7 +6,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.content.res.ColorStateList
+import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -31,15 +34,7 @@ class SettingsActivity : JarvisActivity() {
             setBackgroundColor(getColor(R.color.bg))
             fitsSystemWindows = true
         }
-        root.addView(LinearLayout(this).apply {
-            setBackgroundColor(getColor(R.color.panel))
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            addView(TextView(this@SettingsActivity).apply {
-                text = "⚙  Ajustes"
-                setTextColor(getColor(R.color.cyan))
-                textSize = 19f
-            })
-        })
+        root.addView(header("Ajustes"))
         list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(16))
@@ -48,12 +43,13 @@ class SettingsActivity : JarvisActivity() {
         root.addView(Tabs.bar(this, "settings"))
         setContentView(root)
 
-        val voice = section("VOZ")
+        // Agrupados en secciones plegables (diseño «Jarvis móvil futurista»): se abre una a la vez.
+        val voice = section("VOZ Y AVISOS", "Respuestas habladas, notificaciones, auriculares", open = true)
         toggle(voice, "Leer las respuestas en voz alta", "Con la misma voz de Piper que la PC.", "leer", false) { on ->
             if (!on) Speaker.stop()
         }
 
-        val notices = section("AVISOS")
+        val notices = voice
         toggle(notices, "Avisar con la app cerrada",
             "Respuestas, recordatorios, alertas del equipo y confirmaciones como notificación.", "avisos", true) { on ->
             if (on) JarvisService.start(this) else JarvisService.stop(this)
@@ -64,7 +60,7 @@ class SettingsActivity : JarvisActivity() {
             JarvisService.start(this)
         }
 
-        val security = section("SEGURIDAD")
+        val security = section("SEGURIDAD", "Huella al abrir y en acciones de riesgo alto")
         lockSwitch = toggle(security, "Pedir huella al abrir",
             "También al volver tras 2 minutos fuera. Las acciones de riesgo alto siempre la piden.",
             "huella", true, save = false) { on ->
@@ -73,10 +69,10 @@ class SettingsActivity : JarvisActivity() {
                 onFail = { lockSwitch.isChecked = !on })
         }
 
-        val wake = section("ENCENDER LA PC")
+        val wake = section("ENCENDER LA PC", "Wake-on-LAN, solo en casa")
         wakeInfo = info("")
         wake.addView(wakeInfo)
-        wake.addView(action("⚡  Encender la PC", R.color.cyan) {
+        wake.addView(action("Encender la PC", R.color.cyan) {
             thread {
                 val message = Wake.send(this)
                 ui.post { toast(message) }
@@ -90,13 +86,7 @@ class SettingsActivity : JarvisActivity() {
             }
         }
 
-        val app = section("APP")
-        app.addView(info("Versión ${version()}  ·  PC ${prefs.getString("base", "")}"))
-        app.addView(action("Buscar actualización", R.color.cyan) {
-            jarvisApi()?.let { Updater(this, it).check(manual = true) }
-        })
-
-        val actions = section("JARVIS")
+        val actions = section("JARVIS", "Tareas en curso y actualizaciones")
         actions.addView(action("Cancelar lo que está haciendo", R.color.violet) {
             val client = jarvisApi() ?: return@action
             thread {
@@ -109,12 +99,24 @@ class SettingsActivity : JarvisActivity() {
                 ui.post { toast(error ?: "Le pedí a Jarvis que cancele.") }
             }
         })
-        actions.addView(action("Desvincular este celular", R.color.error) {
+        actions.addView(action("Buscar actualización", R.color.cyan, primary = false) {
+            jarvisApi()?.let { Updater(this, it).check(manual = true) }
+        })
+
+        // Fuera de las secciones: lo destructivo, en rojo, y la versión.
+        list.addView(action("Desvincular este celular", R.color.error, primary = false) {
             AlertDialog.Builder(this)
                 .setMessage("¿Desvincular este celular? Para volver a usarlo tendrás que vincularlo con un código nuevo.")
                 .setPositiveButton("Desvincular") { _, _ -> unpair() }
                 .setNegativeButton("Cancelar", null)
                 .show()
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(6) })
+        list.addView(TextView(this).apply {
+            text = "Versión ${version()}  ·  PC ${prefs.getString("base", "")}"
+            setTextColor(getColor(R.color.muted))
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
         })
     }
 
@@ -135,15 +137,58 @@ class SettingsActivity : JarvisActivity() {
         }
     }
 
-    private fun section(name: String): LinearLayout {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(getColor(R.color.panel), getColor(R.color.border))
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+    /** Secciones abiertas o cerradas: al abrir una se cierran las otras. */
+    private val sections = mutableListOf<(Boolean) -> Unit>()
+
+    /**
+     * Sección plegable: cabecera (sigla, título, resumen, flecha) y, debajo, el cuerpo que devuelve,
+     * donde van los ajustes. El borde se enciende cuando está abierta.
+     */
+    private fun section(name: String, summary: String, open: Boolean = false): LinearLayout {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(62)
+            setPadding(dp(14), dp(8), dp(12), dp(8))
+            isClickable = true
+            background = RippleDrawable(ColorStateList.valueOf(getColor(R.color.hover)), null, null)
         }
-        box.addView(monoLabel(name, getColor(R.color.muted)).apply { setPadding(0, 0, 0, dp(6)) })
-        list.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-        return box
+        val badge = monoLabel(name.filter { it.isLetter() }.take(2), getColor(R.color.muted), 12f).apply {
+            gravity = Gravity.CENTER
+            letterSpacing = 0.04f
+        }
+        head.addView(badge, LinearLayout.LayoutParams(dp(38), dp(38)))
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
+        texts.addView(monoLabel(name, getColor(R.color.text), 14f).apply { letterSpacing = 0.12f })
+        texts.addView(TextView(this).apply { text = summary; setTextColor(getColor(R.color.muted)); textSize = 12f })
+        head.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+        val arrow = icon(R.drawable.ic_chevron, getColor(R.color.muted), 18)
+        head.addView(arrow)
+        box.addView(head)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, dp(14), dp(12))
+        }
+        box.addView(body)
+
+        fun paint(expanded: Boolean) {
+            body.visibility = if (expanded) View.VISIBLE else View.GONE
+            arrow.rotation = if (expanded) 180f else 0f
+            box.background = rounded(getColor(R.color.panel), getColor(if (expanded) R.color.border_strong else R.color.border))
+            badge.background = rounded(getColor(if (expanded) R.color.cyan_dark else R.color.panel_light),
+                getColor(if (expanded) R.color.cyan else R.color.border))
+            badge.setTextColor(getColor(if (expanded) R.color.accent_light else R.color.muted))
+        }
+        sections.add(::paint)
+        head.setOnClickListener {
+            val expand = body.visibility != View.VISIBLE
+            sections.forEach { it(false) }
+            paint(expand)
+        }
+        paint(open)
+        list.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        return body
     }
 
     private fun toggle(
@@ -153,7 +198,7 @@ class SettingsActivity : JarvisActivity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6), 0, dp(6))
+            setPadding(0, dp(10), 0, dp(10))
         }
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(TextView(this).apply { text = title; setTextColor(getColor(R.color.text)); textSize = 15f })
@@ -161,7 +206,9 @@ class SettingsActivity : JarvisActivity() {
         row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
         val switch = Switch(this).apply {
             isChecked = prefs.getBoolean(key, default)
-            thumbTintList = getColorStateList(R.color.cyan)
+            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            thumbTintList = ColorStateList(states, intArrayOf(getColor(R.color.cyan), getColor(R.color.muted)))
+            trackTintList = ColorStateList(states, intArrayOf(getColor(R.color.cyan_dark), getColor(R.color.border)))
             setOnCheckedChangeListener { button, on ->
                 if (!button.isPressed) return@setOnCheckedChangeListener  // cambios hechos por código
                 if (save) prefs.edit().putBoolean(key, on).apply()
@@ -180,11 +227,11 @@ class SettingsActivity : JarvisActivity() {
         setPadding(0, 0, 0, dp(6))
     }
 
-    private fun action(text: String, color: Int, onClick: () -> Unit): Button = Button(this).apply {
+    private fun action(text: String, color: Int, primary: Boolean = true, onClick: () -> Unit): Button = Button(this).apply {
         this.text = text
-        setTextColor(getColor(if (color == R.color.cyan) R.color.bg else R.color.text))
-        backgroundTintList = getColorStateList(color)
+        neon(primary, color)
         setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
     }
 
     private fun version(): String {

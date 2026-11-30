@@ -81,7 +81,9 @@ class MainActivity : Activity() {
         pair = findViewById(R.id.pair)
         setupError = findViewById(R.id.setup_error)
 
-        findViewById<Button>(R.id.send).setOnClickListener { sendText() }
+        findViewById<Button>(R.id.send).apply { iconButton(R.drawable.ic_send, primary = true) }.setOnClickListener { sendText() }
+        mic.iconButton(R.drawable.ic_mic)
+        pair.neon()
         mic.setOnClickListener { toggleMic() }
         pair.setOnClickListener { doPair() }
         findViewById<View>(R.id.menu).setOnClickListener {
@@ -171,7 +173,7 @@ class MainActivity : Activity() {
         generation++
         recorder?.stop()
         recorder = null
-        mic.text = "🎙"
+        mic.iconButton(R.drawable.ic_mic)
     }
 
     override fun onDestroy() {
@@ -317,7 +319,7 @@ class MainActivity : Activity() {
 
     private fun render(events: JSONArray, pending: String?, initial: Boolean) {
         if (initial && events.length() == 0) {
-            addNotice("Conectado con Jarvis. Escribe una orden o pulsa 🎙 para hablar.")
+            addNotice("Conectado con Jarvis. Escribe una orden o pulsa el micrófono para hablar.")
         }
         for (i in 0 until events.length()) {
             val event = events.getJSONObject(i)
@@ -360,9 +362,16 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun rounded(color: Int, stroke: Int? = null): GradientDrawable = GradientDrawable().apply {
+    /** Burbuja del chat: esquina recta del lado de quien habla (diseño «Jarvis móvil futurista»). */
+    private fun rounded(color: Int, stroke: Int? = null, user: Boolean? = null): GradientDrawable = GradientDrawable().apply {
         setColor(color)
-        cornerRadius = dp(14).toFloat()
+        val r = dp(16).toFloat()
+        val s = dp(4).toFloat()
+        cornerRadii = when (user) {
+            true -> floatArrayOf(r, r, s, s, r, r, r, r)
+            false -> floatArrayOf(s, s, r, r, r, r, r, r)
+            null -> FloatArray(8) { dp(14).toFloat() }
+        }
         if (stroke != null) setStroke(dp(1), stroke)
     }
 
@@ -370,7 +379,8 @@ class MainActivity : Activity() {
         this.text = text
         setTextColor(color)
         textSize = 10f
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        typeface = headingFont()
+        letterSpacing = 0.16f
     }
 
     /** Respuesta que Jarvis está escribiendo: una burbuja que se actualiza; vacía = quitarla. */
@@ -401,7 +411,8 @@ class MainActivity : Activity() {
     private fun addBubble(text: String, user: Boolean, ts: Long = 0L): LinearLayout {
         val bubble = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(getColor(if (user) R.color.cyan_dark else R.color.panel_light))
+            background = rounded(getColor(if (user) R.color.cyan_dark else R.color.panel_light),
+                getColor(if (user) R.color.border_strong else R.color.border), user)
             setPadding(dp(14), dp(9), dp(14), dp(10))
         }
         // Cabecera «TÚ   12/11 14:22»: queda como hijo 0 (showLive lee el texto en el hijo 1).
@@ -446,10 +457,12 @@ class MainActivity : Activity() {
         val qid = event.optString("qid")
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(getColor(R.color.panel), getColor(R.color.cyan))
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            val high = event.optBoolean("high")
+            background = rounded(getColor(R.color.panel), getColor(if (high) R.color.violet else R.color.cyan))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
         }
-        card.addView(label("JARVIS PREGUNTA", getColor(R.color.cyan)))
+        card.addView(label(if (event.optBoolean("high")) "JARVIS PREGUNTA · RIESGO ALTO" else "JARVIS PREGUNTA",
+            getColor(if (event.optBoolean("high")) R.color.violet_light else R.color.cyan)))
         card.addView(TextView(this).apply {
             text = event.optString("text")
             setTextColor(getColor(R.color.text))
@@ -495,14 +508,12 @@ class MainActivity : Activity() {
 
         val yes = Button(this).apply {
             text = (if (event.optBoolean("high")) "🔒 " else "") + event.optString("yes", "SÍ")
-            setTextColor(getColor(R.color.bg))
-            backgroundTintList = getColorStateList(R.color.cyan)
+            neon()
             setOnClickListener { answer(true) }
         }
         val no = Button(this).apply {
             text = event.optString("no", "NO")
-            setTextColor(getColor(R.color.text))
-            backgroundTintList = getColorStateList(R.color.panel_light)
+            neon(primary = false)
             setOnClickListener { answer(false) }
         }
         finishQuestion(event, pending, qid, card, buttons, result, yes, no)
@@ -574,7 +585,7 @@ class MainActivity : Activity() {
         val current = recorder
         if (current != null) {
             recorder = null
-            mic.text = "🎙"
+            mic.iconButton(R.drawable.ic_mic)
             val wav = current.stop()
             refreshStatus()
             val client = api()
@@ -602,7 +613,7 @@ class MainActivity : Activity() {
             return
         }
         recorder = fresh
-        mic.text = "■"
+        mic.iconButton(R.drawable.ic_stop, active = true)
         refreshStatus()
     }
 

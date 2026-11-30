@@ -171,5 +171,22 @@ async function escuchar() {
 chrome.alarms.create("jarvis", {periodInMinutes: 0.5});
 chrome.alarms.onAlarm.addListener(() => escuchar());
 chrome.runtime.onStartup.addListener(() => escuchar());
-chrome.runtime.onInstalled.addListener(() => escuchar());
+chrome.runtime.onInstalled.addListener(() => {
+  escuchar();
+  inyectarSaltar();
+});
 escuchar();
+
+// Al instalar o recargar la extensión, el content script del manifiesto solo llega a las páginas
+// que se cargan después: se inyecta saltar.js en las pestañas ya abiertas de esos sitios
+// (2026-11-28: Twitch seguía con el error de red y el botón sin pulsar). saltar.js evita duplicarse.
+async function inyectarSaltar() {
+  const sitios = chrome.runtime.getManifest().content_scripts?.[0]?.matches || [];
+  for (const tab of await chrome.tabs.query({url: sitios})) {
+    try {
+      await chrome.scripting.executeScript({target: {tabId: tab.id, allFrames: true}, files: ["saltar.js"]});
+    } catch (e) {
+      // pestaña descartada o sin permiso: se cubrirá cuando la página se vuelva a cargar
+    }
+  }
+}

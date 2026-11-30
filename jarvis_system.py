@@ -488,7 +488,11 @@ def localizar_ejecutable_juego(nombre: str) -> tuple[str, Path]:
 
 def _ejecutable_con_cache(carpeta: Path) -> Path:
     """El .exe de la lista de juegos guardada (``juegos_cache.json``) si la carpeta no cambió y sigue
-    ahí; si no, se busca como siempre (2026-11-23: «abrí Hookshot» recorría la carpeta cada vez)."""
+    ahí; si no, se busca como siempre (2026-11-23: «abrí Hookshot» recorría la carpeta cada vez).
+    El que eligió el usuario va antes que todo."""
+    elegido = ejecutable_elegido(carpeta)
+    if elegido is not None:
+        return elegido
     try:
         with _cerrojo_cache_juegos:
             dato = _leer_cache_juegos().get("carpetas", {}).get(str(carpeta).lower())
@@ -537,6 +541,10 @@ def _juego_que_suena_parecido(nombre: str) -> Path | None:
 
 
 def iniciar_ejecutable_juego(executable: Path) -> None:
+    if os.name == "nt" and executable.suffix.lower() != ".exe":
+        # Elegido por el usuario (.bat, .lnk, .url…): como con doble clic, con el programa asociado.
+        os.startfile(str(executable), cwd=str(executable.parent))
+        return
     try:
         subprocess.Popen(
             [str(executable)],
@@ -797,6 +805,72 @@ def _ordenar_juegos(juegos: list[JuegoEncontrado]) -> list[JuegoEncontrado]:
     return sorted(juegos, key=lambda j: (j.ejecutable is None, j.nombre.casefold()))
 
 
+# --- Ejecutable elegido por el usuario (2026-11-30) ---
+# Va aparte de la caché (``juegos_ejecutables.json``: {carpeta: .exe}) y se aplica al final, así sobrevive a
+# ⟳ ACTUALIZAR y volver al automático no obliga a recorrer la carpeta. Si ese .exe ya no existe, no se usa.
+_cerrojo_ejecutables = threading.Lock()
+
+
+def ruta_ejecutables_juegos() -> Path:
+    import jarvis_core
+
+    return Path(jarvis_core.APP_DIR) / "juegos_ejecutables.json"
+
+
+def _leer_ejecutables_juegos() -> dict[str, str]:
+    try:
+        datos = json.loads(ruta_ejecutables_juegos().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(datos, dict):
+        return {}
+    return {k: v for k, v in datos.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def ejecutable_elegido(carpeta: Path, elegidos: dict[str, str] | None = None) -> Path | None:
+    """El .exe que eligió el usuario para esa carpeta de juego, si sigue existiendo."""
+    if elegidos is None:
+        with _cerrojo_ejecutables:
+            elegidos = _leer_ejecutables_juegos()
+    ruta = elegidos.get(str(carpeta).lower())
+    if not ruta:
+        return None
+    try:
+        return Path(ruta) if Path(ruta).is_file() else None
+    except OSError:
+        return None
+
+
+def elegir_ejecutable(carpeta: Path, ejecutable: Path | None) -> None:
+    """Fija el archivo que abre un juego (cualquiera: .exe, .bat, acceso directo…); ``None`` vuelve al automático."""
+    if ejecutable is not None:
+        ejecutable = Path(ejecutable)
+        if not ejecutable.is_file():
+            raise FileNotFoundError(f"No existe «{ejecutable}».")
+    with _cerrojo_ejecutables:
+        elegidos = _leer_ejecutables_juegos()
+        if ejecutable is None:
+            elegidos.pop(str(carpeta).lower(), None)
+        else:
+            elegidos[str(carpeta).lower()] = str(ejecutable)
+        destino = ruta_ejecutables_juegos()
+        temporal = destino.with_suffix(".tmp")
+        temporal.write_text(json.dumps(elegidos, ensure_ascii=False, indent=1), encoding="utf-8")
+        temporal.replace(destino)
+
+
+def _con_ejecutables_elegidos(juegos: list[JuegoEncontrado]) -> list[JuegoEncontrado]:
+    with _cerrojo_ejecutables:
+        elegidos = _leer_ejecutables_juegos()
+    if not elegidos:
+        return juegos
+    resultado = []
+    for juego in juegos:
+        elegido = ejecutable_elegido(juego.carpeta, elegidos)
+        resultado.append(juego if elegido is None else JuegoEncontrado(juego.nombre, juego.carpeta, elegido))
+    return resultado
+
+
 # --- Caché de la lista de juegos (2026-11-23, pedido del usuario: tardaba al arrancar Jarvis) ---
 # Elegir el .exe recorre toda la carpeta de cada juego (``os.walk``); con los discos fríos al
 # encender la PC eso tarda. Se guarda lo encontrado por carpeta con la fecha de modificación
@@ -859,7 +933,7 @@ def juegos_guardados() -> list[JuegoEncontrado] | None:
         carpeta = Path(dato["carpeta"])
         ejecutable = Path(dato["ejecutable"]) if dato.get("ejecutable") else None
         juegos.append(JuegoEncontrado(carpeta.name, carpeta, ejecutable, dato.get("problema")))
-    return _ordenar_juegos(juegos) if juegos else None
+    return _ordenar_juegos(_con_ejecutables_elegidos(juegos)) if juegos else None
 
 
 def listar_juegos(raices: list[Path] | None = None, *, usar_cache: bool = True,
@@ -901,4 +975,4 @@ def listar_juegos(raices: list[Path] | None = None, *, usar_cache: bool = True,
             _guardar_cache_juegos(entradas, orden)
         logging.info("Lista de juegos: %d (%d desde la caché, %d recorridos) en %.1f s.", len(juegos),
                      len(juegos) - len(pendientes), len(pendientes), time.monotonic() - inicio)
-    return _ordenar_juegos(juegos)
+    return _ordenar_juegos(_con_ejecutables_elegidos(juegos))

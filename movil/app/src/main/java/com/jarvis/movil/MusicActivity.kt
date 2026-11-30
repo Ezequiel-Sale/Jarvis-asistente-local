@@ -79,10 +79,12 @@ class MusicActivity : JarvisActivity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(10), 0, 0)
         }
-        controls.addView(control("⏮") { media("media_control", JSONObject().put("action", "previous")) })
-        playPause = control("⏯") { media("media_control", JSONObject().put("action", "toggle")) }
+        controls.addView(control(R.drawable.ic_prev, "Anterior") { media("media_control", JSONObject().put("action", "previous")) })
+        playPause = control(R.drawable.ic_play_pause, "Reproducir o pausar", main = true) {
+            media("media_control", JSONObject().put("action", "toggle"))
+        }
         controls.addView(playPause)
-        controls.addView(control("⏭") { media("media_control", JSONObject().put("action", "next")) })
+        controls.addView(control(R.drawable.ic_next, "Siguiente") { media("media_control", JSONObject().put("action", "next")) })
         card.addView(controls)
 
         // Volumen general y salida.
@@ -99,15 +101,7 @@ class MusicActivity : JarvisActivity() {
         list.addView(status)
     }
 
-    private fun header(): View = LinearLayout(this).apply {
-        setBackgroundColor(getColor(R.color.panel))
-        setPadding(dp(16), dp(12), dp(16), dp(12))
-        addView(TextView(this@MusicActivity).apply {
-            text = "🎵  Música"
-            setTextColor(getColor(R.color.cyan))
-            textSize = 19f
-        })
-    }
+    private fun header(): View = header("Música")
 
     private fun panel(parent: LinearLayout, name: String): LinearLayout {
         val box = LinearLayout(this).apply {
@@ -120,13 +114,19 @@ class MusicActivity : JarvisActivity() {
         return box
     }
 
-    private fun control(text: String, action: () -> Unit): Button = Button(this).apply {
-        this.text = text
-        textSize = 22f
-        setTextColor(getColor(R.color.bg))
-        backgroundTintList = getColorStateList(R.color.cyan)
+    /** Botón redondo: ``main`` (reproducir) grande, relleno y con brillo; los otros, con contorno. */
+    private fun control(icon: Int, description: String, main: Boolean = false, action: () -> Unit): Button = Button(this).apply {
+        text = ""
+        contentDescription = description
+        stateListAnimator = null
+        backgroundTintList = null
+        background = if (main) touchable(getColor(R.color.cyan), radius = -1)
+        else touchable(getColor(R.color.panel), getColor(R.color.border_strong), radius = -1)
+        if (main) elevation = dp(6).toFloat()
+        centerIcon(icon, getColor(if (main) R.color.bg else R.color.text), if (main) 28 else 22)
         setOnClickListener { action() }
-        layoutParams = LinearLayout.LayoutParams(dp(72), dp(56)).apply { marginStart = dp(6); marginEnd = dp(6) }
+        val size = dp(if (main) 72 else 52)
+        layoutParams = LinearLayout.LayoutParams(size, size).apply { marginStart = dp(11); marginEnd = dp(11) }
     }
 
     private fun slider(onChange: (Int) -> Unit): SeekBar = SeekBar(this).apply {
@@ -179,7 +179,8 @@ class MusicActivity : JarvisActivity() {
             artist.text = playing.optString("artist")
             val state = playing.optString("state")
             source.text = "${playing.optString("app").uppercase()} · ${state.uppercase()}"
-            playPause.text = if (state == "reproduciendo") "⏸" else "▶"
+            playPause.centerIcon(if (state == "reproduciendo") R.drawable.ic_pause else R.drawable.ic_play,
+                getColor(R.color.bg), 28)
             val key = playing.optString("app") + "|" + playing.optString("title")
             if (key != coverKey) {
                 coverKey = key
@@ -203,9 +204,15 @@ class MusicActivity : JarvisActivity() {
             val device = item.optString("device")
             val selected = device == current
             outputs.addView(Button(this).apply {
-                text = (if (device == "headphones") "🎧 " else "🔊 ") + item.optString("name")
-                setTextColor(getColor(if (selected) R.color.bg else R.color.text))
-                backgroundTintList = getColorStateList(if (selected) R.color.cyan else R.color.panel_light)
+                text = item.optString("name")
+                neon(primary = selected)
+                isAllCaps = false
+                setCompoundDrawablesRelativeWithIntrinsicBounds(getDrawable(
+                    if (device == "headphones") R.drawable.ic_headphones else R.drawable.ic_volume)!!.mutate().apply {
+                    setTint(getColor(if (selected) R.color.bg else R.color.accent_light))
+                    setBounds(0, 0, dp(20), dp(20))
+                }, null, null, null)
+                compoundDrawablePadding = dp(8)
                 setOnClickListener { if (!selected) media("set_output_device", JSONObject().put("device", device)) }
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
         }
@@ -238,9 +245,11 @@ class MusicActivity : JarvisActivity() {
             row.addView(slider { value -> media("set_app_volume", JSONObject().put("app", key).put("percentage", value)) }
                 .apply { progress = app.optInt("volume") }, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(TextView(this).apply {
-                text = if (muted) "🔇" else "🔊"
-                textSize = 20f
-                setPadding(dp(10), dp(4), dp(4), dp(4))
+                contentDescription = if (muted) "Quitar el silencio" else "Silenciar"
+                centerIcon(if (muted) R.drawable.ic_volume_off else R.drawable.ic_volume,
+                    getColor(if (muted) R.color.error else R.color.accent_light))
+                minWidth = dp(44)
+                minHeight = dp(44)
                 setOnClickListener { media("set_app_volume", JSONObject().put("app", key).put("mute", !muted)) }
             })
             apps.addView(row)

@@ -69,6 +69,28 @@ class TkTests(unittest.TestCase):
         _esperar(self.root)
         self.assertFalse(aviso.visible())
 
+    def test_notice_uses_its_own_monitor_dpi(self) -> None:
+        """2026-11-30: con Jarvis en la tele al 300 %, el aviso del monitor al 100 % salía enorme."""
+        def tamano():
+            aviso.ventana.update_idletasks()
+            return aviso.ventana.winfo_reqheight(), int(aviso.ventana.geometry().split("x")[0])
+
+        aviso = f.AvisoFlotante(self.root, Mock())
+        with patch.object(f, "dpi_de_avisos", return_value=96) as dpi, \
+                patch.object(f, "area_de_trabajo", return_value=(0, 0, 1920, 1040)):
+            aviso.pregunta("¿Quisiste decir «continua»?", Mock(), Mock())
+            normal = tamano()
+            self.root.tk.call("tk", "scaling", 288 / 72)  # la ventana de Jarvis pasa a la tele
+            aviso._mostrar(fijo=True)
+            self.assertEqual(tamano(), normal)
+            dpi.return_value = 288  # ahora la tele es la principal: se redibuja solo, ×3
+            aviso._vigilar_monitor()
+            alto, ancho = tamano()
+            self.assertEqual(ancho, f.ANCHO * 3)
+            self.assertGreater(alto, normal[0] * 2.4)
+        self.assertEqual(f.fuente(96, "Segoe UI", 9, "bold"), ("Segoe UI", -12, "bold"))
+        aviso.destruir()
+
     def test_question_stays_until_answered(self) -> None:
         si, no = Mock(), Mock()
         aviso = f.AvisoFlotante(self.root, Mock())

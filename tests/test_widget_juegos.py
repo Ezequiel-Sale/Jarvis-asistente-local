@@ -307,6 +307,8 @@ class EscalaTests(unittest.TestCase):
         self.assertTrue(w.poner_escala(288, 288))  # Tk ya a 288: las fuentes no se agrandan otra vez
         self.assertEqual((w._px(w.ANCHO_TARJETA), w._f(9)), (w.ANCHO_TARJETA * 3, 9))
         self.assertFalse(w.poner_escala(288, 288))
+        w.poner_escala(96, 288)  # Jarvis en la tele y el widget en un monitor al 100 %
+        self.assertEqual((w._px(w.ANCHO_TARJETA), w._f(9)), (w.ANCHO_TARJETA, 3))
         w.poner_escala(96, 96)
         self.assertEqual((w._px(w.ANCHO_TARJETA), w._f(9)), (w.ANCHO_TARJETA, 9))
 

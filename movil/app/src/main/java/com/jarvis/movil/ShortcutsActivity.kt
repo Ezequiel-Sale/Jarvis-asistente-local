@@ -43,19 +43,9 @@ class ShortcutsActivity : JarvisActivity() {
             setBackgroundColor(getColor(R.color.bg))
             fitsSystemWindows = true
         }
-        root.addView(LinearLayout(this).apply {
-            setBackgroundColor(getColor(R.color.panel))
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(10), dp(10), dp(10))
-            addView(TextView(this@ShortcutsActivity).apply {
-                text = "⚡  Atajos"
-                setTextColor(getColor(R.color.cyan))
-                textSize = 19f
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(pill("❔ Comandos", R.color.panel_light, R.color.cyan) {
-                startActivity(Intent(this@ShortcutsActivity, CommandsActivity::class.java))
-            })
-        })
+        root.addView(header("Atajos", pill("Comandos", R.color.panel_light, R.color.cyan) {
+            startActivity(Intent(this@ShortcutsActivity, CommandsActivity::class.java))
+        }))
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(16))
@@ -127,10 +117,16 @@ class ShortcutsActivity : JarvisActivity() {
         text = label
         gravity = Gravity.CENTER
         textSize = 13f
-        typeface = Typeface.DEFAULT_BOLD
+        typeface = headingFont()
+        letterSpacing = 0.08f
         setTextColor(getColor(fg))
         setPadding(dp(12), dp(8), dp(12), dp(8))
-        val fill = GradientDrawable().apply { setColor(getColor(bg)); cornerRadius = dp(10).toFloat() }
+        minHeight = dp(40)
+        val fill = GradientDrawable().apply {
+            setColor(getColor(bg))
+            cornerRadius = dp(10).toFloat()
+            setStroke(dp(1), getColor(if (fg == R.color.cyan) R.color.border_strong else R.color.border))
+        }
         background = RippleDrawable(ColorStateList.valueOf(getColor(R.color.hover)), fill, null)
         isClickable = true
         setOnClickListener {
@@ -162,6 +158,10 @@ class ShortcutsActivity : JarvisActivity() {
             val active = r.optBoolean("active", true)
             val box = card()
             val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            top.addView(View(this).apply {
+                background = rounded(getColor(R.color.cyan_dark))
+                centerIcon(R.drawable.ic_bolt, getColor(if (active) R.color.accent_light else R.color.muted), 20)
+            }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) })
             top.addView(TextView(this).apply {
                 text = r.optString("name")
                 textSize = 16f
@@ -187,7 +187,7 @@ class ShortcutsActivity : JarvisActivity() {
                 setTextColor(getColor(R.color.muted))
                 setPadding(0, dp(4), 0, dp(8))
             })
-            box.addView(pill("▶  Ejecutar", R.color.cyan_dark, R.color.cyan) {
+            box.addView(pill("EJECUTAR", R.color.cyan_dark, R.color.cyan) {
                 send(JSONObject().put("routine", id).put("action", "run"))
             }, LinearLayout.LayoutParams(-2, -2))
             routines.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
@@ -215,12 +215,12 @@ class ShortcutsActivity : JarvisActivity() {
             texts.addView(TextView(this).apply { text = name; textSize = 15f; setTextColor(getColor(R.color.text)) })
             val actions = g.optInt("actions")
             if (actions > 0) texts.addView(TextView(this).apply {
-                text = "⚙ $actions ${if (actions == 1) "acción" else "acciones"} al abrir"
+                text = "$actions ${if (actions == 1) "acción" else "acciones"} al abrir"
                 textSize = 12f
                 setTextColor(getColor(R.color.muted))
             })
             row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(pill("▶  Jugar", R.color.cyan, R.color.bg) { send(JSONObject().put("game", name)) })
+            row.addView(pill("JUGAR", R.color.cyan, R.color.bg) { send(JSONObject().put("game", name)) })
             games.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
         if (shown == 0) games.addView(TextView(this).apply {

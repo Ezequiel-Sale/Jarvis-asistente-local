@@ -28,6 +28,19 @@ class OmitirIntroTests(unittest.TestCase):
                       "Cancelar suscripción"):
             self.assertFalse(omitir.match(texto), texto)
 
+    def test_twitch_refresh_button(self):
+        """2026-11-28: el error de red de Twitch (n.º 2000) se arregla pulsando su botón."""
+        manifiesto = json.loads((RAIZ / "brave_extension" / "manifest.json").read_text("utf-8"))
+        self.assertIn("https://*.twitch.tv/*", manifiesto["content_scripts"][0]["matches"])
+        fuente = (RAIZ / "brave_extension" / "saltar.js").read_text("utf-8")
+        patron = re.search(r"const RECARGAR = /(.+)/i;", fuente).group(1)
+        recargar = re.compile(patron, re.IGNORECASE)
+        for texto in ("Haz clic aquí para actualizar el reproductor", "Click here to refresh the player"):
+            self.assertTrue(recargar.match(texto), texto)
+        for texto in ("Actualizar", "Haz clic aquí para suscribirte", "Recargar página"):
+            self.assertFalse(recargar.match(texto), texto)
+        self.assertIn("ESPERA_RECARGA_MS", fuente)  # no recarga sin parar si el error se repite
+
     def test_does_not_talk_to_any_server(self):
         fuente = (RAIZ / "brave_extension" / "saltar.js").read_text("utf-8")
         for prohibido in ("fetch(", "XMLHttpRequest", "sendMessage", "WebSocket"):

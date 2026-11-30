@@ -90,7 +90,7 @@ def poner_escala(dpi_monitor: float, dpi_tk: float = 96.0) -> bool:
     global _ESCALA, _ESCALA_FUENTE
     dpi_monitor = float(dpi_monitor) if dpi_monitor and dpi_monitor > 0 else 96.0
     dpi_tk = float(dpi_tk) if dpi_tk and dpi_tk > 0 else 96.0
-    nueva = (round(dpi_monitor / 96 * 4) / 4, round(dpi_monitor / dpi_tk * 4) / 4)
+    nueva = (round(dpi_monitor / 96 * 4) / 4, round(dpi_monitor / dpi_tk, 3))
     cambio = nueva != (_ESCALA, _ESCALA_FUENTE)
     _ESCALA, _ESCALA_FUENTE = nueva
     return cambio
@@ -695,11 +695,14 @@ class WidgetJuegos:
                 widget.bind("<Button-3>", lambda e: self._menu_portada(juego, e.x_root, e.y_root))
 
     def _menu_portada(self, juego, x: int, y: int) -> None:
-        """«Cambiar portada»: una imagen de la PC o volver a buscarla en Steam."""
+        """Portada (una imagen de la PC o volver a buscarla en Steam) y ejecutable del juego."""
+        import jarvis_ui_juegos
+
         menu = tk.Menu(self.ventana, tearoff=0, bg=t.PANEL, fg=t.TEXT, activebackground=t.HOVER,
                        activeforeground=t.TEXT)
         menu.add_command(label="Elegir una imagen de la PC…", command=lambda: self._subir_portada(juego.nombre))
         menu.add_command(label="Buscar de nuevo en Steam", command=lambda: self._buscar_de_nuevo(juego))
+        jarvis_ui_juegos.agregar_al_menu(menu, self.app, juego, padre=self.ventana, avisar=self._avisar)
         self.menu_portada = menu
         try:
             menu.tk_popup(x, y)

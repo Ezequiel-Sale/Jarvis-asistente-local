@@ -4,8 +4,8 @@ Juegos de Jarvis»).
 Cada juego es una tarjeta chica (portada de ``ANCHO_TARJETA``×``ALTO_PORTADA``, nombre, dónde está y
 JUGAR / acciones), en tantas columnas como entren. Las portadas las busca ``jarvis_portadas`` en un hilo
 aparte, de a una, y cada una que llega se avisa con el evento ``("portada_juego", nombre)``; mientras,
-la tarjeta muestra las iniciales. Si no se encontró, la tarjeta ofrece «SUBIR PORTADA»; clic derecho en
-cualquier portada: cambiarla o buscarla de nuevo.
+la tarjeta muestra las iniciales. Si no se encontró, la tarjeta ofrece «SUBIR PORTADA»; «✎» o clic derecho en
+cualquier portada: cambiarla, buscarla de nuevo o cambiar el ejecutable del juego.
 
 Las funciones reciben la app (``JarvisUIMixin``): usan ``app.games_list``, ``app.games_filter``,
 ``app.games_summary``, ``app._games`` y los botones de siempre (``_play_game``, ``_edit_game_actions``).
@@ -169,12 +169,22 @@ def _portada(app, padre: tk.Misc, juego) -> tk.Widget:
     menu = tk.Menu(portada, tearoff=0, bg=t.PANEL, fg=t.TEXT, activebackground=t.HOVER, activeforeground=t.TEXT)
     menu.add_command(label="Cambiar portada…", command=lambda: subir_portada(app, juego.nombre))
     menu.add_command(label="Buscar de nuevo en Steam", command=lambda: buscar_de_nuevo(app, juego))
+    agregar_al_menu(menu, app, juego)
 
-    def abrir_menu(evento) -> None:
+    def mostrar(x: int, y: int) -> None:
         try:
-            menu.tk_popup(evento.x_root, evento.y_root)
+            menu.tk_popup(x, y)
         finally:
             menu.grab_release()
+
+    def abrir_menu(evento) -> None:
+        mostrar(evento.x_root, evento.y_root)
+
+    lapiz = tk.Button(portada, text="✎", bg=t.BG, fg=t.ORB_BRIGHT, activebackground=t.HOVER,
+                      activeforeground=t.TEXT, relief="flat", padx=5, pady=0, font=("Segoe UI", 9, "bold"),
+                      cursor="hand2")
+    lapiz.configure(command=lambda: mostrar(lapiz.winfo_rootx(), lapiz.winfo_rooty() + lapiz.winfo_height()))
+    lapiz.place(relx=1.0, x=-6, y=6, anchor="ne")
 
     for widget in (portada, *portada.winfo_children()):
         widget.bind("<Button-3>", abrir_menu)
@@ -232,6 +242,10 @@ def render(app, juegos=None) -> None:
         for juego in sin_exe:
             tk.Label(app.games_list, text=f"•  {juego.nombre}  —  {juego.problema}", bg=t.BG, fg=t.MUTED,
                      font=("Segoe UI", 9), anchor="w", justify="left", wraplength=900).pack(anchor="w")
+            tk.Button(app.games_list, text="ELEGIR EJECUTABLE…", command=lambda j=juego: cambiar_ejecutable(app, j),
+                      bg=t.PANEL_LIGHT, fg=t.CYAN, activebackground=t.HOVER, activeforeground=t.TEXT, relief="flat",
+                      padx=10, pady=3, font=("Segoe UI", 8, "bold"), cursor="hand2").pack(
+                anchor="w", padx=(14, 0), pady=(2, 8))
     if not visibles:
         tk.Label(app.games_list, text="Ningún juego coincide con la búsqueda." if filtro else
                  "No encontré juegos en las carpetas de juegos.", bg=t.BG, fg=t.MUTED,
@@ -315,6 +329,114 @@ def subir_portada(app, nombre: str, padre=None) -> None:
         return
     logging.info("Portada de %s subida a mano.", nombre)
     render(app)
+
+
+def agregar_al_menu(menu: tk.Menu, app, juego, padre=None, avisar=None) -> None:
+    """Lo del ejecutable en el menú de un juego (página JUEGOS y widget del escritorio)."""
+    import jarvis_system
+
+    menu.add_separator()
+    actual = f" ({recortar(juego.ejecutable.name, 28)})" if juego.ejecutable is not None else ""
+    menu.add_command(label=f"Cambiar ejecutable…{actual}",
+                     command=lambda: cambiar_ejecutable(app, juego, padre, avisar))
+    if jarvis_system.ejecutable_elegido(juego.carpeta) is not None:
+        menu.add_command(label="Volver al ejecutable automático",
+                         command=lambda: ejecutable_automatico(app, juego, padre, avisar))
+
+
+def elegir_archivo(titulo: str, carpeta: str, dueno: int = 0) -> str:
+    """Diálogo «Abrir» de Windows con cualquier archivo; "" si se canceló. Bloquea: se llama desde un hilo.
+
+    El de Tk devuelve el destino de los accesos directos (se perderían sus parámetros); este, con
+    OFN_NODEREFERENCELINKS, el archivo elegido. Va en un hilo propio porque su bucle de mensajes, en el de Tk,
+    ejecutaría funciones de Python sin el GIL."""
+    import ctypes
+    from ctypes import wintypes
+
+    class OPENFILENAMEW(ctypes.Structure):
+        _fields_ = [("lStructSize", wintypes.DWORD), ("hwndOwner", wintypes.HWND), ("hInstance", wintypes.HINSTANCE),
+                    ("lpstrFilter", ctypes.c_void_p), ("lpstrCustomFilter", ctypes.c_void_p),
+                    ("nMaxCustFilter", wintypes.DWORD), ("nFilterIndex", wintypes.DWORD),
+                    ("lpstrFile", ctypes.c_void_p), ("nMaxFile", wintypes.DWORD),
+                    ("lpstrFileTitle", ctypes.c_void_p), ("nMaxFileTitle", wintypes.DWORD),
+                    ("lpstrInitialDir", wintypes.LPCWSTR), ("lpstrTitle", wintypes.LPCWSTR),
+                    ("Flags", wintypes.DWORD), ("nFileOffset", wintypes.WORD), ("nFileExtension", wintypes.WORD),
+                    ("lpstrDefExt", ctypes.c_void_p), ("lCustData", wintypes.LPARAM), ("lpfnHook", ctypes.c_void_p),
+                    ("lpTemplateName", ctypes.c_void_p), ("pvReserved", ctypes.c_void_p),
+                    ("dwReserved", wintypes.DWORD), ("FlagsEx", wintypes.DWORD)]
+
+    ruta = ctypes.create_unicode_buffer(4096)
+    filtro = ctypes.create_unicode_buffer(
+        "Todos los archivos\0*.*\0Programas y accesos directos\0*.exe;*.bat;*.cmd;*.lnk;*.url\0")
+    ole32 = ctypes.windll.ole32
+    iniciado = ole32.CoInitializeEx(None, 2) >= 0  # STA: lo pide el diálogo del explorador
+    try:
+        ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+        datos = OPENFILENAMEW(lStructSize=ctypes.sizeof(OPENFILENAMEW), hwndOwner=dueno,
+                              lpstrFilter=ctypes.addressof(filtro), nFilterIndex=1,
+                              lpstrFile=ctypes.addressof(ruta), nMaxFile=4096,
+                              lpstrInitialDir=carpeta, lpstrTitle=titulo,
+                              # EXPLORER | NODEREFERENCELINKS | FILEMUSTEXIST | PATHMUSTEXIST | NOCHANGEDIR | HIDEREADONLY
+                              Flags=0x80000 | 0x100000 | 0x1000 | 0x800 | 0x8 | 0x4)
+        abrir = ctypes.windll.comdlg32.GetOpenFileNameW
+        abrir.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
+        return ruta.value if abrir(ctypes.byref(datos)) else ""
+    finally:
+        if iniciado:
+            ole32.CoUninitialize()
+
+
+def cambiar_ejecutable(app, juego, padre=None, avisar=None) -> None:
+    """El usuario elige qué archivo abre ese juego (2026-11-30; cualquiera, no solo .exe). ``padre``: igual
+    que en ``subir_portada``."""
+    if app.__dict__.get("_eligiendo_ejecutable"):
+        return  # ya hay un diálogo abierto
+    app._eligiendo_ejecutable = True
+    actual = juego.ejecutable
+    carpeta = str(actual.parent if actual is not None else juego.carpeta)
+    try:
+        dueno = int((padre or app.root).wm_frame(), 16)
+    except (AttributeError, ValueError, tk.TclError):
+        dueno = 0
+
+    def elegir() -> None:
+        archivo = ""
+        try:
+            archivo = elegir_archivo(f"Ejecutable de «{juego.nombre}»", carpeta, dueno)
+        except Exception:
+            logging.exception("No se pudo abrir el diálogo para elegir el ejecutable.")
+        app.events.put(("ejecutable_juego", juego, archivo, padre, avisar))
+
+    threading.Thread(target=elegir, name="JarvisElegirEjecutable", daemon=True).start()
+
+
+def archivo_elegido(app, juego, archivo: str, padre=None, avisar=None) -> None:
+    """Hilo de Tk: lo que se eligió en ``cambiar_ejecutable`` ("" = cancelado)."""
+    from pathlib import Path
+
+    app._eligiendo_ejecutable = False
+    if archivo:
+        _guardar_ejecutable(app, juego, Path(archivo), padre, avisar)
+
+
+def ejecutable_automatico(app, juego, padre=None, avisar=None) -> None:
+    _guardar_ejecutable(app, juego, None, padre, avisar)
+
+
+def _guardar_ejecutable(app, juego, ejecutable, padre, avisar) -> None:
+    from tkinter import messagebox
+
+    import jarvis_system
+
+    try:
+        jarvis_system.elegir_ejecutable(juego.carpeta, ejecutable)
+    except (OSError, ValueError) as error:
+        messagebox.showerror("No pude cambiar el ejecutable", str(error), parent=padre or app.root)
+        return
+    logging.info("Ejecutable de %s: %s.", juego.nombre, ejecutable.name if ejecutable is not None else "automático")
+    if avisar is not None:
+        avisar(f"Ahora abre {recortar(ejecutable.name)}." if ejecutable is not None else "Ejecutable automático.")
+    app._load_games_page()  # relee la lista (con caché) y redibuja la página y el widget si cambió
 
 
 def buscar_de_nuevo(app, juego) -> None:

@@ -21,6 +21,7 @@ ANCHO = 380
 ANCHO_CON_PASOS = 440
 MAX_PASOS = 8
 MARGEN = 16
+REVISAR_MONITOR_MS = 1000
 FUNDIDO_PASOS = 8
 FUNDIDO_MS = 20
 OPACIDAD = 0.96
@@ -50,6 +51,21 @@ def area_de_trabajo(root: tk.Misc) -> tuple[int, int, int, int]:
     return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight() - 48
 
 
+def dpi_de_avisos(root: tk.Misc) -> int:
+    """DPI del monitor principal, donde salen los avisos (96 si no se puede saber)."""
+    from jarvis_widget_juegos import dpi_en
+
+    _izq, _arr, der, abj = area_de_trabajo(root)
+    return dpi_en(der - 1, abj - 1)
+
+
+def fuente(dpi: int, familia: str, puntos: int, *estilos: str) -> tuple:
+    """Fuente en píxeles para ese DPI. En puntos, Tk usa «tk scaling», que sigue al monitor de la
+    ventana de Jarvis (2026-11-30: con Jarvis en la tele al 300 %, los avisos del monitor al 100 %
+    salían con la letra enorme)."""
+    return (familia, -max(1, round(puntos * dpi / 72)), *estilos)
+
+
 def _sin_foco(ventana: tk.Toplevel) -> None:
     """WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW: no se activa al mostrarse ni al hacer clic."""
     if os.name != "nt":
@@ -69,6 +85,8 @@ class AvisoFlotante:
         self.al_abrir = al_abrir
         self.ventana: tk.Toplevel | None = None
         self._ocultar_id: str | None = None
+        self._vigilar_id: str | None = None
+        self._lugar: tuple | None = None  # (DPI, área de trabajo) con los que se dibujó
         self._estado = ""
         self._usuario = ""
         self._respuesta = ""
@@ -120,6 +138,12 @@ class AvisoFlotante:
 
     def destruir(self) -> None:
         self._cancelar_ocultado()
+        if self._vigilar_id is not None:
+            try:
+                self.root.after_cancel(self._vigilar_id)
+            except tk.TclError:
+                pass
+            self._vigilar_id = None
         if self.ventana is not None and self.ventana.winfo_exists():
             self.ventana.destroy()
         self.ventana = None
@@ -147,70 +171,7 @@ class AvisoFlotante:
 
     def _mostrar(self, *, fijo: bool, segundos: float = 6.0) -> None:
         ventana = self.ventana if self.ventana is not None and self.ventana.winfo_exists() else self._crear()
-        for hijo in ventana.winfo_children():
-            hijo.destroy()
-        t = jarvis_theme
-        marco = tk.Frame(ventana, bg=t.PANEL, padx=14, pady=10)
-        marco.pack(fill="both", expand=True, padx=1, pady=1)
-        cabecera = tk.Frame(marco, bg=t.PANEL)
-        cabecera.pack(fill="x")
-        color = t.ERROR if self._pregunta else (t.VIOLET if "PROCES" in self._estado else t.CYAN)
-        punto = tk.Canvas(cabecera, width=12, height=12, bg=t.PANEL, highlightthickness=0)
-        punto.create_oval(2, 2, 11, 11, fill=color, outline="")
-        punto.pack(side="left", padx=(0, 8))
-        tk.Label(cabecera, text="J.A.R.V.I.S.", bg=t.PANEL, fg=t.CYAN,
-                 font=("Consolas", 9, "bold")).pack(side="left")
-        if self._estado:
-            tk.Label(cabecera, text=self._estado, bg=t.PANEL, fg=color,
-                     font=("Consolas", 8, "bold")).pack(side="left", padx=(10, 0))
-        cerrar = tk.Label(cabecera, text="✕", bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 9), cursor="hand2")
-        cerrar.pack(side="right")
-        cerrar.bind("<Button-1>", lambda _e: self.ocultar())
-        textos = []
-        if self._usuario:
-            textos.append(("Tú: " + self._usuario, t.MUTED, ("Segoe UI", 9)))
-        if self._respuesta:
-            textos.append((self._respuesta, t.TEXT, ("Segoe UI", 10)))
-        if self._pregunta:
-            textos.append((self._pregunta[0], t.TEXT, ("Segoe UI", 10, "bold")))
-        ancho = ANCHO_CON_PASOS if self._pregunta and self._pasos else ANCHO
-        for texto, fg, fuente in textos:
-            etiqueta = tk.Label(marco, text=texto, bg=t.PANEL, fg=fg, font=fuente, justify="left",
-                                anchor="w", wraplength=ancho - 30, cursor="hand2")
-            etiqueta.pack(fill="x", pady=(6, 0))
-            etiqueta.bind("<Button-1>", lambda _e: self.al_abrir())
-        if self._pregunta and self._pasos:
-            lista = tk.Frame(marco, bg=t.PANEL_LIGHT, padx=8, pady=6)
-            lista.pack(fill="x", pady=(6, 0))
-            for n, (texto, riesgo, color) in enumerate(self._pasos[:MAX_PASOS], start=1):
-                fila = tk.Frame(lista, bg=t.PANEL_LIGHT)
-                fila.pack(fill="x", pady=1)
-                tk.Label(fila, text=f"{n}", bg=t.PANEL_LIGHT, fg=t.CYAN, font=("Consolas", 9, "bold"),
-                         width=2, anchor="nw").pack(side="left", anchor="n")
-                if riesgo:
-                    tk.Label(fila, text=riesgo, bg=t.PANEL_LIGHT, fg=getattr(t, color, t.MUTED),
-                             font=("Consolas", 7, "bold")).pack(side="right", anchor="n", padx=(6, 0))
-                tk.Label(fila, text=texto, bg=t.PANEL_LIGHT, fg=t.TEXT, font=("Segoe UI", 9), justify="left",
-                         anchor="w", wraplength=ancho - 150).pack(side="left", fill="x")
-            if len(self._pasos) > MAX_PASOS:
-                tk.Label(lista, text=f"… y {len(self._pasos) - MAX_PASOS} pasos más (abrí Jarvis para verlos)",
-                         bg=t.PANEL_LIGHT, fg=t.MUTED, font=("Segoe UI", 8)).pack(anchor="w", pady=(2, 0))
-        if self._pregunta:
-            _texto, al_si, al_no = self._pregunta
-            botones = tk.Frame(marco, bg=t.PANEL)
-            botones.pack(fill="x", pady=(8, 0))
-            estilo = dict(relief="flat", padx=12, pady=5, font=("Consolas", 9, "bold"), cursor="hand2",
-                          takefocus=0)
-            si, no = self._botones
-            tk.Button(botones, text=si, command=al_si, bg=t.CYAN, fg=t.BG, **estilo).pack(side="left")
-            tk.Button(botones, text=no, command=al_no, bg=t.PANEL_LIGHT, fg=t.TEXT, **estilo).pack(
-                side="left", padx=(6, 0))
-            tk.Label(botones, text="o di «sí» / «no»", bg=t.PANEL, fg=t.MUTED,
-                     font=("Segoe UI", 8)).pack(side="left", padx=(10, 0))
-        ventana.update_idletasks()
-        alto = ventana.winfo_reqheight()
-        izq, arr, der, abj = area_de_trabajo(self.root)
-        ventana.geometry(f"{ancho}x{alto}+{der - ancho - MARGEN}+{abj - alto - MARGEN}")
+        self._dibujar(ventana)
         nueva = ventana.state() == "withdrawn"
         if nueva:
             ventana.deiconify()
@@ -222,9 +183,94 @@ class AvisoFlotante:
             except tk.TclError:
                 pass
         ventana.lift()
+        if self._vigilar_id is None:
+            self._vigilar_id = self.root.after(REVISAR_MONITOR_MS, self._vigilar_monitor)
         self._cancelar_ocultado()
         if not fijo and self._pregunta is None:
             self._ocultar_id = self.root.after(int(segundos * 1000), self._al_vencer)
+
+    def _vigilar_monitor(self) -> None:
+        """Con el aviso a la vista: si cambió el monitor principal o su escala, se redibuja ahí."""
+        self._vigilar_id = None
+        if not self.visible():
+            return
+        if (dpi_de_avisos(self.root), area_de_trabajo(self.root)) != self._lugar:
+            self._dibujar(self.ventana)
+        self._vigilar_id = self.root.after(REVISAR_MONITOR_MS, self._vigilar_monitor)
+
+    def _dibujar(self, ventana: tk.Toplevel) -> None:
+        """Contenido, tamaño y posición, con las medidas del monitor principal de este momento."""
+        for hijo in ventana.winfo_children():
+            hijo.destroy()
+        area = area_de_trabajo(self.root)
+        dpi = dpi_de_avisos(self.root)
+        self._lugar = (dpi, area)
+
+        def px(valor: float) -> int:
+            return round(valor * dpi / 96)
+
+        t = jarvis_theme
+        marco = tk.Frame(ventana, bg=t.PANEL, padx=px(14), pady=px(10))
+        marco.pack(fill="both", expand=True, padx=1, pady=1)
+        cabecera = tk.Frame(marco, bg=t.PANEL)
+        cabecera.pack(fill="x")
+        color = t.ERROR if self._pregunta else (t.VIOLET if "PROCES" in self._estado else t.CYAN)
+        punto = tk.Canvas(cabecera, width=px(12), height=px(12), bg=t.PANEL, highlightthickness=0)
+        punto.create_oval(px(2), px(2), px(11), px(11), fill=color, outline="")
+        punto.pack(side="left", padx=(0, px(8)))
+        tk.Label(cabecera, text="J.A.R.V.I.S.", bg=t.PANEL, fg=t.CYAN,
+                 font=fuente(dpi, "Consolas", 9, "bold")).pack(side="left")
+        if self._estado:
+            tk.Label(cabecera, text=self._estado, bg=t.PANEL, fg=color,
+                     font=fuente(dpi, "Consolas", 8, "bold")).pack(side="left", padx=(px(10), 0))
+        cerrar = tk.Label(cabecera, text="✕", bg=t.PANEL, fg=t.MUTED, font=fuente(dpi, "Segoe UI", 9), cursor="hand2")
+        cerrar.pack(side="right")
+        cerrar.bind("<Button-1>", lambda _e: self.ocultar())
+        textos = []
+        if self._usuario:
+            textos.append(("Tú: " + self._usuario, t.MUTED, fuente(dpi, "Segoe UI", 9)))
+        if self._respuesta:
+            textos.append((self._respuesta, t.TEXT, fuente(dpi, "Segoe UI", 10)))
+        if self._pregunta:
+            textos.append((self._pregunta[0], t.TEXT, fuente(dpi, "Segoe UI", 10, "bold")))
+        ancho = px(ANCHO_CON_PASOS if self._pregunta and self._pasos else ANCHO)
+        for texto, fg, letra in textos:
+            etiqueta = tk.Label(marco, text=texto, bg=t.PANEL, fg=fg, font=letra, justify="left",
+                                anchor="w", wraplength=ancho - px(30), cursor="hand2")
+            etiqueta.pack(fill="x", pady=(px(6), 0))
+            etiqueta.bind("<Button-1>", lambda _e: self.al_abrir())
+        if self._pregunta and self._pasos:
+            lista = tk.Frame(marco, bg=t.PANEL_LIGHT, padx=px(8), pady=px(6))
+            lista.pack(fill="x", pady=(px(6), 0))
+            for n, (texto, riesgo, color) in enumerate(self._pasos[:MAX_PASOS], start=1):
+                fila = tk.Frame(lista, bg=t.PANEL_LIGHT)
+                fila.pack(fill="x", pady=px(1))
+                tk.Label(fila, text=f"{n}", bg=t.PANEL_LIGHT, fg=t.CYAN, font=fuente(dpi, "Consolas", 9, "bold"),
+                         width=2, anchor="nw").pack(side="left", anchor="n")
+                if riesgo:
+                    tk.Label(fila, text=riesgo, bg=t.PANEL_LIGHT, fg=getattr(t, color, t.MUTED),
+                             font=fuente(dpi, "Consolas", 7, "bold")).pack(side="right", anchor="n", padx=(px(6), 0))
+                tk.Label(fila, text=texto, bg=t.PANEL_LIGHT, fg=t.TEXT, font=fuente(dpi, "Segoe UI", 9), justify="left",
+                         anchor="w", wraplength=ancho - px(150)).pack(side="left", fill="x")
+            if len(self._pasos) > MAX_PASOS:
+                tk.Label(lista, text=f"… y {len(self._pasos) - MAX_PASOS} pasos más (abrí Jarvis para verlos)",
+                         bg=t.PANEL_LIGHT, fg=t.MUTED, font=fuente(dpi, "Segoe UI", 8)).pack(anchor="w", pady=(px(2), 0))
+        if self._pregunta:
+            _texto, al_si, al_no = self._pregunta
+            botones = tk.Frame(marco, bg=t.PANEL)
+            botones.pack(fill="x", pady=(px(8), 0))
+            estilo = dict(relief="flat", padx=px(12), pady=px(5), font=fuente(dpi, "Consolas", 9, "bold"), cursor="hand2",
+                          takefocus=0)
+            si, no = self._botones
+            tk.Button(botones, text=si, command=al_si, bg=t.CYAN, fg=t.BG, **estilo).pack(side="left")
+            tk.Button(botones, text=no, command=al_no, bg=t.PANEL_LIGHT, fg=t.TEXT, **estilo).pack(
+                side="left", padx=(px(6), 0))
+            tk.Label(botones, text="o di «sí» / «no»", bg=t.PANEL, fg=t.MUTED,
+                     font=fuente(dpi, "Segoe UI", 8)).pack(side="left", padx=(px(10), 0))
+        ventana.update_idletasks()
+        alto = ventana.winfo_reqheight()
+        _izq, _arr, der, abj = area
+        ventana.geometry(f"{ancho}x{alto}+{der - ancho - px(MARGEN)}+{abj - alto - px(MARGEN)}")
 
     def _al_vencer(self) -> None:
         self._ocultar_id = None

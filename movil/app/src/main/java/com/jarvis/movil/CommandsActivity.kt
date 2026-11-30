@@ -46,9 +46,11 @@ class CommandsActivity : JarvisActivity() {
                 setOnClickListener { finish() }
             })
             addView(TextView(this@CommandsActivity).apply {
-                text = "❔  Comandos de voz"
-                setTextColor(getColor(R.color.cyan))
-                textSize = 19f
+                text = "COMANDOS DE VOZ"
+                setTextColor(getColor(R.color.text))
+                textSize = 16f
+                typeface = headingFont()
+                letterSpacing = 0.16f
             })
         })
         val body = LinearLayout(this).apply {

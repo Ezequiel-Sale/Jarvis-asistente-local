@@ -1,16 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Tema Cian de Jarvis (jarvis_theme.py) -->
-    <color name="bg">#07111C</color>
-    <color name="panel">#0D1B2A</color>
-    <color name="panel_light">#132538</color>
-    <color name="cyan">#42E8D8</color>
-    <color name="cyan_dark">#123C43</color>
-    <color name="violet">#A98BFF</color>
-    <color name="text">#E8F0FA</color>
-    <color name="muted">#8293A8</color>
-    <color name="error">#FF7188</color>
-    <color name="error_dark">#3A1724</color>
-    <color name="hover">#2A4A60</color>
-    <color name="border">#193246</color>
+    <!-- Tema Nébula de Jarvis (jarvis_theme.py): negro, azul eléctrico y magenta neón.
+         Los nombres siguen siendo los del tema Cian («cyan» = color de acento). -->
+    <color name="bg">#05070C</color>
+    <color name="panel">#0A0F1A</color>
+    <color name="panel_light">#0D1526</color>
+    <color name="cyan">#3D8BFF</color>
+    <color name="cyan_dark">#0F2447</color>
+    <color name="accent_light">#A9CBFF</color>
+    <color name="violet">#C25BFF</color>
+    <color name="violet_dark">#1E0F33</color>
+    <color name="violet_light">#E3B5FF</color>
+    <color name="text">#E6EDFA</color>
+    <color name="muted">#8A97B0</color>
+    <color name="error">#FF5C7A</color>
+    <color name="error_dark">#2A0F18</color>
+    <color name="hover">#15223D</color>
+    <color name="border">#16213A</color>
+    <color name="border_strong">#2A4A8A</color>
 </resources>

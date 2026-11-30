@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Jarvis para Brave",
-  "version": "1.3.0",
-  "description": "Deja que tu asistente Jarvis (en esta PC) lea la pestaña activa y toque sus botones y campos cuando se lo pedís, y pulsa «Omitir intro/créditos» en Crunchyroll y otros sitios de series. Solo habla con 127.0.0.1.",
+  "version": "1.4.1",
+  "description": "Deja que tu asistente Jarvis (en esta PC) lea la pestaña activa y toque sus botones y campos cuando se lo pedís, pulsa «Omitir intro/créditos» en Crunchyroll y otros sitios de series y vuelve a cargar el reproductor de Twitch tras un error de red. Solo habla con 127.0.0.1.",
   "permissions": [
     "scripting",
     "tabs",
@@ -24,7 +24,9 @@
         "https://*.primevideo.com/*",
         "https://*.disneyplus.com/*",
         "https://*.max.com/*",
-        "https://*.paramountplus.com/*"
+        "https://*.paramountplus.com/*",
+        "https://*.twitch.tv/*",
+        "https://twitch.tv/*"
       ],
       "js": [
         "saltar.js"

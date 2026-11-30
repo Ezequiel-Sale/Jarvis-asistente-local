@@ -137,8 +137,11 @@ def sugerir(texto: str, es_orden: Callable[[str], bool], vocabulario=VOCABULARIO
     return None
 
 
-_SI = re.compile(r"^(?:si|sip|dale|claro|correcto|exacto|eso|eso\s+mismo|afirmativo|ok|okay)(?:\s+jarvis)?[.!]*$")
-_NO = re.compile(r"^(?:no|nop|nada|negativo|no\s+era\s+eso|ninguna)(?:\s+jarvis)?[.!]*$")
+_DICE_SI = r"(?:si|sip|dale|claro|correcto|exacto|eso\s+mismo|eso|afirmativo|ok|okay|asi\s+es)"
+_DICE_NO = r"(?:no\s+era\s+eso|nop|no|nada|negativo|ninguna)"
+# «sí», «sí, sí», «sí, dale», «Jarvis, sí»… (lo dicho por voz rara vez es una sola palabra)
+_SI = re.compile(rf"^(?:jarvis\s+)?{_DICE_SI}(?:[.!]*\s+{_DICE_SI})*(?:\s+jarvis)?[.!]*$")
+_NO = re.compile(rf"^(?:jarvis\s+)?{_DICE_NO}(?:[.!]*\s+{_DICE_NO})*(?:\s+jarvis)?[.!]*$")
 _PALABRA_DICHA = re.compile(
     r"^(?:(?:no\s*,?\s*)?(?:la\s+palabra\s+(?:es|era)|quise\s+decir|quería\s+decir|queria\s+decir|era|es|dije))\s+"
     r"[«\"']?(?P<palabra>[^\W\d_]+)[»\"']?[.!]*$")

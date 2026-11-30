@@ -51,15 +51,7 @@ class FilesActivity : JarvisActivity() {
             setBackgroundColor(getColor(R.color.bg))
             fitsSystemWindows = true
         }
-        page.addView(LinearLayout(this).apply {
-            setBackgroundColor(getColor(R.color.panel))
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            addView(TextView(this@FilesActivity).apply {
-                text = "📁  Archivos"
-                setTextColor(getColor(R.color.cyan))
-                textSize = 19f
-            })
-        })
+        page.addView(header("Archivos"))
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(16))
@@ -135,8 +127,7 @@ class FilesActivity : JarvisActivity() {
 
     private fun action(text: String, onClick: () -> Unit): Button = Button(this).apply {
         this.text = text
-        setTextColor(getColor(R.color.bg))
-        backgroundTintList = getColorStateList(R.color.cyan)
+        neon()
         setOnClickListener { onClick() }
     }
 
@@ -249,8 +240,8 @@ class FilesActivity : JarvisActivity() {
             val selected = key == root
             rootButtons.addView(Button(this).apply {
                 text = label
-                setTextColor(getColor(if (selected) R.color.bg else R.color.text))
-                backgroundTintList = getColorStateList(if (selected) R.color.cyan else R.color.panel_light)
+                neon(primary = selected)
+                isAllCaps = false
                 setOnClickListener {
                     root = key
                     path = ""

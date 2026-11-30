@@ -515,9 +515,10 @@ class VozMixin:
                     lambda: core.procesar_stt(audio_path, pista=pista), timeout=core.STT_TIMEOUT + 10,
                     descripcion="transcripción de voz",
                 ))
-                decision = frase_continua(texto, hablando, segundos_voz)
-                logging.info("Escucha continua: %s (%s caracteres).",
-                             decision[0] if decision else "ignorada", len(texto))
+                if not VozMixin._responder_correccion(self, texto):
+                    decision = frase_continua(texto, hablando, segundos_voz)
+                    logging.info("Escucha continua: %s (%s caracteres).",
+                                 decision[0] if decision else "ignorada", len(texto))
             elif self._voice_unsure():
                 decision = self._unsure_voice_decision(audio_path, hablando)
         except Exception:
@@ -527,6 +528,21 @@ class VozMixin:
             if recorte is not None and recorte != audio_path_original:
                 audio_capture.limpiar_audio(audio_path_original)
         self.events.put(("continuous_result", decision))
+
+    def _responder_correccion(self, texto: str) -> bool:
+        """Hilo de la escucha continua: con «¿Quisiste decir…?» abierta, «sí», «no» o «la palabra es …»
+        van a la pregunta. 2026-11-30: ``frase_continua`` descartaba «Sí» por corto (menos de 3 letras)."""
+        if not texto or self.__dict__.get("_correccion_pendiente") is None:
+            return False
+        import jarvis_correcciones
+
+        respuesta = jarvis_correcciones.respuesta(texto)
+        if respuesta is None:
+            return False
+        logging.info("Escucha continua: respuesta a «¿Quisiste decir…?»: %s.", respuesta[0])
+        self.events.put(("transcript", texto))
+        self.events.put(("correccion_respuesta", *respuesta))
+        return True
 
     def _voice_unsure(self) -> bool:
         """¿La última frase rechazada quedó en la franja dudosa (quizás eras vos con poca voz)?"""
@@ -546,6 +562,8 @@ class VozMixin:
             lambda: core.procesar_stt(audio_path, pista=False), timeout=core.STT_TIMEOUT + 10,
             descripcion="transcripción de voz",
         ))
+        if VozMixin._responder_correccion(self, texto):
+            return None
         if texto and self._known_command(texto):
             logging.info("Voz dudosa (parecido %.2f) pero es una orden que Jarvis conoce: se acepta.",
                          resultado.similitud)
@@ -681,7 +699,10 @@ class VozMixin:
         tramo cuando el trozo largo mezcla la tele o un directo); None si no es tu voz."""
         if not getattr(self, "_speaker_filter", False):
             return audio_path
-        if not self._speaker_rejected(audio_path):
+        # Con «¿Quisiste decir…?» abierta, un «sí» demasiado corto para la huella pasa (como en las
+        # confirmaciones); fuera de esa pregunta, no.
+        corta = {"corta_pasa": True} if self.__dict__.get("_correccion_pendiente") is not None else {}
+        if not self._speaker_rejected(audio_path, **corta):
             return audio_path
         try:
             muestras = jarvis_hablante.leer_wav(audio_path)

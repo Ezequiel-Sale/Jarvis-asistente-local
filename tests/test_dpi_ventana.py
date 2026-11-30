@@ -33,6 +33,22 @@ class DpiTests(unittest.TestCase):
         self.assertLessEqual(abs(self.vista.page_title.winfo_reqheight() - alto_antes), 1)
         self.assertEqual(int(self.vista._sidebar_contenedor.cget("width")), 250)
 
+    def test_title_bar_mode_is_set_before_the_window(self) -> None:
+        """2026-11-30: la barra del título quedaba con la escala del arranque (per-monitor v1)."""
+        import inspect
+
+        import jarvis_app
+
+        fuente = inspect.getsource(jarvis_app.main)
+        self.assertLess(fuente.index("dpi_por_monitor()"), fuente.index("root = tk.Tk()"))
+        with patch("ctypes.windll") as windll:  # sin tocar el modo del proceso de los tests
+            self.assertTrue(jarvis_app.dpi_por_monitor())
+            for llamada in (windll.user32.SetProcessDpiAwarenessContext, windll.user32.SetThreadDpiAwarenessContext):
+                self.assertEqual(llamada.call_args.args[0].value, (1 << 64) - 4)
+            windll.user32.SetThreadDpiAwarenessContext.return_value = None
+            with self.assertLogs(level="WARNING"):
+                self.assertFalse(jarvis_app.dpi_por_monitor())
+
 
 if __name__ == "__main__":
     unittest.main()

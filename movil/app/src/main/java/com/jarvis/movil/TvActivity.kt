@@ -10,6 +10,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -21,18 +22,25 @@ import kotlin.concurrent.thread
  * Pestaña «Tele»: control remoto del televisor (Google TV) a través de Jarvis. Cada botón
  * es POST /api/tv {action}; la PC lo ejecuta con las herramientas tv_control / tv_open_app.
  * El estado (encendida, app, volumen) se pide cada 3 s mientras la pestaña está a la vista.
+ *
+ * Vista del diseño «Jarvis móvil futurista»: encendido en el encabezado, estado en una línea,
+ * cruz circular, Atrás/Inicio/Pausa, volumen y silencio, más (retroceder, panel, adelantar),
+ * entradas HDMI y aplicaciones.
  */
 class TvActivity : JarvisActivity() {
 
     private val ui = Handler(Looper.getMainLooper())
-    private lateinit var name: TextView
-    private lateinit var pill: TextView
+    private lateinit var state: TextView
     private lateinit var detail: TextView
+    private lateinit var power: TextView
     private lateinit var apps: LinearLayout
 
     @Volatile
     private var generation = 0
     private var appsKey = ""
+
+    /** Último estado conocido: el botón de encendido apaga si está prendida y prende si no. */
+    private var isOn: Boolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,108 +49,121 @@ class TvActivity : JarvisActivity() {
             setBackgroundColor(getColor(R.color.bg))
             fitsSystemWindows = true
         }
-        root.addView(header())
+        power = TextView(this).apply {
+            contentDescription = "Encender o apagar la tele"
+            isClickable = true
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                send(if (isOn == true) "power_off" else "power_on")
+            }
+        }
+        paintPower()
+        root.addView(header("Control de la tele", power))
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(16))
+            setPadding(dp(16), dp(14), dp(16), dp(16))
         }
         root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(Tabs.bar(this, "tv"))
         setContentView(root)
 
-        list.addView(statusCard(), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        // Estado: «● TELE ENCENDIDA» y debajo el nombre, la app y el volumen.
+        state = monoLabel("● CONECTANDO…", getColor(R.color.muted), 12f).apply { gravity = Gravity.CENTER }
+        list.addView(state, LinearLayout.LayoutParams(-1, -2))
+        detail = TextView(this).apply {
+            setTextColor(getColor(R.color.muted))
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, 0)
+        }
+        list.addView(detail, LinearLayout.LayoutParams(-1, -2))
 
-        val remote = panel(list, "CONTROL")
-        row(remote, dp(52),
-            key("Prender", "power_on", R.color.cyan_dark, R.color.cyan, 15f),
-            key("Apagar", "power_off", R.color.error_dark, R.color.error, 15f))
-        remote.addView(dpad(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14); bottomMargin = dp(14) })
-        row(remote, dp(50),
-            key("↩  Atrás", "back"), key("⌂  Inicio", "home"), key("⚙  Panel", "settings"))
-        labeledRow(remote, "VOLUMEN",
-            key("−", "volume_down", size = 22f), key("🔇", "mute", size = 18f), key("+", "volume_up", size = 22f))
-        labeledRow(remote, "MEDIOS",
-            key("◀◀", "rewind"), key("▶ ❚❚", "play_pause"), key("▶▶", "forward"))
+        list.addView(dpad(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18); bottomMargin = dp(20) })
 
-        val inputs = panel(list, "ENTRADAS")
-        row(inputs, dp(46), *(1..4).map { key("HDMI $it", "hdmi$it", fg = R.color.cyan, size = 14f) }.toTypedArray())
+        row(list, tile(R.drawable.ic_back, "Atrás", "back"), tile(R.drawable.ic_home, "Inicio", "home"),
+            tile(R.drawable.ic_play, "Pausa", "play_pause"))
 
-        apps = panel(list, "APPS")
+        // Volumen en una píldora [−  VOL  +] y Silencio al lado.
+        val volumeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val volume = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(getColor(R.color.panel), getColor(R.color.border_strong))
+        }
+        volume.addView(key("−", "volume_down", size = 22f, plain = true).apply { contentDescription = "Bajar volumen" },
+            LinearLayout.LayoutParams(0, dp(54), 1f))
+        volume.addView(monoLabel("VOL", getColor(R.color.muted), 11f))
+        volume.addView(key("+", "volume_up", size = 22f, plain = true).apply { contentDescription = "Subir volumen" },
+            LinearLayout.LayoutParams(0, dp(54), 1f))
+        volumeRow.addView(volume, LinearLayout.LayoutParams(0, dp(54), 1f).apply { marginEnd = dp(10) })
+        // Silencio: ícono y texto juntos en el centro del botón.
+        volumeRow.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            contentDescription = "Silencio"
+            isClickable = true
+            background = RippleDrawable(ColorStateList.valueOf(getColor(R.color.hover)),
+                rounded(getColor(R.color.panel), getColor(R.color.border_strong)), null)
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                send("mute")
+            }
+            addView(icon(R.drawable.ic_volume_off, getColor(R.color.violet), 20))
+            addView(TextView(this@TvActivity).apply {
+                text = "Silencio"
+                textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(getColor(R.color.text))
+                setPadding(dp(8), 0, 0, 0)
+            })
+        }, LinearLayout.LayoutParams(0, dp(54), 1f))
+        list.addView(volumeRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(10) })
+
+        row(list, tile(R.drawable.ic_rewind, "Retroceder", "rewind"), tile(R.drawable.ic_tab_settings, "Panel", "settings"),
+            tile(R.drawable.ic_forward, "Adelantar", "forward"))
+
+        list.addView(section("ENTRADAS"))
+        val inputs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (n in 1..4) inputs.addView(key("HDMI $n", "hdmi$n", fg = R.color.accent_light, size = 13f).apply {
+            typeface = Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { if (n < 4) marginEnd = dp(8) })
+        list.addView(inputs)
+
+        list.addView(section("APLICACIONES"))
+        apps = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        list.addView(apps)
     }
 
     // --- Vista ---------------------------------------------------------------------------
 
-    private fun header(): View = LinearLayout(this).apply {
-        setBackgroundColor(getColor(R.color.panel))
-        setPadding(dp(16), dp(12), dp(16), dp(12))
-        addView(TextView(this@TvActivity).apply {
-            text = "📺  Tele"
-            setTextColor(getColor(R.color.cyan))
-            textSize = 19f
-        })
+    private fun section(title: String): TextView =
+        monoLabel(title, getColor(R.color.muted)).apply { setPadding(dp(2), dp(20), 0, dp(10)) }
+
+    /** Botón de encendido redondo del encabezado: rojo con brillo si la tele está prendida. */
+    private fun paintPower() {
+        val on = isOn == true
+        power.layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
+        power.background = RippleDrawable(ColorStateList.valueOf(getColor(R.color.hover)), GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(getColor(if (on) R.color.error_dark else R.color.panel_light))
+            setStroke(dp(1), getColor(if (on) R.color.error else R.color.border_strong))
+        }, null)
+        power.elevation = if (on) dp(6).toFloat() else 0f
+        power.centerIcon(R.drawable.ic_power, getColor(if (on) R.color.error else R.color.muted))
     }
 
-    /** Tarjeta de estado: nombre de la tele, píldora (encendida/apagada) y qué está mostrando. */
-    private fun statusCard(): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = rounded(getColor(R.color.panel), getColor(R.color.border))
-        setPadding(dp(16), dp(14), dp(16), dp(14))
-        val top = LinearLayout(this@TvActivity).apply { gravity = Gravity.CENTER_VERTICAL }
-        name = TextView(this@TvActivity).apply {
-            text = "La tele"
-            setTextColor(getColor(R.color.text))
-            textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        pill = TextView(this@TvActivity).apply {
-            textSize = 11f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(10), dp(3), dp(10), dp(3))
-        }
-        top.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(pill)
-        addView(top)
-        detail = TextView(this@TvActivity).apply {
-            setTextColor(getColor(R.color.muted))
-            textSize = 14f
-            setPadding(0, dp(4), 0, 0)
-            text = "Conectando con la tele…"
-        }
-        addView(detail)
-        paintPill("…", R.color.panel_light, R.color.muted)
-    }
-
-    private fun paintPill(text: String, bg: Int, fg: Int) {
-        pill.text = text
-        pill.setTextColor(getColor(fg))
-        pill.background = GradientDrawable().apply {
-            setColor(getColor(bg))
-            cornerRadius = dp(20).toFloat()
-        }
-    }
-
-    private fun panel(parent: LinearLayout, title: String): LinearLayout {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(getColor(R.color.panel), getColor(R.color.border))
-            setPadding(dp(14), dp(12), dp(14), dp(14))
-        }
-        box.addView(monoLabel(title, getColor(R.color.muted)).apply { setPadding(dp(2), 0, 0, dp(10)) })
-        parent.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-        return box
-    }
-
-    /** Un botón del control: fondo redondeado con onda al tocar; ``oval`` para el OK. */
-    private fun key(label: String, action: String, bg: Int = R.color.panel_light, fg: Int = R.color.text,
-                    size: Float = 15f, oval: Boolean = false): TextView = TextView(this).apply {
+    /** Un botón del control: fondo redondeado con onda al tocar; ``oval`` para el OK, ``plain`` sin fondo. */
+    private fun key(label: String, action: String, bg: Int = R.color.panel, fg: Int = R.color.text,
+                    size: Float = 15f, oval: Boolean = false, plain: Boolean = false): TextView = TextView(this).apply {
         text = label
         gravity = Gravity.CENTER
         textSize = size
         setTextColor(getColor(fg))
         if (oval) typeface = Typeface.DEFAULT_BOLD
-        val fill = GradientDrawable().apply {
+        val fill = if (plain) null else GradientDrawable().apply {
             setColor(getColor(bg))
             if (oval) setShape(GradientDrawable.OVAL) else cornerRadius = dp(12).toFloat()
+            setStroke(dp(1), getColor(if (oval) R.color.cyan else R.color.border))
         }
         background = RippleDrawable(ColorStateList.valueOf(getColor(R.color.hover)), fill, null)
         isClickable = true
@@ -153,42 +174,78 @@ class TvActivity : JarvisActivity() {
         }
     }
 
-    /** Fila de botones del mismo ancho. */
-    private fun row(parent: LinearLayout, height: Int, vararg keys: View) {
-        val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (k in keys) line.addView(k, LinearLayout.LayoutParams(0, height, 1f).apply {
-            marginStart = dp(4); marginEnd = dp(4)
-        })
-        parent.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-    }
-
-    /** Título corto a la izquierda y tres botones (volumen, reproducción). */
-    private fun labeledRow(parent: LinearLayout, title: String, vararg keys: View) {
-        val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        line.addView(monoLabel(title, getColor(R.color.muted)).apply { setPadding(dp(4), 0, 0, 0) },
-            LinearLayout.LayoutParams(dp(78), -2))
-        for (k in keys) line.addView(k, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
-            marginStart = dp(4); marginEnd = dp(4)
-        })
-        parent.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-    }
-
-    /** Cruz de dirección con el OK redondo en el centro. */
-    private fun dpad(): View {
-        val size = dp(68)
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        fun line(vararg cells: View?) {
-            val l = LinearLayout(this).apply { gravity = Gravity.CENTER }
-            for (c in cells) l.addView(c ?: View(this), LinearLayout.LayoutParams(size, size).apply {
-                setMargins(dp(4), dp(4), dp(4), dp(4))
-            })
-            grid.addView(l)
+    /** Botón del diseño con el ícono arriba y el nombre debajo (Atrás, Inicio, Pausa…). */
+    private fun tile(icon: Int, label: String, action: String): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        minimumHeight = dp(64)
+        background = RippleDrawable(ColorStateList.valueOf(getColor(R.color.hover)),
+            rounded(getColor(R.color.panel), getColor(R.color.border)), null)
+        isClickable = true
+        contentDescription = label
+        setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            send(action)
         }
-        line(null, key("▲", "up", size = 20f), null)
-        line(key("◀", "left", size = 20f), key("OK", "ok", R.color.cyan, R.color.bg, 18f, oval = true),
-            key("▶", "right", size = 20f))
-        line(null, key("▼", "down", size = 20f), null)
-        return grid
+        addView(icon(icon, getColor(R.color.cyan), 20))
+        addView(TextView(this@TvActivity).apply {
+            text = label
+            gravity = Gravity.CENTER  // el LinearLayout lo estira a todo el ancho: el texto se centra aquí
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(getColor(R.color.text))
+            setPadding(0, dp(4), 0, 0)
+        })
+    }
+
+    /** Fila de tres botones del mismo ancho. */
+    private fun row(parent: LinearLayout, vararg views: View) {
+        val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((i, v) in views.withIndex()) line.addView(v, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            if (i < views.size - 1) marginEnd = dp(10)
+        })
+        parent.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+    }
+
+    /** Cruz circular: aro exterior, aro interior con brillo, las cuatro flechas y el OK en el centro. */
+    private fun dpad(): View {
+        val ring = dp(260)
+        val pad = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(getColor(R.color.panel))
+                setStroke(dp(1), getColor(R.color.border_strong))
+            }
+            elevation = dp(8).toFloat()
+        }
+        pad.addView(View(this).apply {  // aro interior
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(getColor(R.color.panel_light))
+                setStroke(dp(1), getColor(R.color.border))
+            }
+        }, FrameLayout.LayoutParams(ring - dp(28), ring - dp(28), Gravity.CENTER))
+        fun arrow(icon: Int, action: String, description: String, gravity: Int) {
+            val key = key("", action, plain = true).apply {
+                contentDescription = description
+                centerIcon(icon, getColor(R.color.accent_light), 28)
+            }
+            pad.addView(key, FrameLayout.LayoutParams(dp(68), dp(68), gravity).apply { setMargins(dp(14), dp(14), dp(14), dp(14)) })
+        }
+        arrow(R.drawable.ic_up, "up", "Arriba", Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+        arrow(R.drawable.ic_down, "down", "Abajo", Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        arrow(R.drawable.ic_left, "left", "Izquierda", Gravity.START or Gravity.CENTER_VERTICAL)
+        arrow(R.drawable.ic_right, "right", "Derecha", Gravity.END or Gravity.CENTER_VERTICAL)
+        pad.addView(key("OK", "ok", R.color.cyan_dark, R.color.text, 18f, oval = true).apply {
+            typeface = headingFont()
+            letterSpacing = 0.14f
+            elevation = dp(6).toFloat()
+        }, FrameLayout.LayoutParams(dp(96), dp(96), Gravity.CENTER))
+        return FrameLayout(this).apply {
+            clipChildren = false
+            setPadding(0, dp(6), 0, dp(6))
+            addView(pad, FrameLayout.LayoutParams(ring, ring, Gravity.CENTER))
+        }
     }
 
     // --- Datos -----------------------------------------------------------------------------
@@ -217,49 +274,63 @@ class TvActivity : JarvisActivity() {
         generation++
     }
 
-    private fun showProblem(state: String, text: String) {
-        paintPill(state.uppercase(), R.color.panel_light, R.color.error)
+    private fun showState(text: String, color: Int, on: Boolean?) {
+        state.text = "●  $text"
+        state.setTextColor(getColor(color))
+        if (on != isOn) {
+            isOn = on
+            paintPower()
+        }
+    }
+
+    private fun showProblem(title: String, text: String) {
+        showState(title.uppercase(), R.color.error, null)
         detail.text = text
     }
 
     private fun render(data: JSONObject) {
-        name.text = data.optString("name").ifEmpty { "La tele" }
+        val name = data.optString("name").ifEmpty { "La tele" }
         when {
             !data.optBoolean("paired") ->
                 showProblem("Sin vincular", "Vincúlala en Jarvis: ⚙ Ajustes → Televisor.")
             !data.optBoolean("connected") ->
                 showProblem("Sin conexión", "Puede estar apagada del todo o sin Wi-Fi.")
             data.has("on") && !data.isNull("on") && !data.optBoolean("on") -> {
-                paintPill("APAGADA", R.color.panel_light, R.color.muted)
-                detail.text = "En reposo: «Prender» la enciende."
+                showState("TELE APAGADA", R.color.muted, false)
+                detail.text = "$name en reposo: el botón de arriba la enciende."
             }
             else -> {
-                paintPill("ENCENDIDA", R.color.cyan_dark, R.color.cyan)
-                val parts = mutableListOf<String>()
+                showState("TELE ENCENDIDA", R.color.accent_light, true)
+                val parts = mutableListOf(name)
                 data.optString("appName").takeIf { it.isNotEmpty() }?.let { parts.add(it) }
                 if (data.has("volume") && !data.isNull("volume")) {
                     parts.add("Volumen ${data.optInt("volume")}" + if (data.optBoolean("muted")) " · silenciada" else "")
                 }
-                detail.text = parts.joinToString(" · ").ifEmpty { " " }
+                detail.text = parts.joinToString(" · ")
             }
         }
         val list = data.optJSONArray("apps") ?: return
         if (list.toString() == appsKey) return
         appsKey = list.toString()
-        while (apps.childCount > 1) apps.removeViewAt(1)  // el 0 es el título
+        apps.removeAllViews()
         var line: LinearLayout? = null
         for (i in 0 until list.length()) {
             if (i % 3 == 0) {
                 line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                apps.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+                apps.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
             }
             val app = list.getJSONObject(i)
-            line!!.addView(key(app.optString("name"), "app:" + app.optString("id"), size = 14f),
-                LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(4); marginEnd = dp(4) })
+            line!!.addView(key(app.optString("name"), "app:" + app.optString("id"), size = 13f).apply {
+                typeface = Typeface.DEFAULT_BOLD
+                maxLines = 2
+                setPadding(dp(4), 0, dp(4), 0)
+            }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { if (i % 3 < 2) marginEnd = dp(10) })
         }
         val missing = 3 - list.length() % 3
-        if (missing in 1..2) repeat(missing) {
-            line?.addView(View(this), LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(4); marginEnd = dp(4) })
+        if (missing in 1..2) repeat(missing) { k ->
+            line?.addView(View(this), LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+                if (list.length() % 3 + k < 2) marginEnd = dp(10)
+            })
         }
     }
 

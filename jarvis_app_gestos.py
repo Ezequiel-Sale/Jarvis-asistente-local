@@ -15,6 +15,7 @@ from tkinter import ttk
 
 import jarvis_apuntar
 import jarvis_core as core
+import jarvis_floating
 import jarvis_gestos
 import jarvis_gestos_aprendidos
 import jarvis_screen_actions
@@ -417,10 +418,14 @@ class GestosMixin:
         """Hilo de Tk: barra flotante abajo al centro del monitor principal; se va sola."""
         volumen = max(0, min(100, int(volumen)))
         barra = getattr(self, "_volume_bar", None)
+        dpi = jarvis_floating.dpi_de_avisos(self.root)
+        if barra is not None and barra.winfo_exists() and getattr(barra, "jarvis_dpi", dpi) != dpi:
+            barra.destroy()  # cambió el monitor principal o su escala: se rehace con sus medidas
         if barra is None or not barra.winfo_exists():
-            escala = self.root.winfo_fpixels("1i") / 96.0
+            escala = dpi / 96.0
             ancho, alto = round(300 * escala), round(52 * escala)
             barra = tk.Toplevel(self.root)
+            barra.jarvis_dpi = dpi
             barra.overrideredirect(True)
             barra.attributes("-topmost", True)
             barra.configure(bg=self._TRANSPARENTE)
@@ -435,7 +440,7 @@ class GestosMixin:
             self._rounded_rect(lienzo, caja, radio, fill=PANEL, outline=BORDER)
             margen = round(18 * escala)
             self._volume_bar_icon = lienzo.create_text(margen + round(10 * escala), alto // 2, text="🔊",
-                                                       fill=TEXT, font=("Segoe UI Emoji", 13))
+                                                       fill=TEXT, font=jarvis_floating.fuente(dpi, "Segoe UI Emoji", 13))
             izquierda = margen + round(34 * escala)
             derecha = ancho - margen - round(40 * escala)
             grosor = max(4, round(4 * escala))
@@ -445,7 +450,7 @@ class GestosMixin:
             self._volume_bar_fill = lienzo.create_line(izquierda, alto // 2, izquierda, alto // 2, fill=CYAN,
                                                        width=grosor, capstyle="round")
             self._volume_bar_text = lienzo.create_text(ancho - margen, alto // 2, text="", fill=TEXT, anchor="e",
-                                                       font=("Segoe UI", 11, "bold"))
+                                                       font=jarvis_floating.fuente(dpi, "Segoe UI", 11, "bold"))
             barra.update_idletasks()
             x = (barra.winfo_screenwidth() - ancho) // 2
             y = barra.winfo_screenheight() - alto - round(72 * escala)  # arriba de la barra de tareas

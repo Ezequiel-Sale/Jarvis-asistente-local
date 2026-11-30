@@ -1,9 +1,11 @@
 """Archivos y portapapeles entre la PC y la app del celular.
 
 - Carpetas permitidas, por decisión del usuario: **Descargas** y **Documentos** (las
-  reales de Windows, aunque se hayan movido: ``SHGetKnownFolderPath``) y los **otros
-  discos** (D:, E:…; no el del sistema, que es Windows y programas). Lo que llega del
-  celular se guarda en Descargas.
+  reales de Windows, aunque se hayan movido: ``SHGetKnownFolderPath``), la **carpeta
+  personal** (C:/Users/<usuario>; del disco del sistema solo esa, pedido del usuario el
+  2026-11-28) y los **otros discos** (D:, E:…). Lo que llega del celular se guarda en Descargas.
+- Nunca se listan los archivos y carpetas ocultos o del sistema (atributos de Windows), ni
+  los que empiezan con «.» o «$» (``listar``).
 - ``resolver`` impide salir de la carpeta (``..``, rutas absolutas, enlaces).
 - El portapapeles se lee y se escribe con la API de Windows (texto Unicode) y solo
   cuando se pide desde el celular o con una orden; no se sincroniza solo.
@@ -14,10 +16,11 @@ import re
 import time
 from pathlib import Path
 
-RAICES = ("descargas", "documentos")  # fijas; los discos se agregan con ``raices()``
-NOMBRES = {"descargas": "Descargas", "documentos": "Documentos"}
+RAICES = ("descargas", "documentos", "personal")  # fijas; los discos se agregan con ``raices()``
+NOMBRES = {"descargas": "Descargas", "documentos": "Documentos", "personal": "Carpeta personal"}
 _OCULTOS = {"desktop.ini", "thumbs.db", "system volume information", "pagefile.sys", "swapfile.sys",
             "hiberfil.sys", "dumpstack.log.tmp"}
+_OCULTO_O_SISTEMA = 0x2 | 0x4  # FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM
 MAX_SUBIDA = 4 * 1024**3  # 4 GB
 MAX_PORTAPAPELES = 100_000
 BLOQUE = 1024 * 1024
@@ -42,7 +45,8 @@ def _discos_extra() -> list:
 
 
 def raices() -> list[dict]:
-    """[{key, name}] de las carpetas permitidas: Descargas, Documentos y los otros discos."""
+    """[{key, name}] de las carpetas que ve el celular: Descargas, Documentos, la carpeta
+    personal y los otros discos (del disco del sistema, solo la carpeta personal)."""
     lista = [{"key": clave, "name": NOMBRES[clave]} for clave in RAICES]
     for disco in _discos_extra():
         letra = disco.unidad.rstrip(":").upper()
@@ -61,7 +65,9 @@ def carpeta(raiz: str) -> Path:
             raise ErrorArchivo("Ese disco no está disponible.")
         return Path(raiz.split(":", 1)[1] + ":\\")
     if raiz not in RAICES:
-        raise ErrorArchivo("Solo se puede usar Descargas, Documentos o los otros discos.")
+        raise ErrorArchivo("Solo se puede usar Descargas, Documentos, la carpeta personal o los otros discos.")
+    if raiz == "personal":
+        return Path.home()
     if os.name == "nt":
         import ctypes
         import uuid
@@ -110,10 +116,12 @@ def listar(base: Path, relativa: str = "") -> list[dict]:
         if entrada.name.startswith((".", "$")) or entrada.name.lower() in _OCULTOS:
             continue  # ocultos del sistema y la papelera ($RECYCLE.BIN)
         try:
-            datos = entrada.stat()
+            datos = entrada.stat(follow_symlinks=False)
             es_carpeta = entrada.is_dir()
         except OSError:
             continue
+        if getattr(datos, "st_file_attributes", 0) & _OCULTO_O_SISTEMA:
+            continue  # carpetas ocultas (AppData, ProgramData, «Documents and Settings»…)
         elementos.append({"name": entrada.name, "dir": es_carpeta,
                           "size": 0 if es_carpeta else datos.st_size, "modified": int(datos.st_mtime)})
     return sorted(elementos, key=lambda e: (not e["dir"], e["name"].casefold()))

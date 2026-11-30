@@ -328,7 +328,7 @@ class JarvisApp(
         self.tool_registry.register(
             "send_file_to_phone",
             "Manda al celular del usuario un archivo (ruta completa) de Descargas, Documentos o de los otros "
-            "discos (D:, E:…; no del disco del sistema). Le llega como notificación para descargarlo.",
+            "discos o de la carpeta personal (sin archivos ocultos). Le llega como notificación para descargarlo.",
             {"type": "object", "properties": {"path": {"type": "string", "description": "Ruta completa del archivo."}},
              "required": ["path"]},
             self._tool_send_file_to_phone,
@@ -1241,6 +1241,10 @@ class JarvisApp(
                         self._execute_continuous_toggle(enabled, command)
                     elif event[0] == "gesture":
                         self._on_gesture(event[1])
+                    elif event[0] == "ejecutable_juego":
+                        import jarvis_ui_juegos
+
+                        jarvis_ui_juegos.archivo_elegido(self, *event[1:])
                     elif event[0] == "correccion_pregunta":
                         self._set_idle()
                         self._preguntar_correccion(*event[1:])
@@ -1596,6 +1600,26 @@ def _vigia_de_arranque(destino: Path, segundos: float = 90.0):
     return apagar
 
 
+def dpi_por_monitor() -> bool:
+    """DPI por monitor v2, antes de crear la ventana: Windows dibuja la barra del título con la escala del
+    monitor donde está. Con v1 (lo que había) quedaba con la del arranque: 2026-11-30, enorme en un monitor al
+    100 % si Jarvis había arrancado con la tele al 300 %."""
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        v2 = ctypes.c_void_p(-4)  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        # Todo el proceso, si nadie lo fijó antes; si no, el hilo de Tk: la ventana toma el modo de su hilo.
+        user32.SetProcessDpiAwarenessContext(v2)
+        user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        listo = bool(user32.SetThreadDpiAwarenessContext(v2))
+    except Exception:
+        listo = False
+    if not listo:
+        logging.warning("No se pudo activar el DPI por monitor v2.")
+    return listo
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
@@ -1638,6 +1662,7 @@ def main() -> None:
     # 2026-11-20: dos veces Jarvis quedó trabado al arrancar (sin CPU, el registro cortado tras el puente
     # de Brave). Si en 90 s no termina de armarse, se escriben las pilas de todos los hilos para ver dónde.
     vigia = _vigia_de_arranque(core.APP_DIR / "logs" / "arranque_trabado.txt")
+    dpi_por_monitor()
     root = tk.Tk()
     capturar_errores_tk(root)
     resource_dir = Path(

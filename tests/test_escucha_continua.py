@@ -151,6 +151,19 @@ class AppRoutingTests(unittest.TestCase):
         limpiar.assert_called_once_with("frase.wav")
 
     @patch("audio_capture.limpiar_audio")
+    @patch("jarvis_core.procesar_stt", return_value="Sí.")
+    def test_short_yes_answers_the_open_question(self, _stt: Mock, _limpiar: Mock) -> None:
+        """2026-11-30: «Sí.» a «¿Quisiste decir…?» se ignoraba por corto."""
+        host = _host(events=queue.Queue(), _correccion_pendiente={"texto": "Continúo el vídeo"})
+        JarvisApp._continuous_worker(host, "si.wav", False)
+        self.assertEqual([host.events.get_nowait() for _ in range(3)],
+                         [("transcript", "Sí."), ("correccion_respuesta", "si", None), ("continuous_result", None)])
+        # Sin pregunta abierta se sigue ignorando.
+        host = _host(events=queue.Queue(), _correccion_pendiente=None)
+        JarvisApp._continuous_worker(host, "si.wav", False)
+        self.assertEqual(host.events.get_nowait(), ("continuous_result", None))
+
+    @patch("audio_capture.limpiar_audio")
     @patch("jarvis_core.procesar_stt", return_value="Jarvis, abre Steam")
     def test_worker_passes_the_command(self, _stt: Mock, _limpiar: Mock) -> None:
         host = _host(events=queue.Queue())

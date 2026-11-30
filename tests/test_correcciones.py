@@ -52,6 +52,12 @@ class LogicaTests(unittest.TestCase):
         self.assertEqual(c.respuesta("la palabra es desmutea"), ("palabra", "desmutea"))
         self.assertEqual(c.respuesta("no, quise decir «silencia»"), ("palabra", "silencia"))
         self.assertIsNone(c.respuesta("abrí Steam"))
+        for texto in ("Sí.", "Sí, sí.", "Sí. Sí.", "sí, dale", "Jarvis, sí", "así es"):
+            self.assertEqual(c.respuesta(texto), ("si", None), texto)
+        for texto in ("No, no.", "Jarvis, no"):
+            self.assertEqual(c.respuesta(texto), ("no", None), texto)
+        for texto in ("sí pausa el video", "no cierres nada"):
+            self.assertIsNone(c.respuesta(texto), texto)
 
 
 class _Host:

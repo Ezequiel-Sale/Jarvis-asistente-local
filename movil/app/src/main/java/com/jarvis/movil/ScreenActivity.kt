@@ -4,10 +4,17 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.SharedPreferences
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
@@ -19,6 +26,9 @@ import android.view.Surface
 import android.view.TextureView
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.content.Intent
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -27,6 +37,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
@@ -43,9 +54,11 @@ import kotlin.concurrent.thread
  * siguiente cuadro apenas llega el anterior), HD (~4 por segundo) o AHORRO (~2).
  * «TODOS» y los celulares o PCs donde el vídeo falla usan FLUIDO.
  *
- * Arriba: 🔍 «¿Qué es esto?» (marcar una zona y preguntar), 🖱 touchpad (pide el
- * control a la PC: riesgo alto, se aprueba con huella) y 🔊 audio de la PC (solo con
- * vídeo). El puntero de la PC se dibuja encima (OverlayView).
+ * En vertical, como el diseño «Jarvis móvil futurista»: monitores, vídeo, calidad y tarjetas
+ * Touchpad (pide el control a la PC: riesgo alto, se aprueba con huella), «¿Qué es esto?»
+ * (marcar una zona y preguntar), Teclado y Pantalla completa; el audio de la PC (solo con
+ * vídeo) se activa en el encabezado. En horizontal el vídeo ocupa toda la pantalla.
+ * El puntero de la PC se dibuja encima (OverlayView).
  */
 class ScreenActivity : Activity() {
 
@@ -68,8 +81,8 @@ class ScreenActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var mic: Button
     private lateinit var overlay: OverlayView
-    private lateinit var selectChip: TextView
-    private lateinit var padChip: TextView
+    private lateinit var selectChip: View
+    private lateinit var padChip: View
     private lateinit var audioChip: TextView
     private lateinit var keys: LinearLayout
     private var sender: TouchpadSender? = null
@@ -122,7 +135,13 @@ class ScreenActivity : Activity() {
         mode = prefs.getString("pantalla_calidad", "AUTO")?.takeIf { it in modes } ?: "AUTO"
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        // El vídeo, la imagen y la capa de toques viven en el «escenario» (stage). En vertical va
+        // dentro del panel del diseño «Jarvis móvil futurista» (monitores, calidad, tarjetas,
+        // órdenes y pestañas); en horizontal, o con «Pantalla completa», ocupa toda la pantalla.
+        stage = AspectFrame(this).apply {
+            background = rounded(getColor(R.color.panel_light), getColor(R.color.border_strong))
+            clipToOutline = true
+        }
         // El vídeo queda siempre debajo (una TextureView oculta no crea su superficie);
         // en modo vídeo se quita la imagen de encima.
         video = ZoomTextureView(this)
@@ -141,63 +160,104 @@ class ScreenActivity : Activity() {
 
             override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {}
         }
-        root.addView(video, FrameLayout.LayoutParams(-1, -1))
+        stage.addView(video, FrameLayout.LayoutParams(-1, -1))
         image = ZoomImageView(this)
         image.zoom.onTap = { toggleBars() }
-        root.addView(image, FrameLayout.LayoutParams(-1, -1))
+        stage.addView(image, FrameLayout.LayoutParams(-1, -1))
         overlay = OverlayView(this).apply { zoom = image.zoom }
         image.zoom.onChange = { overlay.invalidate() }
         video.zoom.onChange = { overlay.invalidate() }
         overlay.onSelected = { x, y, w, h -> askAboutZone(x, y, w, h) }
-        root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
-
-        topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0xCC0D1B2A.toInt())
-            setPadding(dp(6), dp(4), dp(6), dp(4))
-        }
-        topBar.addView(chip("✕", R.color.text) { finish() })
-        monitors = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        topBar.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(monitors)
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        selectChip = chip("🔍", R.color.text) { toggleSelect() }
-        topBar.addView(selectChip)
-        padChip = chip("🖱", R.color.text) { toggleTouchpad() }
-        topBar.addView(padChip)
-        audioOn = prefs.getBoolean("pantalla_audio", false)
-        audioChip = chip("", R.color.text) { toggleAudio() }
-        topBar.addView(audioChip)
-        refreshAudioChip()
-        quality = chip("", R.color.violet) { toggleQuality() }
-        topBar.addView(quality)
-        root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-
+        stage.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        brackets = Brackets(this)
+        stage.addView(brackets, FrameLayout.LayoutParams(-1, -1))
         info = TextView(this).apply {
             setTextColor(getColor(R.color.muted))
             textSize = 11f
-            typeface = Typeface.MONOSPACE
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            setBackgroundColor(0x99000000.toInt())
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(0x99000000.toInt()) }
         }
-        root.addView(info, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { topMargin = dp(52) })
+        stage.addView(info, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { setMargins(dp(8), dp(8), dp(8), 0) })
+        quality = TextView(this).apply {  // «AUTO · 60 FPS · AUDIO», abajo en el centro
+            setTextColor(getColor(R.color.accent_light))
+            textSize = 11f
+            typeface = headingFont()
+            letterSpacing = 0.06f
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(0xCC05070C.toInt()) }
+        }
+        stage.addView(quality, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(10)
+        })
 
-        bottom = LinearLayout(this).apply {
+        // --- Vertical: el panel del diseño ---
+        panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xDD0D1B2A.toInt())
-            setPadding(dp(8), dp(6), dp(8), dp(8))
+            setBackgroundColor(getColor(R.color.bg))
+            fitsSystemWindows = true
         }
+        audioOn = prefs.getBoolean("pantalla_audio", false)
+        audioChip = TextView(this).apply { setOnClickListener { toggleAudio() } }
+        refreshAudioChip()
+        val live = statusPill("").apply {
+            text = SpannableString("●  EN VIVO").apply {
+                setSpan(ForegroundColorSpan(getColor(R.color.error)), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            setTextColor(getColor(R.color.text))
+        }
+        panel.addView(header("Pantalla", audioChip, live))
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(12))
+        }
+        panel.addView(ScrollView(this).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        monitors = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(getColor(R.color.panel), getColor(R.color.border))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        body.addView(monitors, LinearLayout.LayoutParams(-1, -2))
+        stageSlot = FrameLayout(this)
+        body.addView(stageSlot, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+
+        val qualityRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        qualityRow.addView(monoLabel("CALIDAD", getColor(R.color.muted)), LinearLayout.LayoutParams(0, -2, 1f))
+        qualityChips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        qualityRow.addView(qualityChips)
+        body.addView(qualityRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val first = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val second = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        padChip = actionCard(R.drawable.ic_tab_screen, R.color.accent_light, "Touchpad", "Desactivado") { toggleTouchpad() }
+        padSubtitle = (padChip as LinearLayout).getChildAt(2) as TextView
+        selectChip = actionCard(R.drawable.ic_zone, R.color.violet, "¿Qué es esto?", "Marca una zona") { toggleSelect() }
+        val keyboard = actionCard(R.drawable.ic_keyboard, R.color.cyan, "Teclado", "Escribe en la PC") {
+            if (touchpadOn) typeOnPc() else toast("Activa el touchpad para escribir en la PC.")
+        }
+        val full = actionCard(R.drawable.ic_fullscreen, R.color.cyan, "Pantalla completa", "Girar a horizontal") {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        first.addView(padChip, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(10) })
+        first.addView(selectChip, LinearLayout.LayoutParams(0, -2, 1f))
+        second.addView(keyboard, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(10) })
+        second.addView(full, LinearLayout.LayoutParams(0, -2, 1f))
+        grid.addView(first)
+        grid.addView(second, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        body.addView(grid, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+
         reply = TextView(this).apply {
             setTextColor(getColor(R.color.text))
             textSize = 14f
             maxLines = 4
             visibility = View.GONE
-            setPadding(dp(4), 0, dp(4), dp(6))
+            background = rounded(getColor(R.color.panel_light), getColor(R.color.border))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             setOnClickListener { maxLines = if (maxLines == 4) 30 else 4 }
         }
-        bottom.addView(reply)
+        body.addView(reply, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+
         keys = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             visibility = View.GONE
@@ -207,44 +267,202 @@ class ScreenActivity : Activity() {
             "Tab" to "tab", "Alt+Tab" to "alttab", "⊞" to "win")) {
             keys.addView(chip(label, R.color.cyan) {
                 if (action == "type") typeOnPc() else sender?.key(action)
-            }.apply { setBackgroundColor(getColor(R.color.panel_light)) },
+            }.apply { background = rounded(getColor(R.color.panel_light), getColor(R.color.border)); gravity = Gravity.CENTER },
                 LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(3) })
         }
-        bottom.addView(keys)
+
+        bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(getColor(R.color.panel))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        keysSlot = FrameLayout(this)
+        bottom.addView(keysSlot)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         input = EditText(this).apply {
-            hint = "Dile a Jarvis qué hacer con lo que ves…"
+            hint = "Ordena algo sobre esta pantalla…"
             setHintTextColor(getColor(R.color.muted))
             setTextColor(getColor(R.color.text))
             textSize = 15f
             maxLines = 3
             imeOptions = EditorInfo.IME_ACTION_SEND
             setBackgroundResource(R.drawable.bg_input)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            minHeight = dp(48)
             setOnEditorActionListener { _, action, _ ->
                 if (action == EditorInfo.IME_ACTION_SEND) { send(); true } else false
             }
         }
         row.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-        mic = button("🎙") { toggleMic() }
-        row.addView(mic, LinearLayout.LayoutParams(dp(52), dp(48)).apply { marginStart = dp(6) })
-        row.addView(button("➤") { send() }, LinearLayout.LayoutParams(dp(52), dp(48)).apply { marginStart = dp(4) })
+        mic = button("") { toggleMic() }.apply { iconButton(R.drawable.ic_mic) }
+        row.addView(mic, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
+        row.addView(button("") { send() }.apply { iconButton(R.drawable.ic_send, primary = true) },
+            LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
         bottom.addView(row)
-        root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        panel.addView(bottom)
+        panel.addView(Tabs.bar(this, "screen"))
 
-        setContentView(root)
-        screenRoot = root
+        // --- Horizontal: solo el vídeo, con una barra que se oculta al tocar ---
+        fullscreen = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xE60A0F1A.toInt())
+            setPadding(dp(6), dp(4), dp(10), dp(4))
+        }
+        topBar.addView(chip("", R.color.text) { exitFullscreen() }.apply {
+            contentDescription = "Salir de pantalla completa"
+            centerIcon(R.drawable.ic_close, getColor(R.color.text))
+            minWidth = dp(48)
+            minHeight = dp(44)
+        })
+        fullTitle = monoLabel("", getColor(R.color.accent_light), 12f)
+        topBar.addView(fullTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        fullKeysSlot = FrameLayout(this)
+
+        screenRoot = FrameLayout(this).apply { setBackgroundColor(getColor(R.color.bg)) }
+        setContentView(screenRoot)
+        applyLayout(resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
         refreshQuality()
+    }
+
+    // --- Vertical y pantalla completa ---------------------------------------------------
+
+    private lateinit var stage: AspectFrame
+    private lateinit var brackets: View
+    private lateinit var panel: LinearLayout
+    private lateinit var fullscreen: FrameLayout
+    private lateinit var stageSlot: FrameLayout
+    private lateinit var keysSlot: FrameLayout
+    private lateinit var fullKeysSlot: FrameLayout
+    private lateinit var qualityChips: LinearLayout
+    private lateinit var padSubtitle: TextView
+    private lateinit var fullTitle: TextView
+    private var landscape = false
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyLayout(newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
+    }
+
+    /** Pasa el escenario (vídeo) y las teclas del touchpad al panel vertical o a la pantalla completa. */
+    private fun applyLayout(wide: Boolean) {
+        landscape = wide
+        (stage.parent as? ViewGroup)?.removeView(stage)
+        (keys.parent as? ViewGroup)?.removeView(keys)
+        screenRoot.removeAllViews()
+        if (wide) {
+            stage.fixedRatio = false
+            stage.background = null
+            brackets.visibility = View.GONE
+            fullscreen.removeAllViews()
+            fullscreen.addView(stage, FrameLayout.LayoutParams(-1, -1))
+            fullscreen.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+            fullscreen.addView(keys, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+                setMargins(dp(8), 0, dp(8), dp(8))
+            })
+            screenRoot.addView(fullscreen, FrameLayout.LayoutParams(-1, -1))
+            topBar.visibility = View.VISIBLE
+            systemBars(false)
+        } else {
+            stage.fixedRatio = true
+            stage.background = rounded(getColor(R.color.panel_light), getColor(R.color.border_strong))
+            brackets.visibility = View.VISIBLE
+            stageSlot.addView(stage, FrameLayout.LayoutParams(-1, -2))
+            keysSlot.addView(keys, FrameLayout.LayoutParams(-1, -2))
+            screenRoot.addView(panel, FrameLayout.LayoutParams(-1, -1))
+            systemBars(true)
+        }
+        info.visibility = View.VISIBLE
+        quality.visibility = View.VISIBLE
+    }
+
+    private fun exitFullscreen() {
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
+
+    @Suppress("DEPRECATION")
+    private fun systemBars(show: Boolean) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val controller = window.insetsController ?: return
+            if (show) controller.show(WindowInsets.Type.systemBars())
+            else {
+                controller.hide(WindowInsets.Type.systemBars())
+                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            window.decorView.systemUiVisibility = if (show) 0 else
+                (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
+        }
+    }
+
+    /** Tarjeta de acción del diseño: ícono, título y una línea debajo; se enciende si está activa. */
+    private fun actionCard(icon: Int, iconColor: Int, title: String, subtitle: String, action: () -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            minimumHeight = dp(92)
+            setPadding(dp(14), dp(14), dp(14), dp(12))
+            isClickable = true
+            setOnClickListener { action() }
+            addView(View(this@ScreenActivity).apply { centerIcon(icon, getColor(iconColor), 22) },
+                LinearLayout.LayoutParams(dp(24), dp(24)))
+            addView(TextView(this@ScreenActivity).apply {
+                text = title
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(getColor(R.color.text))
+                setPadding(0, dp(10), 0, dp(2))
+            })
+            addView(TextView(this@ScreenActivity).apply {
+                text = subtitle
+                textSize = 12f
+                setTextColor(getColor(R.color.muted))
+            })
+            paintCard(this, false, R.color.cyan)
+        }
+
+    private fun paintCard(card: View, active: Boolean, accent: Int) {
+        card.background = if (active) touchable(getColor(if (accent == R.color.violet) R.color.violet_dark else R.color.cyan_dark),
+            getColor(accent)) else touchable(getColor(R.color.panel), getColor(R.color.border))
+    }
+
+    /** Las cuatro calidades del diseño (Auto, Baja, Media, Alta) sobre los modos de siempre. */
+    private val qualityOptions = listOf("Auto" to "AUTO", "Baja" to "AHORRO", "Media" to "30 FPS", "Alta" to "60 FPS")
+
+    private fun showQualityChips() {
+        qualityChips.removeAllViews()
+        for ((label, value) in qualityOptions) {
+            val selected = mode == value
+            qualityChips.addView(TextView(this).apply {
+                text = label
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                minWidth = dp(52)
+                setPadding(dp(12), 0, dp(12), 0)
+                setTextColor(getColor(if (selected) R.color.bg else R.color.text))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    if (selected) setColor(getColor(R.color.cyan)) else setStroke(dp(1), getColor(R.color.border_strong))
+                }
+                setOnClickListener {
+                    mode = value
+                    prefs.edit().putString("pantalla_calidad", mode).apply()
+                    refreshQuality()
+                }
+            }, LinearLayout.LayoutParams(-2, dp(36)).apply { marginStart = dp(6) })
+        }
     }
 
     private fun chip(text: String, color: Int, action: () -> Unit): TextView = TextView(this).apply {
         this.text = text
         setTextColor(getColor(color))
         textSize = 13f
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        typeface = headingFont()
+        letterSpacing = 0.08f
         setPadding(dp(12), dp(10), dp(12), dp(10))
         setOnClickListener { action() }
     }
@@ -258,12 +476,13 @@ class ScreenActivity : Activity() {
         setOnClickListener { action() }
     }
 
+    /** En pantalla completa, un toque muestra u oculta la barra de arriba y los datos del vídeo. */
     private fun toggleBars() {
-        val show = topBar.visibility != View.VISIBLE
-        val state = if (show) View.VISIBLE else View.GONE
+        if (!landscape) return
+        val state = if (topBar.visibility != View.VISIBLE) View.VISIBLE else View.GONE
         topBar.visibility = state
-        bottom.visibility = state
         info.visibility = state
+        quality.visibility = state
     }
 
     // --- Puntero, «¿Qué es esto?», touchpad y audio -------------------------------------
@@ -279,11 +498,11 @@ class ScreenActivity : Activity() {
     private fun toggleSelect() {
         if (overlay.mode == OverlayView.Mode.SELECT) {
             overlay.mode = if (touchpadOn) OverlayView.Mode.TOUCHPAD else OverlayView.Mode.NONE
-            selectChip.setBackgroundColor(Color.TRANSPARENT)
+            paintCard(selectChip, false, R.color.violet)
             return
         }
         overlay.mode = OverlayView.Mode.SELECT
-        selectChip.setBackgroundColor(getColor(R.color.cyan_dark))
+        paintCard(selectChip, true, R.color.violet)
         showReply("Marca con el dedo la zona sobre la que quieres preguntar.")
     }
 
@@ -352,7 +571,8 @@ class ScreenActivity : Activity() {
             overlay.touchpad = null
             if (overlay.mode == OverlayView.Mode.TOUCHPAD) overlay.mode = OverlayView.Mode.NONE
         }
-        padChip.setBackgroundColor(if (on) getColor(R.color.error) else Color.TRANSPARENT)
+        paintCard(padChip, on, R.color.violet)
+        padSubtitle.text = if (on) "Activado · riesgo alto" else "Desactivado"
         keys.visibility = if (on) View.VISIBLE else View.GONE
     }
 
@@ -374,11 +594,16 @@ class ScreenActivity : Activity() {
         audioOn = !audioOn
         prefs.edit().putBoolean("pantalla_audio", audioOn).apply()
         refreshAudioChip()
+        refreshQuality()
         if (audioOn && effective().fps == 0) toast("El audio de la PC llega solo en los modos de vídeo (60 o 30 FPS).")
     }
 
     private fun refreshAudioChip() {
-        audioChip.text = if (audioOn) "🔊" else "🔇"
+        audioChip.contentDescription = if (audioOn) "Quitar el audio de la PC" else "Escuchar el audio de la PC"
+        audioChip.minWidth = dp(44)
+        audioChip.minHeight = dp(44)
+        audioChip.centerIcon(if (audioOn) R.drawable.ic_volume else R.drawable.ic_volume_off,
+            getColor(if (audioOn) R.color.accent_light else R.color.muted))
     }
 
     private fun toggleQuality() {
@@ -403,13 +628,18 @@ class ScreenActivity : Activity() {
     }
 
     private fun refreshQuality() {
-        val used = effective().name
-        quality.text = when {
-            mode == "AUTO" -> "AUTO · $used"
-            used != mode -> "$mode → $used"
+        val used = effective()
+        val text = when {
+            mode == "AUTO" -> "AUTO · ${used.name}"
+            used.name != mode -> "$mode → ${used.name}"
             else -> mode
         }
+        quality.text = if (audioOn && used.fps > 0) "$text · AUDIO" else text
+        fullTitle.text = monitorName
+        showQualityChips()
     }
+
+    private var monitorName = ""
 
     /**
      * Wi-Fi o cable: alguna red (que no sea la VPN de Tailscale) con internet.
@@ -427,17 +657,26 @@ class ScreenActivity : Activity() {
         }
     }
 
+    /** Selector de monitores del diseño: botones del mismo ancho; el elegido, con borde azul. */
     private fun showMonitors(list: List<Pair<Int, String>>) {
         monitors.removeAllViews()
         for ((number, name) in list) {
             val selected = number == monitor
-            monitors.addView(chip(name, if (selected) R.color.cyan else R.color.muted) {
+            if (selected) monitorName = name
+            monitors.addView(chip(name, if (selected) R.color.accent_light else R.color.muted) {
                 monitor = number
                 prefs.edit().putInt("pantalla", number).apply()
                 showMonitors(list)
                 refreshQuality()
-            }.apply { if (selected) setBackgroundColor(getColor(R.color.cyan_dark)) })
+            }.apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                textSize = if (list.size > 3) 11f else 13f
+                setPadding(dp(4), dp(12), dp(4), dp(12))
+                background = if (selected) rounded(getColor(R.color.cyan_dark), getColor(R.color.cyan)) else null
+            }, LinearLayout.LayoutParams(0, -2, 1f))
         }
+        refreshQuality()
     }
 
     // --- Ciclo de vida ------------------------------------------------------------------
@@ -476,7 +715,7 @@ class ScreenActivity : Activity() {
         generation++
         recorder?.stop()
         recorder = null
-        mic.text = "🎙"
+        mic.iconButton(R.drawable.ic_mic)
     }
 
     private fun loadMonitors(client: Api, mine: Int) {
@@ -744,7 +983,7 @@ class ScreenActivity : Activity() {
         val current = recorder
         if (current != null) {
             recorder = null
-            mic.text = "🎙"
+            mic.iconButton(R.drawable.ic_mic)
             val wav = current.stop()
             val client = api()
             if (wav == null || client == null) {
@@ -772,7 +1011,7 @@ class ScreenActivity : Activity() {
             return
         }
         recorder = fresh
-        mic.text = "■"
+        mic.iconButton(R.drawable.ic_stop, active = true)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

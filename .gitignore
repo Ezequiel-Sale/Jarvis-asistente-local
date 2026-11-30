@@ -67,6 +67,8 @@ cuentas/
 # Portadas de los juegos (las descarga Jarvis o las sube el usuario)
 portadas/
 juegos_cache.json
+juegos_ejecutables.json
+juegos_ejecutables.tmp
 juegos_cache.tmp
 apps_inicio.json
 apps_inicio.tmp

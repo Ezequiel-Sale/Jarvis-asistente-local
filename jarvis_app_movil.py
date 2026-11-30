@@ -9,6 +9,7 @@ import jarvis_audio_devices
 import jarvis_core as core
 import jarvis_dashboard
 import jarvis_media
+import jarvis_floating
 import jarvis_mobile
 import jarvis_system_info
 import jarvis_vision
@@ -164,6 +165,7 @@ class MovilMixin:
     def _refresh_screen_badge(self, aviso=None) -> None:
         aviso = aviso or self._screen_badge
         etiqueta = getattr(self, "_screen_badge_label", None)
+        dpi = jarvis_floating.dpi_de_avisos(self.root)
         if aviso is None or etiqueta is None or not etiqueta.winfo_exists():
             if self.mobile.control_activo():
                 self._show_screen_badge()
@@ -174,6 +176,8 @@ class MovilMixin:
         else:
             etiqueta.configure(text="📱  El celular está viendo la pantalla  ·  clic para cortar", fg=CYAN)
             aviso.configure(bg=CYAN)
+        etiqueta.configure(font=jarvis_floating.fuente(dpi, "Segoe UI", 10, "bold"),
+                           padx=round(14 * dpi / 96), pady=round(6 * dpi / 96))
         aviso.update_idletasks()
         x = (aviso.winfo_screenwidth() - aviso.winfo_reqwidth()) // 2
         aviso.geometry(f"+{max(0, x)}+8")
@@ -230,7 +234,7 @@ class MovilMixin:
             self.mobile.registro.publicar("file", root=raiz, path=relativa.as_posix(), name=archivo.name, size=tamano)
             return (f"Le mandé «{archivo.name}» ({jarvis_archivos.tamano_legible(tamano)}) al celular: "
                     "le llega como notificación para descargarlo.")
-        raise ToolError("Solo puedo mandar archivos de Descargas, Documentos o los otros discos (no del disco del sistema).")
+        raise ToolError("Solo puedo mandar archivos de Descargas, Documentos, tu carpeta personal o los otros discos.")
 
     # --- Pestaña «Atajos» y guía de comandos del celular -------------------------------
     _CACHE_JUEGOS_MOVIL = 60.0

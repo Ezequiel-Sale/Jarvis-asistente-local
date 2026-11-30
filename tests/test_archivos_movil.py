@@ -5,6 +5,7 @@ y con funciones falsas.
 """
 
 import io
+import os
 import json
 import queue
 import tempfile
@@ -61,13 +62,16 @@ class FolderTests(unittest.TestCase):
         with self.assertRaises(a.ErrorArchivo):
             a.guardar_subida(io.BytesIO(b""), 0, "vacio.txt", self.base)
 
-    def test_other_disks_but_not_the_system_one(self) -> None:
+    def test_personal_folder_and_other_disks_but_not_the_system_one(self) -> None:
+        """2026-11-28: del disco del sistema solo la carpeta personal (C:\\Users\\<usuario>)."""
         from jarvis_system_info import Disco
 
         discos = [Disco("C:", "", 1, 2), Disco("D:", "Juegos", 1, 2), Disco("E:", "", 1, 2)]
         with patch("jarvis_system_info.listar_discos", return_value=discos),                 patch.dict("os.environ", {"SystemDrive": "C:"}):
-            self.assertEqual([r["key"] for r in a.raices()], ["descargas", "documentos", "disco:D", "disco:E"])
-            self.assertEqual(a.raices()[2]["name"], "Disco D: (Juegos)")
+            self.assertEqual([r["key"] for r in a.raices()],
+                             ["descargas", "documentos", "personal", "disco:D", "disco:E"])
+            self.assertEqual(a.raices()[3]["name"], "Disco D: (Juegos)")
+            self.assertEqual(a.carpeta("personal"), Path.home())
             self.assertEqual(a.carpeta("disco:D"), Path("D:\\"))
             for mala in ("disco:C", "disco:Z", "escritorio"):
                 with self.subTest(raiz=mala), self.assertRaises(a.ErrorArchivo):
@@ -78,6 +82,19 @@ class FolderTests(unittest.TestCase):
         (self.base / "System Volume Information").mkdir()
         self.assertNotIn("$RECYCLE.BIN", [e["name"] for e in a.listar(self.base)])
         self.assertNotIn("System Volume Information", [e["name"] for e in a.listar(self.base)])
+
+    @unittest.skipUnless(os.name == "nt", "atributos de archivo de Windows")
+    def test_hidden_and_system_attributes_are_not_listed(self) -> None:
+        import ctypes
+
+        for nombre, atributo in (("AppData", 0x2), ("Recovery", 0x4), ("Visible", 0)):
+            (self.base / nombre).mkdir()
+            if atributo:
+                ctypes.windll.kernel32.SetFileAttributesW(str(self.base / nombre), atributo)
+        nombres = [e["name"] for e in a.listar(self.base)]
+        self.assertIn("Visible", nombres)
+        self.assertNotIn("AppData", nombres)
+        self.assertNotIn("Recovery", nombres)
 
     def test_readable_size(self) -> None:
         self.assertEqual(a.tamano_legible(500), "500 B")
@@ -170,7 +187,7 @@ class ToolTests(unittest.TestCase):
             activo=lambda: True, registro=SimpleNamespace(publicar=lambda tipo, **d: publicados.append((tipo, d)))))
         with patch.object(a, "carpeta", lambda raiz: base if raiz == "documentos" else base / "no_es"):
             texto = JarvisApp._tool_send_file_to_phone(host, str(archivo))
-            with self.assertRaisesRegex(ToolError, "Descargas, Documentos o los otros discos"):
+            with self.assertRaisesRegex(ToolError, "Descargas, Documentos, tu carpeta personal o los otros discos"):
                 JarvisApp._tool_send_file_to_phone(host, str(Path(tempfile.mkdtemp()) / "x.txt"))
         self.assertIn("foto.png", texto)
         self.assertEqual(publicados, [("file", {"root": "documentos", "path": "Sub/foto.png", "name": "foto.png",
