@@ -72,4 +72,6 @@ juegos_ejecutables.tmp
 juegos_cache.tmp
 apps_inicio.json
 apps_inicio.tmp
+servicios_desactivados.json
+servicios_desactivados.tmp
 /cache/

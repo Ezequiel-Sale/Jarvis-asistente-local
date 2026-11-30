@@ -534,6 +534,49 @@ def enfocar(hwnd: int, user32=None) -> bool:
     return bool(user32.SetForegroundWindow(hwnd))
 
 
+def enfocar_y_esperar(hwnd: int, user32=None, *, limite: float = 1.0, asentar: float = 0.3, dormir=None) -> bool:
+    """``enfocar`` y esperar a que quede al frente (``asentar``: que el programa se entere). True si quedó."""
+    import time
+
+    dormir = dormir or time.sleep
+    user32 = user32 or _user32()
+    if user32.GetForegroundWindow() != hwnd:
+        enfocar(hwnd, user32)
+        for _ in range(max(1, round(limite / 0.05))):
+            if user32.GetForegroundWindow() == hwnd:
+                break
+            dormir(0.05)
+        else:
+            return False
+    dormir(asentar)
+    return user32.GetForegroundWindow() == hwnd
+
+
+def titulo_de(hwnd: int, user32=None) -> str:
+    user32 = user32 or _user32()
+    largo = user32.GetWindowTextLengthW(hwnd)
+    texto = ctypes.create_unicode_buffer(largo + 1)
+    user32.GetWindowTextW(hwnd, texto, largo + 1)
+    return texto.value
+
+
+def esperar_pagina(hwnd: int, antes: str, url: str, user32=None, *, limite: float = 5.0, titulo=None,
+                   dormir=None) -> bool:
+    """True si el título de la ventana de Brave cambió (o ya era el de ese sitio) tras navegar a ``url``."""
+    import time
+    from urllib.parse import urlsplit
+
+    titulo, dormir = titulo or (lambda: titulo_de(hwnd, user32)), dormir or time.sleep
+    partes = [p for p in (urlsplit(url).hostname or "").casefold().split(".") if p != "www"]
+    sitio = partes[0] if partes else ""
+    for _ in range(max(1, round(limite / 0.2))):
+        actual = titulo()
+        if actual != antes or (sitio and sitio in actual.casefold()):
+            return True
+        dormir(0.2)
+    return False
+
+
 def cambiar_estado(app: str, accion: str, *, ventanas: list[Ventana] | None = None,
                    propio_pid: int | None = None, mostrar=None, en_monitor=None,
                    monitor: int | None = None) -> tuple[int, list[str]]:

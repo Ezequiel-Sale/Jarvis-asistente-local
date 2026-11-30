@@ -57,6 +57,25 @@ class OrdenesDeLaIADirectasTests(unittest.TestCase):
         self.assertEqual(jarvis_commands.detectar_comando_monitores("Mover WhatsApp a la izquierda del monitor 2"),
                          ("arrange_windows", {"windows": [{"app": "whatsapp", "position": "left"}], "monitor": 2}))
 
+    # 2026-11-28/30
+    def test_recargar_pantalla_y_navegador(self):
+        for frase in ("Recarga la pantalla", "Recargue el navegador", "Recarga el navegador", "Recargue la página"):
+            with self.subTest(frase=frase):
+                self.assertEqual(jarvis_commands.detectar_comando_ventanas(frase),
+                                 ("browser_history", {"action": "reload"}))
+        for frase in ("actualiza el navegador", "recarga el modelo", "recarga la pantalla del celular"):
+            with self.subTest(frase=frase):
+                self.assertIsNone(jarvis_commands.detectar_comando_ventanas(frase))
+
+    def test_cable_en_primera_persona(self):
+        import jarvis_red
+
+        for frase, estado in (("Desconecto el cable Ethernet", "off"), ("Desactivo el cable Internet", "off"),
+                              ("Apago la placa de red", "off"), ("Conecto el cable Ethernet", "on"),
+                              ("Activo el cable Internet", "on")):
+            with self.subTest(frase=frase):
+                self.assertEqual(jarvis_red.detectar(frase), ("network_adapter", {"name": "Ethernet", "state": estado}))
+
 
 if __name__ == "__main__":
     unittest.main()

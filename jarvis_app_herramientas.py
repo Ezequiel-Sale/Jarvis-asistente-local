@@ -419,11 +419,24 @@ class HerramientasMixin:
         def en_ese_monitor(ventanas: list[int]) -> int | None:
             return next((h for h in ventanas if user32.MonitorFromWindow(h, 2) == objetivo), None)
 
-        from jarvis_system import interactuar_con_ventana_brave
+        from jarvis_system import interactuar_con_ventana_brave, obtener_ventanas_brave
 
-        if interactuar_con_ventana_brave(brave, 0x54 if new_tab else 0x4C, url, en_ese_monitor):
+        hwnd = en_ese_monitor(obtener_ventanas_brave(brave))
+        if hwnd is not None:
+            import jarvis_brave
+
             donde = "una pestaña nueva de Brave" if new_tab else "Brave"
-            return f"Abrí {url} en {donde}, en el monitor {numero}."
+            listo = f"Abrí {url} en {donde}, en el monitor {numero}."
+            # 2026-11-30: con Twitch en ese monitor el teclado no navegó y Jarvis dijo que sí. La extensión
+            # usa la última ventana de Brave con foco, así que primero se la trae al frente.
+            if jarvis_brave.disponible() and jarvis_windows.enfocar_y_esperar(hwnd, user32) \
+                    and jarvis_brave.abrir_url(url, nueva=new_tab):
+                return listo
+            antes_titulo = jarvis_windows.titulo_de(hwnd, user32)
+            if interactuar_con_ventana_brave(brave, 0x54 if new_tab else 0x4C, url, lambda _ventanas: hwnd):
+                if not jarvis_windows.esperar_pagina(hwnd, antes_titulo, url, user32):
+                    raise RuntimeError(f"Escribí {url} en Brave, pero la página del monitor {numero} no cambió.")
+                return listo
         antes = {v.hwnd for v in jarvis_windows.listar_ventanas() if v.programa == "brave"}
         subprocess.Popen([str(brave), "--new-window", url], shell=False)
         nueva = jarvis_pestanas._ventana_nueva(antes)

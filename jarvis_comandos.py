@@ -164,6 +164,9 @@ CATALOGO: tuple[Seccion, ...] = (
        ("Grabá la pantalla del monitor 1 por 30 segundos", "Graba sin sonido en Videos\\Jarvis."),
        ("Dejá de grabar", "Corta la grabación en curso."),
        ("¿Cómo está el servicio de Windows Update?", "Dice si un servicio de Windows está en marcha."),
+       ("¿Qué servicios puedo desactivar?", "Los que no hacen falta, cuánta memoria usan y para qué sirven."),
+       ("Desactivá el servicio TeamViewer", "Ya no arranca con Windows (siempre pregunta). «Reactivá el servicio "
+        "TeamViewer» lo deja como estaba."),
        ("Reiniciá el servicio de impresión", "Inicia, detiene o reinicia un servicio (siempre pregunta)."),
        ("¿Qué programas no responden?", "Lista las ventanas colgadas."),
        ("Cerrá los programas que no responden", "Los cierra a la fuerza (pregunta antes)."),

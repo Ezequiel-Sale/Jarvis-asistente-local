@@ -22,6 +22,10 @@ class FrasesTests(unittest.TestCase):
             "detené el servicio Spooler": ("service_control", {"name": "spooler", "action": "stop"}),
             "¿cómo está el servicio de Windows Update?": ("service_status", {"name": "windows update"}),
             "qué servicios están corriendo": ("service_status", {"only_running": True}),
+            "¿qué servicios puedo desactivar?": ("service_status", {"review": True}),
+            "dime qué servicios puedo desactivar para optimizar la pc": ("service_status", {"review": True}),
+            "desactivá el servicio TeamViewer": ("service_control", {"name": "teamviewer", "action": "disable"}),
+            "reactivá el servicio TeamViewer": ("service_control", {"name": "teamviewer", "action": "enable"}),
             "qué programas no responden": ("process_control", {"action": "hung"}),
             "cerrá los programas que no responden": ("process_control", {"action": "kill_hung"}),
             "forzá el cierre de Discord": ("process_control", {"action": "kill_hung", "name": "discord"}),
@@ -61,6 +65,89 @@ class ServiciosTests(unittest.TestCase):
             s.controlar_servicio("impresion", "stop", leer=leer, ejecutar=lambda *_: None)
         with self.assertRaises(PermissionError):
             s.controlar_servicio("WinDefend", "stop", leer=leer, ejecutar=lambda *_: None)
+
+
+class OptimizarServiciosTests(unittest.TestCase):
+    """2026-11-30: la IA recibía 40 de 115 servicios y recomendó desactivar CoreMessaging."""
+
+    def setUp(self) -> None:
+        carpeta = tempfile.TemporaryDirectory()
+        self.addCleanup(carpeta.cleanup)
+        parche = patch.object(s, "ruta_inicios", return_value=Path(carpeta.name) / "servicios.json")
+        parche.start()
+        self.addCleanup(parche.stop)
+        self.estado = {"TeamViewer": ["TeamViewer", "Running", "Automatic", 22],
+                       "CoreMessagingRegistrar": ["CoreMessaging", "Running", "Automatic", 0],
+                       "Tailscale": ["Tailscale", "Running", "Automatic", 75],
+                       "cbdhsvc_8becf": ["cbdhsvc_8becf", "Running", "Automatic", 0]}
+        self.ordenes: list[str] = []
+        self.se_detiene = True
+
+    def leer(self, _script: str) -> str:
+        return "\n".join(f"{n}|{v[0]}|{v[1]}|{v[2]}|{v[3]}" for n, v in self.estado.items())
+
+    def ejecutar(self, script: str, _t: float) -> None:
+        self.ordenes.append(script)
+        nombre = script.split("'")[1]
+        if script.startswith("Set-Service"):
+            self.estado[nombre][2] = script.split("-StartupType ")[1].split()[0]
+        elif script.startswith("Start-Service"):
+            self.estado[nombre][1] = "Running"
+        elif self.se_detiene:
+            self.estado[nombre][1] = "Stopped"
+        else:
+            raise RuntimeError("no se puede detener")
+
+    def hacer(self, nombre: str, accion: str) -> str:
+        return s.controlar_servicio(nombre, accion, leer=self.leer, ejecutar=self.ejecutar)
+
+    def test_full_list_with_reasons(self) -> None:
+        for i in range(120):
+            self.estado[f"Svc{i}"] = [f"Servicio {i}", "Running", "Manual", 0]
+        texto = s.estado_servicio(only_running=True, leer=self.leer)
+        self.assertIn("Hay 124 servicios", texto)
+        self.assertIn("Servicio 119", texto)  # sin recortar
+        candidatos, resto = texto.split("NO CONVIENE")
+        self.assertIn("TeamViewer, 22 MB: control remoto", candidatos)
+        self.assertNotIn("CoreMessaging", candidatos)
+        self.assertIn("Tailscale: conecta el celular", resto)
+        breve = s.estado_servicio(review=True, leer=self.leer)
+        self.assertIn("TeamViewer", breve)
+        self.assertNotIn("Servicio 119", breve)
+        self.assertIn("Los otros 123", breve)
+
+    def test_lists_do_not_overlap(self) -> None:
+        self.assertFalse(set(s.CANDIDATOS) & (set(s.NO_TOCAR) | s.PROTEGIDOS))
+        for nombre in (*s.CANDIDATOS, *s.NO_TOCAR):
+            self.assertEqual(nombre, nombre.casefold())
+
+    def test_disable_and_enable_as_before(self) -> None:
+        self.assertIn("Desactivé", self.hacer("teamviewer", "disable"))
+        self.assertEqual(self.estado["TeamViewer"][1:3], ["Stopped", "Disabled"])
+        self.assertFalse(any("-Force" in o for o in self.ordenes))
+        self.assertIn("ya estaba", self.hacer("teamviewer", "disable"))
+        self.assertIn("inicio automático", self.hacer("teamviewer", "enable"))
+        self.assertEqual(self.estado["TeamViewer"][1:3], ["Running", "Automatic"])
+        self.assertIn("no está desactivado", self.hacer("teamviewer", "enable"))
+
+    def test_reports_when_it_does_not_stop(self) -> None:
+        self.se_detiene = False
+        self.assertIn("hasta que reinicies", self.hacer("teamviewer", "disable"))
+        self.estado["TeamViewer"][1:3] = ["Running", "Automatic"]
+        with self.assertRaises(RuntimeError):  # dijo que sí pero no cambió
+            s.controlar_servicio("teamviewer", "disable", leer=self.leer, ejecutar=lambda *_: None)
+
+    def test_never_disables_the_needed_ones(self) -> None:
+        for nombre in ("CoreMessaging", "Tailscale", "cbdhsvc_8becf"):
+            with self.subTest(nombre), self.assertRaises(PermissionError):
+                self.hacer(nombre, "disable")
+        self.assertEqual(self.ordenes, [])
+
+    def test_confirmation_says_it(self) -> None:
+        import jarvis_cards
+
+        self.assertIn("Desactivar el servicio «TeamViewer» (no volverá",
+                      jarvis_cards.describir_paso("service_control", {"name": "TeamViewer", "action": "disable"}))
 
 
 class ProcesosTests(unittest.TestCase):

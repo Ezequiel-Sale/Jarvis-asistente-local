@@ -218,6 +218,11 @@ def _frase_especifica(herramienta: str, a: dict) -> str | None:
         return f"Apretar {a['keys']} en la ventana activa"
     if herramienta == "autopilot" and a.get("goal"):
         return f"Manejar la PC para: {a['goal']}"
+    if herramienta == "service_control" and a.get("name"):
+        verbo = {"start": "Iniciar", "stop": "Detener", "restart": "Reiniciar", "disable": "Desactivar",
+                 "enable": "Reactivar"}.get(accion, str(accion))
+        return f"{verbo} el servicio «{a['name']}»" + (
+            " (no volverá a arrancar hasta que lo reactives)" if accion == "disable" else "")
     if herramienta == "network_adapter" and a.get("name"):
         return f"{'Habilitar' if a.get('state') == 'on' else 'Deshabilitar'} la placa de red «{a['name']}»"
     if herramienta == "email_send" and a.get("to"):

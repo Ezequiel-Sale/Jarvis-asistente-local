@@ -1100,7 +1100,12 @@ _HISTORIAL = {
         r"(?:pagina|web)\s+siguiente)" + _DONDE_NAVEGADOR + r"$"),
     "reload": re.compile(
         r"^(?:(?:p?recarga|recargar|refresca|refrescar|actualiza|actualizar)\s+(?:la\s+|esta\s+)?"
-        r"(?:pagina|pestana|web)|recarga|refresca|(?:(?:pulsa|aprieta|presiona|dale)\s+(?:a\s+)?)?f5)"
+        r"(?:pagina|pestana|web)|"
+        # «Recarga la pantalla», «Recargue el navegador» (2026-11-28, hasta 10 s en la IA). Sin
+        # «actualiza»: «actualiza el navegador» es instalar la versión nueva (winget).
+        r"(?:p?recarga|recargue|recargo|recargar|refresca|refresque|refresco|refrescar)\s+"
+        r"(?:(?:la|esta|el)\s+)?(?:pagina|pestana|web|pantalla|navegador|brave)|"
+        r"recarga|refresca|(?:(?:pulsa|aprieta|presiona|dale)\s+(?:a\s+)?)?f5)"
         + _DONDE_NAVEGADOR + r"$"),
 }
 # Verbos inequívocos: «muestra», «ve a» o «agranda» se confundían con otras órdenes

@@ -97,11 +97,13 @@ def placa_habilitada(name: str, *, leer=interfaces) -> bool:
 
 
 # «desactiva el cable Internet», «activa el cable Ethernet» (2026-11-27): iban a la IA (hasta 18 s).
+# También como oye Whisper el imperativo: «Desconecto el cable Ethernet» (2026-11-30, 56 s en la IA).
 # El Wi-Fi ya tiene su orden (``jarvis_ajustes``, radio de Windows).
 _ORDEN_CABLE = re.compile(
-    r"^(?P<verbo>desactiva|desactive|desactivar|deshabilita|deshabilite|deshabilitar|desconecta|desconecte|"
-    r"desconectar|apaga|apague|apagar|activa|active|activar|habilita|habilite|habilitar|conecta|conecte|"
-    r"conectar|enciende|encienda|encender|prende|prenda|prender|reactiva|reactivar)\s+"
+    r"^(?P<verbo>desactiva|desactive|desactivar|desactivo|deshabilita|deshabilite|deshabilitar|deshabilito|desconecta|desconecte|"
+    r"desconectar|desconecto|apaga|apague|apagar|apago|activa|active|activar|activo|habilita|habilite|"
+    r"habilitar|habilito|conecta|conecte|conecto|"
+    r"conectar|enciende|encienda|encender|enciendo|prende|prenda|prender|reactiva|reactivar)\s+"
     r"(?:el\s+|la\s+)?(?:cable(?:\s+de)?(?:\s+(?:internet|ethernet|red|lan))?"
     r"|(?:placa|tarjeta|adaptador)\s+de\s+red(?:\s+(?:por\s+cable|ethernet|del\s+cable))?"
     r"|ethernet|red\s+por\s+cable|internet\s+por\s+cable)$"

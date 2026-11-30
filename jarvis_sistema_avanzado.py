@@ -3,8 +3,9 @@
 - **Capturas y grabación de pantalla** (``screenshot`` / ``screen_record``): una captura de un monitor (o de
   todos) en ``Imágenes\\Jarvis``; una grabación de un monitor, sin sonido, en ``Videos\\Jarvis`` con mss +
   OpenCV (10 cuadros por segundo, hasta ``MAX_GRABACION`` s). «Dejá de grabar» la corta antes.
-- **Servicios de Windows** (``service_status`` solo lee; ``service_control`` inicia, detiene o reinicia y
-  siempre pregunta). Los imprescindibles del sistema (``PROTEGIDOS``) nunca se detienen.
+- **Servicios de Windows** (``service_status`` solo lee; ``service_control`` inicia, detiene, reinicia,
+  desactiva o reactiva y siempre pregunta). Los imprescindibles (``PROTEGIDOS``) nunca se detienen; los de
+  ``NO_TOCAR`` tampoco se desactivan. Qué conviene desactivar sale de ``CANDIDATOS``, no de la IA.
 - **Procesos colgados y prioridad** (``process_control``): qué ventanas no responden (``IsHungAppWindow``),
   forzar el cierre de una (pregunta) y cambiar la prioridad de un programa.
 """
@@ -12,6 +13,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import logging
 import re
 import subprocess
@@ -167,8 +169,50 @@ PROTEGIDOS = frozenset({
     "schedule", "winmgmt", "windefend", "mpssvc", "bfe", "wscsvc", "cryptsvc", "audiosrv", "audioendpointbuilder",
     "dhcp", "dnscache", "nsi", "lanmanworkstation", "userManager".lower(), "coremessagingregistrar", "brokerinfrastructure",
     "systemeventsbroker", "staterepository", "sense", "wdnissvc", "securityhealthservice", "gpsvc", "themes",
-    "termservice", "trustedinstaller", "appinfo", "wininit", "csrss", "lsass",
+    "termservice", "trustedinstaller", "appinfo", "wininit", "csrss", "lsass", "mdcoresvc",
 })
+
+# 2026-11-30: la IA recibía solo los 40 primeros servicios y recomendó desactivar CoreMessaging «si no usás
+# Outlook». Qué se puede desactivar y qué no lo dice esta lista (nombre en minúsculas → para qué sirve).
+CANDIDATOS: dict[str, str] = {
+    "teamviewer": "control remoto; si no lo usás",
+    "anydesk": "control remoto; si no lo usás",
+    "rvcontrolsvc": "Radmin VPN; si no la usás",
+    "zerotieroneservice": "red ZeroTier; si no la usás",
+    "logmein hamachi tunneling engine": "red Hamachi; si no la usás",
+    "remotemouseservice": "el celular como mouse; si no lo usás",
+    "lghubupdaterservice": "solo actualiza G HUB (dejaría de actualizarse solo)",
+    "gigabyteupdateservice": "solo actualiza los programas de Gigabyte",
+    "diagtrack": "telemetría de Windows",
+    "spooler": "cola de impresión; si no imprimís (se pierde «Imprimir a PDF»)",
+    "fax": "fax; si no lo usás",
+    "mapsbroker": "mapas sin conexión; si no los usás",
+    "remoteregistry": "registro remoto; no hace falta en casa",
+    "retaildemo": "modo de demostración de tiendas",
+    "wersvc": "envía informes de error a Microsoft",
+}
+NO_TOCAR: dict[str, str] = {
+    "tailscale": "conecta el celular con Jarvis",
+    "frameserver": "la cámara (gestos)",
+    "vmms": "Hyper-V: Docker y WSL", "vmcompute": "Hyper-V: Docker y WSL", "hvhost": "Hyper-V: Docker y WSL",
+    "hns": "red de Docker y WSL", "nvagent": "red de Docker y WSL", "sharedaccess": "red de Docker y WSL",
+    "wslservice": "WSL: Docker",
+    "com.docker.service": "Docker",
+    "coworkvmservice": "Claude",
+    "hidhidewatchdog.exe": "el mando", "nefarius virtualpad driver service": "el mando",
+    "bthserv": "Bluetooth", "bthavctpsvc": "Bluetooth", "btagservice": "Bluetooth",
+    "rtkbtmanserv": "Bluetooth", "deviceassociationservice": "Bluetooth",
+    "wlansvc": "Wi-Fi", "netprofm": "red", "netman": "red", "wcmsvc": "red", "iphlpsvc": "red",
+    "clicktorunsvc": "Office puede dejar de abrir",
+    "dps": "el solucionador de problemas de Windows, no es telemetría",
+    "fontcache": "sin él las apps abren más lento",
+    "sysmain": "acelera la apertura de programas",
+    "wsearch": "la búsqueda de Windows",
+    "usosvc": "actualizaciones de Windows", "wuauserv": "actualizaciones de Windows",
+    "amd external events utility": "el controlador de video", "amd crash defender service": "el controlador de video",
+    "wallpaper engine service": "el fondo de pantalla",
+    "hidserv": "teclas multimedia", "keyiso": "cifrado e inicio de sesión", "tokenbroker": "cuentas de Windows",
+}
 
 
 @dataclass(frozen=True)
@@ -177,6 +221,7 @@ class Servicio:
     visible: str
     estado: str  # Running / Stopped / …
     inicio: str  # Automatic / Manual / Disabled
+    mb: int = 0  # memoria privada de su proceso, si es solo suyo
 
 
 def _normal(texto: str) -> str:
@@ -197,13 +242,18 @@ def _powershell(script: str, timeout: float = 30) -> str:
 
 def listar_servicios(leer=None) -> list[Servicio]:
     salida = (leer or _powershell)(
-        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Service | ForEach-Object { "
-        "'{0}|{1}|{2}|{3}' -f $_.Name, $_.DisplayName, $_.Status, $_.StartType }")
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $pids=@{}; $veces=@{}; $mb=@{}; "
+        "Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object ProcessId -gt 0 | ForEach-Object { "
+        "$pids[$_.Name]=[int]$_.ProcessId; $veces[[int]$_.ProcessId]++ }; "
+        "Get-Process | ForEach-Object { $mb[[int]$_.Id]=[int]($_.PrivateMemorySize64/1MB) }; "
+        "Get-Service | ForEach-Object { $p=$pids[$_.Name]; $m=0; if ($p -and $veces[$p] -eq 1) { $m=[int]$mb[$p] }; "
+        "'{0}|{1}|{2}|{3}|{4}' -f $_.Name, $_.DisplayName, $_.Status, $_.StartType, $m }")
     servicios = []
     for linea in salida.splitlines():
         partes = linea.strip().split("|")
-        if len(partes) == 4 and partes[0]:
-            servicios.append(Servicio(*partes))
+        if len(partes) >= 4 and partes[0]:
+            mb = int(partes[4]) if len(partes) > 4 and partes[4].isdigit() else 0
+            servicios.append(Servicio(*partes[:4], mb))
     return servicios
 
 
@@ -227,7 +277,38 @@ def _describir(s: Servicio) -> str:
             f"{_INICIOS.get(s.inicio, s.inicio)}")
 
 
-def estado_servicio(name: str = "", only_running: bool = False, leer=None) -> str:
+def _mb(s: Servicio) -> str:
+    return f", {s.mb} MB" if s.mb else ""
+
+
+def revisar(en_marcha: list[Servicio], completo: bool = False) -> str:
+    """Los servicios en marcha en tres grupos: los que se pueden desactivar, los que usa este equipo y el resto
+    (con ``completo``, todos por su nombre: sin recortar)."""
+    claves = [(s.nombre.casefold(), s) for s in en_marcha]
+    candidatos = sorted((s for c, s in claves if c in CANDIDATOS), key=lambda s: -s.mb)
+    usados = [s for c, s in claves if c in NO_TOCAR]
+    resto = [s for c, s in claves if c not in CANDIDATOS and c not in NO_TOCAR]
+    lineas = [f"Hay {len(en_marcha)} servicios en marcha.", ""]
+    if candidatos:
+        total = sum(s.mb for s in candidatos)
+        lineas.append(f"SE PUEDEN DESACTIVAR (en total, unos {total} MB):" if total else "SE PUEDEN DESACTIVAR:")
+        lineas += [f"- {s.visible}{_mb(s)}: {CANDIDATOS[s.nombre.casefold()]}." for s in candidatos]
+    else:
+        lineas.append("No hay ninguno que convenga desactivar.")
+    if completo:
+        if usados:
+            lineas += ["", "NO CONVIENE DESACTIVARLOS:"]
+            lineas += [f"- {s.visible}: {NO_TOCAR[s.nombre.casefold()]}." for s in usados]
+        if resto:
+            lineas += ["", "EL RESTO (de Windows o de programas; mejor dejarlos): "
+                       + ", ".join(s.visible for s in resto) + "."]
+    elif len(candidatos) < len(en_marcha):
+        lineas += ["", f"Los otros {len(en_marcha) - len(candidatos)} son de Windows o los usan tus programas: "
+                   "mejor dejarlos."]
+    return "\n".join(lineas)
+
+
+def estado_servicio(name: str = "", only_running: bool = False, review: bool = False, leer=None) -> str:
     """La herramienta ``service_status`` (solo lee)."""
     servicios = listar_servicios(leer)
     if name.strip():
@@ -237,14 +318,97 @@ def estado_servicio(name: str = "", only_running: bool = False, leer=None) -> st
         return "; ".join(_describir(s) for s in encontrados[:8]) + "." + (
             f" (y {len(encontrados) - 8} más)" if len(encontrados) > 8 else "")
     en_marcha = [s for s in servicios if s.estado == "Running"]
-    if only_running:
-        return f"Hay {len(en_marcha)} servicios en marcha: " + ", ".join(s.visible for s in en_marcha[:40]) + "."
+    if only_running or review:
+        return revisar(en_marcha, completo=only_running)
     return f"Hay {len(servicios)} servicios: {len(en_marcha)} en marcha y {len(servicios) - len(en_marcha)} detenidos."
 
 
+def ruta_inicios() -> Path:
+    """Cómo arrancaba cada servicio que Jarvis desactivó, para reactivarlo igual."""
+    import jarvis_core
+
+    return Path(jarvis_core.APP_DIR) / "servicios_desactivados.json"
+
+
+def _inicios_guardados() -> dict[str, str]:
+    try:
+        datos = json.loads(ruta_inicios().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in datos.items()} if isinstance(datos, dict) else {}
+
+
+def _guardar_inicios(datos: dict[str, str]) -> None:
+    destino = ruta_inicios()
+    temporal = destino.with_suffix(".tmp")
+    temporal.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
+    temporal.replace(destino)
+
+
+def _releer(servicio: Servicio, leer) -> Servicio:
+    return next((s for s in listar_servicios(leer) if s.nombre == servicio.nombre), servicio)
+
+
+def _desactivar(servicio: Servicio, leer, ejecutar) -> str:
+    clave = servicio.nombre.casefold()
+    if clave in PROTEGIDOS:
+        raise PermissionError(f"«{servicio.visible}» es imprescindible para Windows: no lo desactivo.")
+    if clave in NO_TOCAR:
+        raise PermissionError(f"No desactivo «{servicio.visible}»: {NO_TOCAR[clave]}.")
+    if re.search(r"_[0-9a-f]{4,}$", clave):
+        raise PermissionError(f"«{servicio.visible}» es un servicio de tu sesión: Windows no deja desactivarlo así.")
+    if servicio.inicio == "Disabled" and servicio.estado == "Stopped":
+        return f"«{servicio.visible}» ya estaba desactivado."
+    nombre = servicio.nombre.replace("'", "''")
+    if servicio.inicio != "Disabled":
+        # Antes de tocarlo: si algo falla después, se sabe cómo estaba.
+        _guardar_inicios({**_inicios_guardados(), servicio.nombre: servicio.inicio})
+    # Primero el inicio: aunque no se deje detener, ya no vuelve al reiniciar.
+    ejecutar(f"Set-Service -Name '{nombre}' -StartupType Disabled -ErrorAction Stop", 60)
+    try:
+        # Sin -Force: no arrastra a los servicios que dependan de él.
+        ejecutar(f"Stop-Service -Name '{nombre}' -ErrorAction Stop", 60)
+    except (RuntimeError, subprocess.TimeoutExpired):
+        logging.warning("No se pudo detener %s.", servicio.nombre, exc_info=True)
+    ahora = _releer(servicio, leer)
+    if ahora.inicio != "Disabled":
+        raise RuntimeError(f"Windows no me dejó desactivar «{servicio.visible}».")
+    logging.info("Servicio %s: desactivado (antes %s).", servicio.nombre, servicio.inicio)
+    if ahora.estado != "Stopped":
+        return f"Desactivé «{servicio.visible}», pero no se dejó detener: sigue en marcha hasta que reinicies la PC."
+    return f"Desactivé el servicio «{servicio.visible}». Para volver atrás: «reactivá el servicio {servicio.nombre}»."
+
+
+def _reactivar(servicio: Servicio, leer, ejecutar) -> str:
+    guardados = _inicios_guardados()
+    if servicio.inicio != "Disabled":
+        return f"«{servicio.visible}» no está desactivado."
+    anterior = guardados.get(servicio.nombre, "Manual")
+    if anterior not in ("Automatic", "Manual"):
+        anterior = "Manual"
+    nombre = servicio.nombre.replace("'", "''")
+    ejecutar(f"Set-Service -Name '{nombre}' -StartupType {anterior} -ErrorAction Stop", 60)
+    if anterior == "Automatic":
+        try:
+            ejecutar(f"Start-Service -Name '{nombre}' -ErrorAction Stop", 60)
+        except (RuntimeError, subprocess.TimeoutExpired):
+            logging.warning("No se pudo iniciar %s.", servicio.nombre, exc_info=True)
+    ahora = _releer(servicio, leer)
+    if ahora.inicio == "Disabled":
+        raise RuntimeError(f"Windows no me dejó reactivar «{servicio.visible}».")
+    if servicio.nombre in guardados:
+        del guardados[servicio.nombre]
+        _guardar_inicios(guardados)
+    logging.info("Servicio %s: reactivado (%s).", servicio.nombre, anterior)
+    texto = f"Reactivé el servicio «{servicio.visible}» (inicio {_INICIOS[anterior]})."
+    if anterior == "Automatic" and ahora.estado != "Running":
+        texto += " Todavía no arrancó: lo hará al reiniciar la PC."
+    return texto
+
+
 def controlar_servicio(name: str, action: str, leer=None, ejecutar=None) -> str:
-    """La herramienta ``service_control``: start / stop / restart (riesgo alto, siempre pregunta)."""
-    if action not in ("start", "stop", "restart"):
+    """La herramienta ``service_control``: start / stop / restart / disable / enable (riesgo alto, siempre pregunta)."""
+    if action not in ("start", "stop", "restart", "disable", "enable"):
         raise ValueError(f"Acción de servicio no válida: {action}.")
     encontrados = buscar_servicio(name, listar_servicios(leer))
     if not encontrados:
@@ -253,6 +417,10 @@ def controlar_servicio(name: str, action: str, leer=None, ejecutar=None) -> str:
         raise LookupError("Hay varios servicios con ese nombre: " + ", ".join(
             f"«{s.visible}» ({s.nombre})" for s in encontrados[:6]) + ". Decime cuál.")
     servicio = encontrados[0]
+    if action == "disable":
+        return _desactivar(servicio, leer, ejecutar or _powershell)
+    if action == "enable":
+        return _reactivar(servicio, leer, ejecutar or _powershell)
     if action in ("stop", "restart") and servicio.nombre.casefold() in PROTEGIDOS:
         raise PermissionError(f"«{servicio.visible}» es imprescindible para Windows: no lo detengo.")
     comando = {"start": "Start-Service", "stop": "Stop-Service -Force", "restart": "Restart-Service -Force"}[action]
@@ -366,12 +534,17 @@ _GRABAR = re.compile(
 _PARAR = re.compile(r"^(?:deja\s+de\s+grabar|para\s+(?:de\s+grabar|la\s+grabacion)|deten\s+la\s+grabacion|"
                     r"corta\s+la\s+grabacion|termina\s+la\s+grabacion)(?:\s+de\s+(?:la\s+)?pantalla)?$")
 _SERVICIO = re.compile(
-    r"^(?P<verbo>inicia|arranca|enciende|deten|para|detene|reinicia|reinicializa)\s+(?:el\s+)?servicio\s+"
+    r"^(?P<verbo>inicia|arranca|enciende|deten|para|detene|reinicia|reinicializa|"
+    r"desactiva|deshabilita|reactiva|activa|habilita)\s+(?:el\s+)?servicio\s+"
     r"(?:de\s+(?:la\s+|el\s+)?)?(?P<name>.+)$")
 _ESTADO_SERVICIO = re.compile(
     r"^(?:(?:como|cual)\s+esta|estado\s+del|esta\s+(?:andando|corriendo|activo|funcionando))\s+(?:el\s+)?"
     r"servicio\s+(?:de\s+(?:la\s+|el\s+)?)?(?P<name>.+)$")
 _SERVICIOS_EN_MARCHA = re.compile(r"^(?:que|cuales)\s+servicios\s+(?:estan\s+)?(?:andando|corriendo|activos|en\s+marcha)$")
+_REVISAR_SERVICIOS = re.compile(
+    r"^(?:(?:dime|decime|deci)\s+)?(?:que|cuales)\s+servicios\s+(?:(?:de\s+windows|activos)\s+)?"
+    r"(?:puedo|podria|se\s+pueden?|conviene)\s+(?:desactivar|deshabilitar|detener|apagar|quitar)"
+    r"(?:\s+(?:para|sin)\s+.+)?$|^(?:revisa|optimiza)\s+(?:los\s+|mis\s+)?servicios(?:\s+de\s+windows)?$")
 _COLGADOS = re.compile(r"^(?:que|cual(?:es)?)\s+(?:programas?|aplicaciones?|apps?|ventanas?)\s+"
                        r"(?:no\s+responden?|(?:estan?\s+)?colgad[oa]s?|se\s+colg(?:o|aron))$")
 _CERRAR_COLGADOS = re.compile(
@@ -409,12 +582,15 @@ def detectar(texto: str) -> tuple[str, dict] | None:
     if (m := _SERVICIO.fullmatch(consulta)) is not None:
         verbo = m.group("verbo")
         accion = "restart" if verbo.startswith("reinicia") else "stop" if verbo in ("deten", "para", "detene") \
-            else "start"
+            else "disable" if verbo in ("desactiva", "deshabilita") \
+            else "enable" if verbo in ("reactiva", "activa", "habilita") else "start"
         return "service_control", {"name": m.group("name").strip(), "action": accion}
     if (m := _ESTADO_SERVICIO.fullmatch(consulta)) is not None:
         return "service_status", {"name": m.group("name").strip()}
     if _SERVICIOS_EN_MARCHA.fullmatch(consulta):
         return "service_status", {"only_running": True}
+    if _REVISAR_SERVICIOS.fullmatch(consulta):
+        return "service_status", {"review": True}
     if _COLGADOS.fullmatch(consulta):
         return "process_control", {"action": "hung"}
     if _CERRAR_COLGADOS.fullmatch(consulta):
@@ -457,22 +633,26 @@ def registrar(registry, ToolRisk) -> None:
     registry.register(
         "service_status",
         "Consulta los servicios de Windows (solo lee): con name, el estado de ese servicio; con "
-        "only_running, cuáles están en marcha; sin nada, un resumen.",
+        "only_running, la lista completa de los que están en marcha; con review, cuáles se pueden desactivar "
+        "para optimizar; sin nada, un resumen. Recomendá desactivar SOLO los del grupo «SE PUEDEN DESACTIVAR», "
+        "con su motivo, y no agregues otros ni cambies para qué sirve cada uno.",
         {"type": "object", "properties": {"name": {"type": "string", "maxLength": 80},
-                                          "only_running": {"type": "boolean"}},
+                                          "only_running": {"type": "boolean"},
+                                          "review": {"type": "boolean"}},
          "required": [], "additionalProperties": False},
-        lambda name="", only_running=False: estado_servicio(name, only_running),
+        lambda name="", only_running=False, review=False: estado_servicio(name, only_running, review),
         label="Servicios de Windows", timeout_seconds=30,
     )
     registry.register(
         "service_control",
-        "Inicia (start), detiene (stop) o reinicia (restart) un servicio de Windows por su nombre. Nunca "
+        "Inicia (start), detiene (stop, vuelve al reiniciar la PC), reinicia (restart), desactiva (disable, no "
+        "vuelve a arrancar) o reactiva (enable, como estaba antes) un servicio de Windows por su nombre. Nunca "
         "detiene los imprescindibles del sistema.",
         {"type": "object", "properties": {"name": {"type": "string", "minLength": 2, "maxLength": 80},
-                                          "action": {"type": "string", "enum": ["start", "stop", "restart"]}},
+                                          "action": {"type": "string", "enum": ["start", "stop", "restart", "disable", "enable"]}},
          "required": ["name", "action"], "additionalProperties": False},
         lambda name, action: controlar_servicio(name, action),
-        risk=ToolRisk.HIGH, requires_confirmation=True, label="Controlar un servicio", timeout_seconds=75,
+        risk=ToolRisk.HIGH, requires_confirmation=True, label="Controlar un servicio", timeout_seconds=190,
     )
     registry.register(
         "process_control",
