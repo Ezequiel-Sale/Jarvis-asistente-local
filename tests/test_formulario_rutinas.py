@@ -224,7 +224,7 @@ class ActionPickerTests(_DbTestCase):
         self.assertNotIn("Otras", {f[0] for f in filas})  # todas tienen su categoría
         titulos = [f[1] for f in filas]
         self.assertEqual(len(titulos), len(set(titulos)))  # antes había dos «Navegar en Brave»
-        self.assertEqual([f[0] for f in filas[:4]], ["Básicas"] * 3 + ["Tele"])
+        self.assertEqual([f[0] for f in filas[:4]], ["Básicas"] * 4)
 
     def test_search_by_words_without_accents(self) -> None:
         filas = form.catalogo_acciones(self.registry)
@@ -234,6 +234,9 @@ class ActionPickerTests(_DbTestCase):
 
         self.assertEqual(nombres("hdmi"), ["tv_control"])
         self.assertIn("press_window_button", nombres("jugar"))
+        # 2026-11-30: estaba lejos en la lista y con otro nombre; no se encontraba.
+        for busqueda in ("click boton", "hacer clic en un botón con cierto nombre", "pulsar boton ventana"):
+            self.assertIn("press_window_button", nombres(busqueda))
         self.assertIn("set_system_volume", nombres("VOLÚMEN"))
         self.assertEqual(nombres("volumen tele"), ["tv_control", "tv_status"])
         self.assertIn("media_control", nombres("Controlar reproducción"))  # el nombre de siempre también

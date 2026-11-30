@@ -154,8 +154,9 @@ CATALOGO: dict[str, tuple[str, str, str]] = {
     "open_program": ("Programas, juegos y ventanas", "Abrir un programa o archivo",
                      "Por su ruta exacta (con «Examinar…»), p. ej. un launcher."),
     "launch_game": ("Programas, juegos y ventanas", "Abrir un juego", "Por su nombre, de tus carpetas de juegos."),
-    "press_window_button": ("Programas, juegos y ventanas", "Pulsar un botón en una ventana",
-                            "P. ej. «Jugar» en un launcher; espera a que el botón aparezca."),
+    "press_window_button": ("Básicas", "Hacer clic en un botón con cierto nombre",
+                            "Pulsa (click) el botón que dice, p. ej., «Jugar» en la ventana de un launcher; "
+                            "espera a que aparezca."),
     "window_control": ("Programas, juegos y ventanas", "Minimizar, maximizar o traer al frente",
                        "Las ventanas de un programa (o todas)."),
     "manage_window": ("Programas, juegos y ventanas", "Ventana de Jarvis", "Minimizar o maximizar Jarvis."),
@@ -347,7 +348,7 @@ class RoutineForm:
         ).pack(anchor="w")
         if juego:
             tk.Label(cuerpo, text="Se hacen en orden después de abrir el juego, por ejemplo: Esperar 10 s → "
-                     "Pulsar un botón en una ventana («Jugar»). Sin acciones, el juego se abre como siempre.",
+                     "Hacer clic en un botón («Jugar»). Sin acciones, el juego se abre como siempre.",
                      bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=700, justify="left").pack(anchor="w", pady=(4, 0))
         # En modo juego, nombre, disparador y permiso se arman igual pero no se muestran.
         visible = cuerpo
@@ -460,7 +461,7 @@ class RoutineForm:
         estilo.map("Rutina.Treeview", background=[("selected", HOVER)], foreground=[("selected", CYAN)])
         marco_arbol = tk.Frame(nuevo, bg=PANEL)
         marco_arbol.pack(fill="x")
-        self.arbol = ttk.Treeview(marco_arbol, style="Rutina.Treeview", show="tree", height=9,
+        self.arbol = ttk.Treeview(marco_arbol, style="Rutina.Treeview", show="tree", height=12,
                                   selectmode="browse")
         barra_arbol = ttk.Scrollbar(marco_arbol, orient="vertical", command=self.arbol.yview)
         self.arbol.configure(yscrollcommand=barra_arbol.set)
