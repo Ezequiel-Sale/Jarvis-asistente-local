@@ -54,7 +54,7 @@ class ToolEventHost(Protocol):
     def _tool_launch_game(self, name: str) -> str: ...
     def _tool_manage_window(self, action: str) -> str: ...
     def _tool_window_control(self, app: str, action: str) -> str: ...
-    def _tool_browser_history(self, action: str) -> str: ...
+    def _tool_browser_history(self, action: str, monitor: int | None = None) -> str: ...
     def _tool_search_youtube(self, query: str, play_index: int | None = None) -> str: ...
     def _tool_configure_display(
         self, action: str, monitor: int, second_monitor: int | None = None
@@ -964,10 +964,12 @@ def crear_registro_herramientas(
     )
     registry.register(
         "browser_history",
-        "En Brave: página anterior (back), página siguiente (forward) o recargar la página (reload, F5).",
+        "En Brave: página anterior (back), página siguiente (forward) o recargar la página (reload, F5). "
+        "Con monitor, en la ventana de Brave de ese monitor.",
         {
             "type": "object",
-            "properties": {"action": {"type": "string", "enum": ["back", "forward", "reload"]}},
+            "properties": {"action": {"type": "string", "enum": ["back", "forward", "reload"]},
+                           "monitor": {"type": "integer", "minimum": 1, "maximum": 9}},
             "required": ["action"],
             "additionalProperties": False,
         },

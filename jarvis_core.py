@@ -370,7 +370,8 @@ def conexion_db() -> Generator[sqlite3.Connection, None, None]:
 def iniciar_metricas() -> None:
     global _metrics_server_started
     if not _metrics_server_started:
-        start_http_server(8000)
+        # Solo esta PC (2026-12-02): en 0.0.0.0 la veía cualquiera de la red o de las VPN.
+        start_http_server(8000, addr="127.0.0.1")
         _metrics_server_started = True
 
 

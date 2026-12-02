@@ -76,6 +76,45 @@ class OrdenesDeLaIADirectasTests(unittest.TestCase):
             with self.subTest(frase=frase):
                 self.assertEqual(jarvis_red.detectar(frase), ("network_adapter", {"name": "Ethernet", "state": estado}))
 
+    # 2026-12-02
+    def test_pagina_atras_en_monitor(self):
+        for frase, args in (("Vuelven a página atrás en el monitor 1", {"action": "back", "monitor": 1}),
+                            ("vuelve a la página anterior en el monitor dos", {"action": "back", "monitor": 2}),
+                            ("recarga la página del monitor 3", {"action": "reload", "monitor": 3}),
+                            ("vuelve a la página anterior", {"action": "back"})):
+            with self.subTest(frase=frase):
+                self.assertEqual(jarvis_commands.detectar_comando_ventanas(frase), ("browser_history", args))
+
+    def test_servicios_activos(self):
+        import jarvis_sistema_avanzado
+
+        for frase in ("que servicios tengo activos?", "qué servicios hay corriendo en mi pc",
+                      "cuales servicios estan activos"):
+            with self.subTest(frase=frase):
+                self.assertEqual(jarvis_sistema_avanzado.detectar(frase), ("service_status", {"only_running": True}))
+
+    def test_navegar_historial_en_monitor(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        import jarvis_windows
+
+        v1 = SimpleNamespace(hwnd=1, programa="brave")
+        v2 = SimpleNamespace(hwnd=2, programa="brave")
+        user32 = mock.Mock()
+        user32.GetForegroundWindow.return_value = 1
+        user32.MonitorFromWindow.side_effect = lambda h, _f: {1: 10, 2: 20}[h]
+        enviados = []
+        with mock.patch.object(jarvis_windows, "_user32", return_value=user32), \
+                mock.patch.object(jarvis_windows, "listar_ventanas", return_value=[v1, v2]), \
+                mock.patch.object(jarvis_windows, "_monitor_destino", return_value=20), \
+                mock.patch.object(jarvis_windows, "enfocar") as enfocar, \
+                mock.patch("jarvis_vision.listar_monitores", return_value=[]), \
+                mock.patch("jarvis_vision.elegir_monitor", return_value=object()):
+            jarvis_windows.navegar_historial("back", monitor=2, enviar=enviados.append, esperar=0)
+        enfocar.assert_called_once_with(2, user32)
+        self.assertEqual(len(enviados), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

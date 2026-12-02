@@ -1090,10 +1090,14 @@ _DESDE_MONITOR = re.compile(
 )
 
 
-_DONDE_NAVEGADOR = r"(?:\s+(?:en|de)\s+(?:brave|el\s+navegador))?"
+# «… en el monitor 1» (2026-12-02: «Vuelven a página atrás en el monitor 1», 13 s en la IA).
+_DONDE_NAVEGADOR = (r"(?:\s+(?:en|de)\s+(?:brave|el\s+navegador))?"
+                    r"(?:\s+(?:en\s+el|en\s+la|del|de\s+la)\s+(?:monitor|pantalla)\s+(?:numero\s+)?"
+                    r"(?P<n>\d|uno|dos|tres|cuatro))?")
 _HISTORIAL = {
     "back": re.compile(
-        r"^(?:(?:vuelve|volver|regresa|regresar|ve|ir|anda|vamos)\s+(?:a\s+la\s+|una\s+)?(?:pagina\s+)?"
+        r"^(?:(?:vuelve|vuelven|vuelva|volver|regresa|regresar|ve|ir|anda|vamos)\s+(?:a\s+(?:la\s+)?|una\s+)?"
+        r"(?:pagina\s+)?"
         r"(?:atras|anterior)|(?:pagina|web)\s+anterior|atras)" + _DONDE_NAVEGADOR + r"$"),
     "forward": re.compile(
         r"^(?:(?:ve|ir|anda|avanza|avanzar|vamos)\s+(?:a\s+la\s+|una\s+)?(?:pagina\s+)?(?:adelante|siguiente)|"
@@ -1165,7 +1169,9 @@ def detectar_comando_ventanas(texto: str) -> tuple[str, dict[str, object]] | Non
     consulta = re.sub(r"^mini\s*m[ie][sz]{1,2}a\b", "minimiza", consulta)
     consulta = re.sub(r"^maxi\s*m[ie][sz]{1,2}a\b", "maximiza", consulta)
     for accion, patron in _HISTORIAL.items():
-        if patron.fullmatch(consulta):
+        if (match := patron.fullmatch(consulta)) is not None:
+            if match.group("n"):
+                return "browser_history", {"action": accion, "monitor": _numero_monitor(match.group("n"))}
             return "browser_history", {"action": accion}
     if (match := _VENTANA_EN_MONITOR.fullmatch(consulta)) is not None:
         app = match.group("app").strip()

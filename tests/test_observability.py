@@ -81,6 +81,20 @@ class HealthTests(unittest.TestCase):
         self.assertIn("127.0.0.1", core.LLM_URL)
         self.assertIn("127.0.0.1", core.STT_URL)
 
+    def test_ports_only_on_this_pc(self) -> None:
+        """2026-12-02: las métricas y los puertos de Docker escuchaban en toda la red (Wi-Fi y VPN)."""
+        import re
+        from unittest.mock import patch
+
+        with patch.object(core, "start_http_server") as servidor, patch.object(core, "_metrics_server_started", False):
+            core.iniciar_metricas()
+        self.assertEqual(servidor.call_args.kwargs.get("addr"), "127.0.0.1")
+        compose = (Path(__file__).resolve().parent.parent / "docker-compose.yml").read_text(encoding="utf-8")
+        puertos = re.findall(r'^\s+- "([^"]+:\d+)"\s*$', compose, re.M)
+        self.assertTrue(puertos)
+        for puerto in puertos:
+            self.assertTrue(puerto.startswith("127.0.0.1:"), puerto)
+
     def test_closed_port_is_reported(self) -> None:
         result = health.comprobar_puerto("Prueba", "127.0.0.1", 1, timeout=0.2)
         self.assertFalse(result.ok)

@@ -212,8 +212,8 @@ class HerramientasMixin:
         cuantas = f"{hechas} ventanas" if hechas > 1 else "la ventana"
         return f"{verbo.capitalize()} {cuantas} de {', '.join(programas)}."
 
-    def _tool_browser_history(self, action: str) -> str:
-        return jarvis_windows.navegar_historial(action)
+    def _tool_browser_history(self, action: str, monitor: int | None = None) -> str:
+        return jarvis_windows.navegar_historial(action, monitor=monitor)
 
     def _start_cleanup(self, command: str, solo: str | None) -> None:
         """«Libera espacio»: mide (en un hilo), muestra la tarjeta con casillas y espera."""

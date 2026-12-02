@@ -540,7 +540,11 @@ _SERVICIO = re.compile(
 _ESTADO_SERVICIO = re.compile(
     r"^(?:(?:como|cual)\s+esta|estado\s+del|esta\s+(?:andando|corriendo|activo|funcionando))\s+(?:el\s+)?"
     r"servicio\s+(?:de\s+(?:la\s+|el\s+)?)?(?P<name>.+)$")
-_SERVICIOS_EN_MARCHA = re.compile(r"^(?:que|cuales)\s+servicios\s+(?:estan\s+)?(?:andando|corriendo|activos|en\s+marcha)$")
+# «que servicios tengo activos?» (2026-12-02: iba a la IA, 14 s).
+_SERVICIOS_EN_MARCHA = re.compile(
+    r"^(?:(?:dime|decime|deci|muestrame|mostrame)\s+)?(?:que|cuales|los)\s+servicios\s+(?:de\s+windows\s+)?"
+    r"(?:(?:estan|tengo|hay)\s+)?(?:andando|corriendo|activos|en\s+marcha)"
+    r"(?:\s+(?:en\s+(?:mi|la|el)\s+(?:pc|computadora|ordenador|equipo)))?$")
 _REVISAR_SERVICIOS = re.compile(
     r"^(?:(?:dime|decime|deci)\s+)?(?:que|cuales)\s+servicios\s+(?:(?:de\s+windows|activos)\s+)?"
     r"(?:puedo|podria|se\s+pueden?|conviene)\s+(?:desactivar|deshabilitar|detener|apagar|quitar)"

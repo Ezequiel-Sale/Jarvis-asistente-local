@@ -660,16 +660,27 @@ def ventana_brave(ventanas: list[Ventana], activa: int | None) -> Ventana | None
     return de_brave[0] if de_brave else None
 
 
-def navegar_historial(accion: str, *, enviar=None, esperar: float = 0.25) -> str:
-    """Alt+← (atrás), Alt+→ (adelante) o F5 (recargar) en la ventana de Brave."""
+def navegar_historial(accion: str, *, monitor: int | None = None, enviar=None, esperar: float = 0.25) -> str:
+    """Alt+← (atrás), Alt+→ (adelante) o F5 (recargar) en la ventana de Brave.
+
+    Con ``monitor``, en la ventana de Brave que está en ese monitor (2026-12-02: «Vuelve a la página
+    atrás en el monitor 1» iba a la IA)."""
     import time
 
     if accion not in TECLAS_NAVEGADOR:
         raise ErrorVentana(f"Acción del navegador no válida: {accion}.")
     user32 = _user32()
-    ventana = ventana_brave(listar_ventanas(), user32.GetForegroundWindow())
+    ventanas = listar_ventanas()
+    if monitor is not None:
+        import jarvis_vision
+
+        destino = jarvis_vision.elegir_monitor(jarvis_vision.listar_monitores(), monitor)
+        objetivo = _monitor_destino(user32, destino)
+        ventanas = [v for v in ventanas if user32.MonitorFromWindow(v.hwnd, 2) == objetivo]
+    ventana = ventana_brave(ventanas, user32.GetForegroundWindow())
     if ventana is None:
-        raise ErrorVentana("No encontré ninguna ventana abierta de Brave.")
+        raise ErrorVentana(f"No encontré ninguna ventana de Brave en el monitor {monitor}." if monitor
+                           else "No encontré ninguna ventana abierta de Brave.")
     if ventana.hwnd != user32.GetForegroundWindow():
         enfocar(ventana.hwnd, user32)
         time.sleep(esperar)  # que Brave tenga el foco antes de las teclas
