@@ -73,8 +73,8 @@ class PaginaTests(unittest.TestCase):
         for texto in ("HDMI 3", "Atrás", "Silencio", "Netflix"):
             botones[texto]._accion(0)
         volumen = botones["V O L"]
-        volumen._accion(1)  # mitad izquierda: baja
-        volumen._accion(volumen.winfo_width() - 1)
+        volumen._accion(0)  # mitad izquierda: baja (sin depender del ancho: en el CI la ventana puede no verse)
+        volumen._accion(100_000)
         self.vista._paint_tv_status("TV", "Encendida", "", "on")
         self.vista._tv_power_toggle()  # prendida: apaga
         acciones = [c.args[0] for c in self.vista._tv_button.call_args_list]
@@ -91,15 +91,14 @@ class PaginaTests(unittest.TestCase):
         self.assertIn("Zeus", self.botones())
         self.assertEqual(len(self.vista._tv_apps_grid.winfo_children()), 2)
 
-    def test_dpad_sends_by_zone(self):
-        self.esperar(0.2)
-        cruz = self.vista._tv_cruz
-        lado = int(cruz.cget("width"))
-        c = lado // 2
-        for x, y in ((c, c), (c, 12), (lado - 12, c), (c, lado - 12), (12, c), (2, 2)):
-            cruz.event_generate("<Button-1>", x=x, y=y)
-        acciones = [llamada.args[0] for llamada in self.vista._tv_button.call_args_list]
-        self.assertEqual(acciones, ["ok", "up", "right", "down", "left"])  # la esquina, fuera del círculo: nada
+    def test_dpad_zones(self):
+        """Por ángulo y distancia al centro (sin clics de verdad: en el CI la ventana puede no verse)."""
+        lado = int(self.vista._tv_cruz.cget("width"))
+        c = lado / 2
+        zona = self.vista._tv_zona_en
+        self.assertEqual([zona(c, c), zona(c, 12), zona(lado - 12, c), zona(c, lado - 12), zona(12, c)],
+                         ["ok", "up", "right", "down", "left"])
+        self.assertIsNone(zona(1, 1))  # la esquina, fuera del círculo
 
     def test_two_columns_wide_one_column_narrow(self):
         def columnas_de_la_derecha():

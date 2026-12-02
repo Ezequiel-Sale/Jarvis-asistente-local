@@ -135,6 +135,7 @@ class Boton(tk.Canvas):
         self.bind("<Enter>", lambda _e: self._resaltar(True))
         self.bind("<Leave>", lambda _e: self._resaltar(False))
         self.bind("<Button-1>", lambda e: self._accion(e.x))
+        self.redibujar()  # ya con contenido, aunque la ventana todavía no se vea (sin <Configure>)
 
     def configurar(self, *, fondo: str | None = None, borde: str | None = None) -> None:
         self._fondo = fondo or self._fondo
@@ -297,7 +298,7 @@ def construir(app, page: tk.Frame) -> None:
     cruz.bind("<Leave>", lambda _e: (resaltada.update(zona=None), dibujar_cruz()))
     cruz.bind("<Button-1>", lambda ev: (zona := zona_en(ev.x, ev.y)) and app._tv_button(zona))
     dibujar_cruz()
-    app._tv_dibujar_cruz, app._tv_cruz = dibujar_cruz, cruz
+    app._tv_dibujar_cruz, app._tv_cruz, app._tv_zona_en = dibujar_cruz, cruz, zona_en
 
     def baldosa(padre, nombre_icono: str, texto: str, accion: str) -> Boton:
         """Ícono arriba y nombre debajo (Atrás, Inicio, Pausa…)."""
