@@ -20,7 +20,8 @@ from tkinter import filedialog, messagebox, ttk
 
 import jarvis_routines
 import jarvis_tv
-from jarvis_theme import BG, CYAN, ERROR, HOVER, MUTED, PANEL, PANEL_LIGHT, TEXT
+from jarvis_theme import (ACCENT_ACTIVE, BG, BORDER, BORDER_STRONG, CYAN, CYAN_DARK, ERROR, HOVER, MUTED, PANEL,
+                          PANEL_LIGHT, TEXT)
 from jarvis_tool_registry import ToolError, ToolRegistry, ToolRisk
 
 ETIQUETAS_VALOR = {
@@ -97,6 +98,51 @@ DISPARADORES = (
     ("internet_lost", "Al quedarme sin internet"),
     ("internet_restored", "Al volver internet"),
 )
+GRUPOS_DISPARADORES = (
+    ("POR VOZ O TEXTO", ("frase",)),
+    ("A UNA HORA", ("time",)),
+    ("AURICULARES", ("headphones_connected", "headphones_disconnected")),
+    ("JUEGOS", ("game_started", "game_stopped")),
+    ("PROGRAMAS", ("program_started", "program_stopped")),
+    ("PENDRIVE O DISCO USB", ("usb_connected", "usb_disconnected")),
+    ("INTERNET", ("internet_lost", "internet_restored")),
+)
+# Texto corto de cada opción dentro de su grupo (el grupo ya dice de qué se trata).
+DISPARADORES_CORTOS = {
+    "frase": "Cuando diga una frase", "time": "Todos los días a una hora",
+    "headphones_connected": "Al conectarlos", "headphones_disconnected": "Al desconectarlos",
+    "game_started": "Al abrir uno (modo juego)", "game_stopped": "Al cerrarlo",
+    "program_started": "Al abrir uno", "program_stopped": "Al cerrarlo",
+    "usb_connected": "Al conectarlo", "usb_disconnected": "Al desconectarlo",
+    "internet_lost": "Al quedarme sin internet", "internet_restored": "Al volver internet",
+}
+
+
+def _estilo_barra(widget: tk.Misc) -> str:
+    """La barra con los colores de Jarvis si está definida (en la ventana principal); si no, la común."""
+    try:
+        ttk.Style(widget).layout("Jarvis.Vertical.TScrollbar")
+        return "Jarvis.Vertical.TScrollbar"
+    except tk.TclError:
+        return "Vertical.TScrollbar"
+
+
+class ListaPasos:
+    """Lo que antes era el ``Listbox`` de acciones (los tests y quien lo lea siguen usando ``size`` y
+    ``get``); ahora las acciones se muestran como filas con sus botones."""
+
+    def __init__(self) -> None:
+        self.lineas: list[str] = []
+
+    def size(self) -> int:
+        return len(self.lineas)
+
+    def get(self, primero, ultimo=None):
+        if ultimo is None:
+            return self.lineas[int(primero)]
+        return tuple(self.lineas[int(primero):] if ultimo == "end" else self.lineas[int(primero):int(ultimo) + 1])
+
+
 _DB_A_FORM = {
     jarvis_routines.DISPARADOR_FRASE: "frase",
     jarvis_routines.DISPARADOR_HORA: "time",
@@ -325,7 +371,7 @@ class RoutineForm:
         self._contenedor = tk.Frame(self.window, bg=BG)
         self._contenedor.pack(fill="both", expand=True)
         lienzo = tk.Canvas(self._contenedor, bg=BG, highlightthickness=0)
-        barra = tk.Scrollbar(self._contenedor, orient="vertical", command=lienzo.yview)
+        barra = ttk.Scrollbar(self._contenedor, orient="vertical", command=lienzo.yview, style=_estilo_barra(parent))
         lienzo.configure(yscrollcommand=barra.set)
         barra.pack(side="right", fill="y")
         lienzo.pack(side="left", fill="both", expand=True)
@@ -346,98 +392,122 @@ class RoutineForm:
                           "EDITAR RUTINA" if routine else "NUEVA RUTINA O COMANDO"),
             bg=BG, fg=CYAN, font=("Segoe UI", 15, "bold"), wraplength=700, justify="left",
         ).pack(anchor="w")
-        if juego:
-            tk.Label(cuerpo, text="Se hacen en orden después de abrir el juego, por ejemplo: Esperar 10 s → "
-                     "Hacer clic en un botón («Jugar»). Sin acciones, el juego se abre como siempre.",
-                     bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=700, justify="left").pack(anchor="w", pady=(4, 0))
-        # En modo juego, nombre, disparador y permiso se arman igual pero no se muestran.
+        tk.Label(cuerpo, text=("Se hacen en orden después de abrir el juego, por ejemplo: Esperar 10 s → Hacer "
+                               "clic en un botón («Jugar»). Sin acciones, el juego se abre como siempre." if juego else
+                               "Elegí cuándo se ejecuta y qué hace Jarvis, en orden."),
+                 bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=700, justify="left").pack(anchor="w", pady=(2, 4))
+        # 2026-12-02 (pedido del usuario: «muy confusa»): cada parte en su tarjeta numerada, los disparadores
+        # agrupados como botones y las acciones como filas con sus controles. En modo juego, nombre, disparador
+        # y permiso se arman igual pero no se muestran.
         visible = cuerpo
-        cuerpo = cuerpo if not juego else tk.Frame(visible, bg=BG)
+        oculto = tk.Frame(visible, bg=BG)
+        cuerpo = visible if not juego else oculto
+        numero = iter(range(1, 10)) if not juego else iter(range(0, 10))
 
-        # Nombre
+        # 1. Nombre
+        tarjeta = self._tarjeta(cuerpo, f"{next(numero)} · NOMBRE")
         self.nombre = tk.StringVar(value=routine.name if routine else "")
-        fila_nombre = tk.Frame(cuerpo, bg=BG)
-        fila_nombre.pack(fill="x", pady=(10, 0))
-        tk.Label(fila_nombre, text="Nombre", bg=BG, fg=TEXT, width=10, anchor="w").pack(side="left")
+        fila_nombre = tk.Frame(tarjeta, bg=PANEL)
+        fila_nombre.pack(fill="x")
+        tk.Label(fila_nombre, text="Nombre", bg=PANEL, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(0, 10))
         # El campo debe ser hijo de su fila: si se crea en otro contenedor y se
         # coloca con «in_», Tk lo dibuja detrás de la fila y no se ve.
         self.campo_nombre = self._entrada(fila_nombre, self.nombre, 40)
-        self.campo_nombre.pack(side="left", fill="x", expand=True)
+        self.campo_nombre.pack(side="left", fill="x", expand=True, ipady=5)
+        tk.Label(tarjeta, text="Opcional en los comandos por frase: si lo dejás vacío, se llama como la frase.",
+                 bg=PANEL, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w", pady=(6, 0))
 
-        # Cuándo
-        self._titulo(cuerpo, "¿CUÁNDO SE EJECUTA?")
+        # 2. Cuándo
+        tarjeta = self._tarjeta(cuerpo, f"{next(numero)} · ¿CUÁNDO SE EJECUTA?")
         disparador = _DB_A_FORM.get(routine.trigger, "time") if routine else "frase"
         self.disparador = tk.StringVar(value=disparador)
-        for valor, texto in DISPARADORES:
-            tk.Radiobutton(
-                cuerpo, text=texto, value=valor, variable=self.disparador,
-                command=self._actualizar_cuando, bg=BG, fg=TEXT, selectcolor=PANEL,
-                activebackground=BG, activeforeground=CYAN, font=("Segoe UI", 10),
-                anchor="w",
-            ).pack(anchor="w")
+        grupos = tk.Frame(tarjeta, bg=PANEL)
+        grupos.pack(fill="x")
+        grupos.grid_columnconfigure(1, weight=1)
+        self._botones_disparador: dict[str, tk.Radiobutton] = {}
+        for fila, (grupo, valores) in enumerate(GRUPOS_DISPARADORES):
+            tk.Label(grupos, text=grupo, bg=PANEL, fg=MUTED, font=("Consolas", 8, "bold"), anchor="w").grid(
+                row=fila, column=0, sticky="w", padx=(0, 14), pady=3)
+            opciones = tk.Frame(grupos, bg=PANEL)
+            opciones.grid(row=fila, column=1, sticky="w", pady=3)
+            for valor in valores:
+                self._botones_disparador[valor] = tk.Radiobutton(
+                    opciones, text=DISPARADORES_CORTOS[valor], value=valor, variable=self.disparador,
+                    command=self._actualizar_cuando, indicatoron=False, bg=PANEL_LIGHT, fg=TEXT,
+                    selectcolor=ACCENT_ACTIVE, activebackground=HOVER, activeforeground=TEXT, relief="flat",
+                    offrelief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER, padx=12, pady=5,
+                    font=("Segoe UI", 9), cursor="hand2",
+                )
+                self._botones_disparador[valor].pack(side="left", padx=(0, 6))
 
-        self.marco_frase = tk.Frame(cuerpo, bg=PANEL, padx=12, pady=8)
+        self.marco_frase = tk.Frame(tarjeta, bg=PANEL_LIGHT, padx=12, pady=10, highlightthickness=1,
+                                    highlightbackground=BORDER)
         self.frases = tk.StringVar(value=", ".join(routine.phrases) if routine else "")
         self.etiqueta_frase = tk.Label(
             self.marco_frase, text="Frases que lo activan (separadas por comas):",
-            bg=PANEL, fg=MUTED, font=("Segoe UI", 9),
+            bg=PANEL_LIGHT, fg=TEXT, font=("Segoe UI", 9, "bold"),
         )
         self.etiqueta_frase.pack(anchor="w")
-        self._entrada(self.marco_frase, self.frases, 60).pack(anchor="w", fill="x")
-        tk.Label(
+        self._entrada(self.marco_frase, self.frases, 60, fondo=PANEL).pack(anchor="w", fill="x", pady=(4, 4),
+                                                                          ipady=4)
+        self.ejemplo_frase = tk.Label(
             self.marco_frase,
             text="Ej.: modo juego, empieza a jugar. Funciona con «Hey Jarvis…», F9 o escribiéndola.",
-            bg=PANEL, fg=MUTED, font=("Segoe UI", 8),
-        ).pack(anchor="w")
+            bg=PANEL_LIGHT, fg=MUTED, font=("Segoe UI", 8),
+        )
+        self.ejemplo_frase.pack(anchor="w")
 
-        self.marco_hora = tk.Frame(cuerpo, bg=PANEL, padx=12, pady=8)
+        self.marco_hora = tk.Frame(tarjeta, bg=PANEL_LIGHT, padx=12, pady=10, highlightthickness=1,
+                                   highlightbackground=BORDER)
         # «HH:MM:SS» (lo programado al segundo) se edita como HH:MM.
         hora, minuto = (routine.time.split(":")[:2] if routine and routine.time else ("08", "00"))
         self.hora = tk.StringVar(value=hora)
         self.minuto = tk.StringVar(value=minuto)
-        fila_hora = tk.Frame(self.marco_hora, bg=PANEL)
+        fila_hora = tk.Frame(self.marco_hora, bg=PANEL_LIGHT)
         fila_hora.pack(anchor="w")
-        tk.Label(fila_hora, text="Hora:", bg=PANEL, fg=TEXT).pack(side="left")
-        tk.Spinbox(fila_hora, from_=0, to=23, width=3, format="%02.0f", textvariable=self.hora).pack(side="left", padx=4)
-        tk.Label(fila_hora, text=":", bg=PANEL, fg=TEXT).pack(side="left")
-        tk.Spinbox(fila_hora, from_=0, to=59, width=3, format="%02.0f", textvariable=self.minuto).pack(side="left", padx=4)
+        tk.Label(fila_hora, text="Hora", bg=PANEL_LIGHT, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(side="left")
+        for variable, tope, separador in ((self.hora, 23, ":"), (self.minuto, 59, "")):
+            tk.Spinbox(fila_hora, from_=0, to=tope, width=3, format="%02.0f", textvariable=variable, bg=PANEL,
+                       fg=TEXT, buttonbackground=PANEL_LIGHT, insertbackground=TEXT, relief="flat",
+                       highlightthickness=1, highlightbackground=BORDER, font=("Segoe UI", 11)).pack(
+                side="left", padx=(8, 0))
+            if separador:
+                tk.Label(fila_hora, text=separador, bg=PANEL_LIGHT, fg=TEXT, font=("Segoe UI", 11, "bold")).pack(
+                    side="left", padx=(6, 0))
         dias_actuales = set(routine.days) if routine else set(range(1, 8))
         self.dias = [tk.BooleanVar(value=(i + 1) in dias_actuales) for i in range(7)]
-        fila_dias = tk.Frame(self.marco_hora, bg=PANEL)
-        fila_dias.pack(anchor="w", pady=(6, 0))
-        tk.Label(fila_dias, text="Días:", bg=PANEL, fg=TEXT).pack(side="left")
+        fila_dias = tk.Frame(self.marco_hora, bg=PANEL_LIGHT)
+        fila_dias.pack(anchor="w", pady=(8, 0))
+        tk.Label(fila_dias, text="Días", bg=PANEL_LIGHT, fg=TEXT, font=("Segoe UI", 9, "bold")).pack(
+            side="left", padx=(0, 8))
         for letra, var in zip(DIAS, self.dias):
             tk.Checkbutton(
-                fila_dias, text=letra, variable=var, bg=PANEL, fg=TEXT, selectcolor=PANEL_LIGHT,
-                activebackground=PANEL,
-            ).pack(side="left")
+                fila_dias, text=letra, variable=var, indicatoron=False, bg=PANEL, fg=TEXT, selectcolor=CYAN_DARK,
+                activebackground=HOVER, relief="flat", offrelief="flat", bd=0, highlightthickness=1,
+                highlightbackground=BORDER, width=3, pady=3, font=("Segoe UI", 9, "bold"), cursor="hand2",
+            ).pack(side="left", padx=(0, 4))
         self.una_vez = tk.BooleanVar(value=bool(routine and routine.once))
         tk.Checkbutton(
             self.marco_hora, text="Solo una vez (luego se pausa sola)", variable=self.una_vez,
-            bg=PANEL, fg=TEXT, selectcolor=PANEL_LIGHT, activebackground=PANEL,
-        ).pack(anchor="w", pady=(4, 0))
-        self.ancla_cuando = tk.Frame(cuerpo, bg=BG)
+            bg=PANEL_LIGHT, fg=TEXT, selectcolor=PANEL, activebackground=PANEL_LIGHT, font=("Segoe UI", 9),
+        ).pack(anchor="w", pady=(8, 0))
+        self.ancla_cuando = tk.Frame(tarjeta, bg=PANEL)
         self.ancla_cuando.pack(fill="x")
 
-        # Acciones
-        oculto, cuerpo = cuerpo, visible
-        self._titulo(cuerpo, "ACCIONES (en orden)")
-        lista = tk.Frame(cuerpo, bg=BG)
-        lista.pack(fill="x")
-        self.lista = tk.Listbox(
-            lista, height=6, bg=PANEL, fg=TEXT, selectbackground=HOVER,
-            highlightthickness=0, relief="flat", font=("Segoe UI", 10), activestyle="none",
-        )
-        self.lista.pack(side="left", fill="x", expand=True)
-        botones_lista = tk.Frame(lista, bg=BG)
-        botones_lista.pack(side="left", padx=(8, 0))
-        for texto, accion in (("↑", -1), ("↓", 1)):
-            self._boton(botones_lista, texto, lambda d=accion: self._mover(d)).pack(fill="x", pady=1)
-        self._boton(botones_lista, "QUITAR", self._quitar, fg=ERROR).pack(fill="x", pady=1)
+        # 3. Acciones (visibles también en modo juego)
+        cuerpo = visible
+        tarjeta = self._tarjeta(cuerpo, f"{next(numero)} · ACCIONES, EN ORDEN" if not juego else "ACCIONES, EN ORDEN")
+        self.lista = ListaPasos()
+        self.marco_pasos = tk.Frame(tarjeta, bg=PANEL)
+        self.marco_pasos.pack(fill="x")
 
-        nuevo = tk.Frame(cuerpo, bg=PANEL, padx=12, pady=10)
-        nuevo.pack(fill="x", pady=(8, 0))
-        tk.Label(nuevo, text="Añadir acción: busca o elige de la lista", bg=PANEL, fg=MUTED).pack(anchor="w")
+        nuevo = tk.Frame(tarjeta, bg=PANEL_LIGHT, padx=14, pady=12, highlightthickness=1,
+                         highlightbackground=BORDER)
+        nuevo.pack(fill="x", pady=(12, 0))
+        tk.Label(nuevo, text="AÑADIR UNA ACCIÓN", bg=PANEL_LIGHT, fg=CYAN, font=("Consolas", 9, "bold")).pack(
+            anchor="w")
+        tk.Label(nuevo, text="Buscala o elegila de la lista; después completá sus datos y tocá «+ Añadir acción».",
+                 bg=PANEL_LIGHT, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w", pady=(0, 8))
         self.herramientas = herramientas_disponibles(registry)
         self.acciones = catalogo_acciones(registry)
         if juego:
@@ -447,49 +517,54 @@ class RoutineForm:
             self.acciones = [f for f in self.acciones if f[3] in permitidas]
         self.herramienta = tk.StringVar()  # título (o nombre de siempre) de la acción elegida
         self.busqueda = tk.StringVar()
-        fila_buscar = tk.Frame(nuevo, bg=PANEL)
-        fila_buscar.pack(fill="x", pady=(4, 6))
-        tk.Label(fila_buscar, text="🔎", bg=PANEL, fg=MUTED, font=("Segoe UI Emoji", 10)).pack(side="left")
-        self.campo_buscar = self._entrada(fila_buscar, self.busqueda, 40)
-        self.campo_buscar.pack(side="left", fill="x", expand=True, padx=(6, 0), ipady=3)
+        fila_buscar = tk.Frame(nuevo, bg=PANEL, highlightthickness=1, highlightbackground=BORDER_STRONG)
+        fila_buscar.pack(fill="x", pady=(0, 6))
+        tk.Label(fila_buscar, text="⌕", bg=PANEL, fg=MUTED, font=("Segoe UI", 12)).pack(side="left", padx=(10, 4))
+        self.campo_buscar = tk.Entry(fila_buscar, textvariable=self.busqueda, bg=PANEL, fg=TEXT,
+                                     insertbackground=TEXT, relief="flat", font=("Segoe UI", 10))
+        self.campo_buscar.pack(side="left", fill="x", expand=True, padx=(0, 10), ipady=6)
         self.busqueda.trace_add("write", lambda *_: self._llenar_acciones())
         self.campo_buscar.bind("<Down>", lambda _e: self._enfocar_primera())
         self.campo_buscar.bind("<Return>", lambda _e: self._enfocar_primera())
         estilo = ttk.Style(self.window)
-        estilo.configure("Rutina.Treeview", background=PANEL_LIGHT, fieldbackground=PANEL_LIGHT, foreground=TEXT,
-                         rowheight=24, borderwidth=0, font=("Segoe UI", 10))
-        estilo.map("Rutina.Treeview", background=[("selected", HOVER)], foreground=[("selected", CYAN)])
-        marco_arbol = tk.Frame(nuevo, bg=PANEL)
+        estilo.configure("Rutina.Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT,
+                         rowheight=26, borderwidth=0, relief="flat", font=("Segoe UI", 10))
+        # Sin el marco del tema (el borde blanco que se veía alrededor de la lista).
+        estilo.layout("Rutina.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        estilo.map("Rutina.Treeview", background=[("selected", ACCENT_ACTIVE)], foreground=[("selected", TEXT)])
+        marco_arbol = tk.Frame(nuevo, bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
         marco_arbol.pack(fill="x")
-        self.arbol = ttk.Treeview(marco_arbol, style="Rutina.Treeview", show="tree", height=12,
+        self.arbol = ttk.Treeview(marco_arbol, style="Rutina.Treeview", show="tree", height=10,
                                   selectmode="browse")
-        barra_arbol = ttk.Scrollbar(marco_arbol, orient="vertical", command=self.arbol.yview)
+        barra_arbol = ttk.Scrollbar(marco_arbol, orient="vertical", command=self.arbol.yview,
+                                    style=_estilo_barra(parent))
         self.arbol.configure(yscrollcommand=barra_arbol.set)
-        self.arbol.pack(side="left", fill="x", expand=True)
-        barra_arbol.pack(side="left", fill="y")
+        self.arbol.pack(side="left", fill="x", expand=True, padx=(4, 0), pady=4)
+        barra_arbol.pack(side="left", fill="y", pady=4)
         self.arbol.tag_configure("categoria", foreground=CYAN, font=("Consolas", 9, "bold"))
         self.arbol.bind("<<TreeviewSelect>>", lambda _e: self._elegir_de_arbol())
-        self.descripcion = tk.Label(nuevo, text="", bg=PANEL, fg=MUTED, font=("Segoe UI", 9), justify="left",
+        self.descripcion = tk.Label(nuevo, text="", bg=PANEL_LIGHT, fg=MUTED, font=("Segoe UI", 9), justify="left",
                                     anchor="w", wraplength=600)
-        self.descripcion.pack(fill="x", pady=(6, 0))
+        self.descripcion.pack(fill="x", pady=(8, 0))
         self.descripcion.bind("<Configure>", lambda e: self.descripcion.configure(wraplength=max(200, e.width - 4)))
         self._llenar_acciones()
-        self.marco_campos = tk.Frame(nuevo, bg=PANEL)
+        self.marco_campos = tk.Frame(nuevo, bg=PANEL_LIGHT)
         self.marco_campos.pack(fill="x", pady=(6, 0))
-        self._boton(nuevo, "+ AÑADIR ACCIÓN", self._agregar).pack(anchor="e", pady=(6, 0))
+        self._boton(nuevo, "+ AÑADIR ACCIÓN", self._agregar, fg=BG, bg=CYAN).pack(anchor="e", pady=(8, 0))
 
-        # Permiso
-        cuerpo = oculto
-        self._titulo(cuerpo, "PERMISO")
+        # 4. Permiso
+        cuerpo = visible if not juego else oculto
+        tarjeta = self._tarjeta(cuerpo, f"{next(numero)} · PERMISO")
         self.automatica = tk.BooleanVar(
             value=bool(routine and routine.permission == jarvis_routines.PERMISO_AUTOMATICA)
         )
         self.casilla_auto = tk.Checkbutton(
-            cuerpo, text="Ejecutar sin preguntar (solo si todas las acciones son de riesgo bajo)",
-            variable=self.automatica, bg=BG, fg=TEXT, selectcolor=PANEL, activebackground=BG,
+            tarjeta, text="Ejecutar sin preguntar (solo si todas las acciones son de riesgo bajo)",
+            variable=self.automatica, bg=PANEL, fg=TEXT, selectcolor=PANEL_LIGHT, activebackground=PANEL,
+            font=("Segoe UI", 9),
         )
         self.casilla_auto.pack(anchor="w")
-        self.nota_permiso = tk.Label(cuerpo, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9), justify="left")
+        self.nota_permiso = tk.Label(tarjeta, text="", bg=PANEL, fg=MUTED, font=("Segoe UI", 9), justify="left")
         self.nota_permiso.pack(anchor="w")
 
         # Guardar
@@ -509,15 +584,24 @@ class RoutineForm:
 
     # --- Widgets ---------------------------------------------------------------
 
+    def _tarjeta(self, parent: tk.Misc, titulo: str) -> tk.Frame:
+        """Una parte del formulario en su tarjeta, con el título numerado arriba."""
+        tarjeta = tk.Frame(parent, bg=PANEL, padx=16, pady=14, highlightthickness=1, highlightbackground=BORDER)
+        tarjeta.pack(fill="x", pady=(12, 0))
+        tk.Label(tarjeta, text=titulo, bg=PANEL, fg=CYAN, font=("Consolas", 9, "bold")).pack(anchor="w",
+                                                                                         pady=(0, 10))
+        return tarjeta
+
     def _titulo(self, parent: tk.Misc, texto: str) -> None:
         tk.Label(parent, text=texto, bg=BG, fg=CYAN, font=("Consolas", 9, "bold")).pack(
             anchor="w", pady=(14, 4)
         )
 
-    def _entrada(self, parent: tk.Misc, variable: tk.StringVar, ancho: int) -> tk.Entry:
+    def _entrada(self, parent: tk.Misc, variable: tk.StringVar, ancho: int, *, fondo: str | None = None) -> tk.Entry:
         return tk.Entry(
-            parent, textvariable=variable, width=ancho, bg=PANEL_LIGHT, fg=TEXT,
-            insertbackground=TEXT, relief="flat", font=("Segoe UI", 10),
+            parent, textvariable=variable, width=ancho, bg=fondo or PANEL_LIGHT, fg=TEXT,
+            insertbackground=TEXT, relief="flat", font=("Segoe UI", 10), highlightthickness=1,
+            highlightbackground=BORDER_STRONG, highlightcolor=CYAN,
         )
 
     def _boton(self, parent: tk.Misc, texto: str, comando, *, fg: str | None = None, bg: str | None = None) -> tk.Button:
@@ -530,16 +614,24 @@ class RoutineForm:
     # --- Comportamiento ---------------------------------------------------------
 
     def _actualizar_cuando(self) -> None:
+        for valor, boton in self.__dict__.get("_botones_disparador", {}).items():
+            # El elegido, con borde del color de acento (el fondo solo se distinguía poco).
+            elegido = valor == self.disparador.get()
+            boton.configure(highlightbackground=CYAN if elegido else BORDER, highlightthickness=2 if elegido else 1)
         self.marco_frase.pack_forget()
         self.marco_hora.pack_forget()
         if self.disparador.get() in ("frase", "program_started", "program_stopped"):
             # En los de programa, el mismo campo guarda el nombre del programa (2026-11-19).
+            es_frase = self.disparador.get() == "frase"
             self.etiqueta_frase.configure(
-                text="Frases que lo activan (separadas por comas):" if self.disparador.get() == "frase"
+                text="Frases que lo activan (separadas por comas):" if es_frase
                 else "Programa (su nombre, p. ej. Spotify, Discord, chrome):")
-            self.marco_frase.pack(fill="x", pady=(6, 0), before=self.ancla_cuando)
+            self.ejemplo_frase.configure(
+                text="Ej.: modo juego, empieza a jugar. Funciona con «Hey Jarvis…», F9 o escribiéndola."
+                if es_frase else "Varios separados por comas. Vale el nombre del programa o de su .exe.")
+            self.marco_frase.pack(fill="x", pady=(10, 0), before=self.ancla_cuando)
         elif self.disparador.get() == "time":
-            self.marco_hora.pack(fill="x", pady=(6, 0), before=self.ancla_cuando)
+            self.marco_hora.pack(fill="x", pady=(10, 0), before=self.ancla_cuando)
         self._actualizar_permiso()
 
     def _llenar_acciones(self) -> None:
@@ -675,27 +767,43 @@ class RoutineForm:
         self.pasos.append({"tool": nombre, "arguments": argumentos})
         self._actualizar_lista()
 
-    def _quitar(self) -> None:
-        seleccion = self.lista.curselection()
-        if seleccion:
-            del self.pasos[seleccion[0]]
+    def _quitar(self, indice: int) -> None:
+        if 0 <= indice < len(self.pasos):
+            del self.pasos[indice]
             self._actualizar_lista()
 
-    def _mover(self, direccion: int) -> None:
-        seleccion = self.lista.curselection()
-        if not seleccion:
-            return
-        i = seleccion[0]
-        j = i + direccion
-        if 0 <= j < len(self.pasos):
-            self.pasos[i], self.pasos[j] = self.pasos[j], self.pasos[i]
+    def _mover(self, indice: int, direccion: int) -> None:
+        j = indice + direccion
+        if 0 <= indice < len(self.pasos) and 0 <= j < len(self.pasos):
+            self.pasos[indice], self.pasos[j] = self.pasos[j], self.pasos[indice]
             self._actualizar_lista()
-            self.lista.selection_set(j)
 
     def _actualizar_lista(self) -> None:
-        self.lista.delete(0, "end")
-        for numero, paso in enumerate(self.pasos, start=1):
-            self.lista.insert("end", f"{numero}. {describir_paso(self.registry, paso)}")
+        self.lista.lineas = [f"{numero}. {describir_paso(self.registry, paso)}"
+                             for numero, paso in enumerate(self.pasos, start=1)]
+        for hijo in self.marco_pasos.winfo_children():
+            hijo.destroy()
+        if not self.pasos:
+            tk.Label(self.marco_pasos, text="Todavía no hay acciones. Agregá la primera aquí abajo.",
+                     bg=PANEL, fg=MUTED, font=("Segoe UI", 9, "italic"), anchor="w", pady=10).pack(fill="x")
+        for indice, paso in enumerate(self.pasos):
+            fila = tk.Frame(self.marco_pasos, bg=PANEL_LIGHT, padx=10, pady=6, highlightthickness=1,
+                            highlightbackground=BORDER)
+            fila.pack(fill="x", pady=(0, 6))
+            tk.Label(fila, text=str(indice + 1), bg=CYAN_DARK, fg=CYAN, width=3, font=("Segoe UI", 10, "bold")).pack(
+                side="left", padx=(0, 10))
+            texto = tk.Label(fila, text=describir_paso(self.registry, paso), bg=PANEL_LIGHT, fg=TEXT,
+                             font=("Segoe UI", 10), anchor="w", justify="left")
+            texto.pack(side="left", fill="x", expand=True)
+            texto.bind("<Configure>", lambda e, t=texto: t.configure(wraplength=max(150, e.width - 4)))
+            for simbolo, comando, color, habilitado in (
+                    ("✕", lambda i=indice: self._quitar(i), ERROR, True),
+                    ("↓", lambda i=indice: self._mover(i, 1), CYAN, indice < len(self.pasos) - 1),
+                    ("↑", lambda i=indice: self._mover(i, -1), CYAN, indice > 0)):
+                boton = self._boton(fila, simbolo, comando, fg=color, bg=PANEL)
+                boton.configure(font=("Segoe UI", 10, "bold"), padx=8, pady=1,
+                                state="normal" if habilitado else "disabled")
+                boton.pack(side="right", padx=(4, 0))
         self._actualizar_permiso()
 
     def _actualizar_permiso(self) -> None:
