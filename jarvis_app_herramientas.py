@@ -351,6 +351,9 @@ class HerramientasMixin:
         jarvis_theme.recolorear(self.root, mapa)
         self._configure_styles()
         self._draw_orb()
+        redibujar_tele = self.__dict__.get("_tv_redibujar")
+        if redibujar_tele is not None:  # formas dibujadas de la página Tele (2026-12-02)
+            redibujar_tele()
         if self._current_page:
             self._show_page(self._current_page)
         self._refresh_theme_buttons()

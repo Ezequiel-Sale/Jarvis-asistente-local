@@ -1,4 +1,4 @@
-"""Página 📺 TELE rediseñada y adaptable al ancho (2026-11-23)."""
+"""Página 📺 TELE igual a la del celular y adaptable al ancho (2026-11-23; 2026-12-02)."""
 
 import time
 import tkinter as tk
@@ -15,17 +15,24 @@ class CalculosTests(unittest.TestCase):
     def test_columns_for_width(self):
         self.assertEqual(tele.columnas_para(520, 170), 3)
         self.assertEqual(tele.columnas_para(100, 170), 1)
-        self.assertEqual(tele.columnas_para(5000, 170), 8)
-
-    def test_app_search(self):
-        lista = [("netflix", "Netflix"), ("youtube", "YouTube"), ("ytmusic", "YouTube Music")]
-        self.assertEqual(tele.filtrar_apps(lista, "tube"), lista[1:])
-        self.assertEqual(tele.filtrar_apps(lista, ""), lista)
-        self.assertEqual(tele.filtrar_apps(lista, "spotify"), [])
+        self.assertEqual(tele.columnas_para(5000, 170), 6)
 
     def test_chips_flow_to_next_row(self):
         self.assertEqual(tele.repartir([100, 100, 100], 250), [0, 0, 1])
         self.assertEqual(tele.repartir([300, 50], 200), [0, 1])  # una sola más ancha que todo: igual va
+
+    def test_status_texts_like_the_phone(self):
+        self.assertEqual(tele.texto_estado("Encendida", "on"), "●  TELE ENCENDIDA")
+        self.assertEqual(tele.texto_estado("Apagada", "off"), "●  TELE APAGADA")
+        self.assertEqual(tele.texto_estado("Sin conexión", "error"), "●  SIN CONEXIÓN")
+        self.assertEqual(tele.texto_detalle("TV de Habitación", "Encendida", "YouTube · Volumen 8", "on"),
+                         "TV de Habitación · YouTube · Volumen 8")
+        self.assertIn("en reposo", tele.texto_detalle("TV de Habitación", "Apagada", "", "off"))
+
+    def test_rounded_shape_fits(self):
+        puntos = tele.puntos_redondeados(0, 0, 100, 40, 12)
+        self.assertEqual(len(puntos), 24)
+        self.assertTrue(all(0 <= x <= 100 for x in puntos[0::2]) and all(0 <= y <= 40 for y in puntos[1::2]))
 
 
 class PaginaTests(unittest.TestCase):
@@ -48,40 +55,51 @@ class PaginaTests(unittest.TestCase):
             time.sleep(0.02)
 
     def botones(self):
-        salida, pendientes = [], [self.vista._pages["tele"]]
+        """Botones dibujados de la página, por el texto que muestran."""
+        salida, pendientes = {}, [self.vista._pages["tele"]]
         while pendientes:
             w = pendientes.pop()
             pendientes.extend(w.winfo_children())
-            if isinstance(w, tk.Button):
-                salida.append(w)
+            if isinstance(w, tele.Boton):
+                for item in w.find_all():
+                    if w.type(item) == "text":
+                        salida[w.itemcget(item, "text")] = w
         return salida
 
     def test_buttons_go_to_the_tv(self):
-        prender = next(b for b in self.botones() if "PRENDER" in b.cget("text"))
-        prender.invoke()
-        hdmi = next(b for b in self.botones() if b.cget("text") == "HDMI 3")
-        hdmi.invoke()
+        self.esperar(0.2)
+        self.vista._tv_power_toggle()  # estado desconocido: prende
+        botones = self.botones()
+        for texto in ("HDMI 3", "Atrás", "Silencio", "Netflix"):
+            botones[texto]._accion(0)
+        volumen = botones["V O L"]
+        volumen._accion(1)  # mitad izquierda: baja
+        volumen._accion(volumen.winfo_width() - 1)
+        self.vista._paint_tv_status("TV", "Encendida", "", "on")
+        self.vista._tv_power_toggle()  # prendida: apaga
         acciones = [c.args[0] for c in self.vista._tv_button.call_args_list]
-        self.assertEqual(acciones, ["power_on", "hdmi3"])
+        self.assertEqual(acciones, ["power_on", "hdmi3", "back", "mute", "app:netflix", "volume_down", "volume_up",
+                                    "power_off"])
 
     def test_status_and_learned_apps(self):
         self.vista._paint_tv_status("TV de Habitación", "Sin conexión", "Puede estar apagada.", "error")
         self.assertEqual(self.vista.tv_page_name.cget("text"), "TV de Habitación")
-        self.assertEqual(self.vista.tv_page_pill.cget("text"), "SIN CONEXIÓN")
+        self.assertEqual(self.vista.tv_page_pill.cget("text"), "●  SIN CONEXIÓN")
+        self.assertEqual(self.vista.tv_page_detail.cget("text"), "Puede estar apagada.")
         self.vista._render_tv_apps([("netflix", "Netflix"), ("zeus", "Zeus")])
         self.esperar(0.1)
-        textos = [w.cget("text") for w in self.vista._tv_apps_grid.winfo_children()[0].winfo_children()]
-        self.assertIn("Netflix", textos)
+        self.assertIn("Zeus", self.botones())
+        self.assertEqual(len(self.vista._tv_apps_grid.winfo_children()), 2)
 
-    def test_search_filters_the_grid(self):
-        self.vista._render_tv_apps([("netflix", "Netflix"), ("zeus", "Zeus"), ("max", "Max")])
-        self.vista._tv_buscar_app.set("ze")
-        self.esperar(0.1)
-        tarjetas = self.vista._tv_apps_grid.winfo_children()
-        self.assertEqual(len(tarjetas), 1)
-        self.vista._tv_buscar_app.set("nada que coincida")
-        self.esperar(0.1)
-        self.assertEqual(self.vista._tv_apps_grid.winfo_children()[0].cget("text"), "Ninguna app con ese nombre.")
+    def test_dpad_sends_by_zone(self):
+        self.esperar(0.2)
+        cruz = self.vista._tv_cruz
+        lado = int(cruz.cget("width"))
+        c = lado // 2
+        for x, y in ((c, c), (c, 12), (lado - 12, c), (c, lado - 12), (12, c), (2, 2)):
+            cruz.event_generate("<Button-1>", x=x, y=y)
+        acciones = [llamada.args[0] for llamada in self.vista._tv_button.call_args_list]
+        self.assertEqual(acciones, ["ok", "up", "right", "down", "left"])  # la esquina, fuera del círculo: nada
 
     def test_two_columns_wide_one_column_narrow(self):
         def columnas_de_la_derecha():

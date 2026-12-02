@@ -1270,15 +1270,19 @@ class JarvisUIMixin:
             ))
 
         def _build_tv_page(self, page: tk.Frame) -> None:
-            """Control remoto de la tele (Google TV). 2026-11-23: rediseñada y adaptable al ancho, en
+            """Control remoto de la tele (Google TV). 2026-12-02: igual a la pestaña Tele del celular, en
             ``jarvis_ui_tele.construir``."""
             import jarvis_ui_tele
 
             jarvis_ui_tele.construir(self, page)
 
         def _paint_tv_status(self, nombre: str, corto: str, detalle: str, tono: str) -> None:
-            """Tarjeta de estado de la página 📺 TELE (la llama ``_refresh_tv_views``)."""
+            """Estado de la página 📺 TELE (la llama ``_refresh_tv_views``)."""
             if getattr(self, "tv_page_name", None) is None:
+                return
+            pintar = self.__dict__.get("_tv_pintar_estado")
+            if pintar is not None:  # 2026-12-02: la página igual a la del celular
+                pintar(nombre, corto, detalle, tono)
                 return
             fondo, color = {"on": (CYAN_DARK, CYAN), "error": (PANEL_LIGHT, ERROR)}.get(tono, (PANEL_LIGHT, MUTED))
             self.tv_page_name.configure(text=nombre)
