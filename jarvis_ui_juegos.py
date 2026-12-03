@@ -47,8 +47,16 @@ def donde(juego) -> str:
     return f"{base} · {juego.ejecutable.name}" if juego.ejecutable is not None else base
 
 
-def columnas_para(ancho: int) -> int:
-    return max(1, int((ancho + SEPARACION) // (ANCHO_TARJETA + SEPARACION)))
+def columnas_para(ancho: int, escala: float = 1.0) -> int:
+    """Cuántas tarjetas entran; ``escala`` = la del monitor (al 300 % cada tarjeta ocupa el triple)."""
+    return max(1, int((ancho + SEPARACION * escala) // ((ANCHO_TARJETA + SEPARACION) * escala)))
+
+
+def tamano_portada(app) -> tuple[int, int]:
+    import jarvis_ui_kit
+
+    e = jarvis_ui_kit.escala(app.root)
+    return round(ANCHO_TARJETA * e), round(ALTO_PORTADA * e)
 
 
 # --- Construcción -------------------------------------------------------------------------------
@@ -92,11 +100,19 @@ def construir(app, page: tk.Frame) -> None:
     app._ui_button(derecha, "⟳  ACTUALIZAR", lambda: app._load_games_page(forzar=True), fg=t.MUTED).pack(side="left")
 
     def acomodar_cabecera(evento) -> None:
-        if evento.width < 760:
-            derecha.grid_configure(row=1, column=0, sticky="w", pady=(10, 0))
+        """Con el ancho real de la barra de la derecha (2026-12-03: con números fijos, al 300 % la barra
+        tapaba el texto): si al lado no le quedan ~380 px de texto (con la escala), la barra va abajo."""
+        import jarvis_ui_kit
+
+        e = jarvis_ui_kit.escala(cabecera)
+        barra = derecha.winfo_reqwidth()
+        interior = evento.width - round(56 * e)  # sin el margen de la cabecera
+        abajo = interior - barra < round(380 * e)
+        if abajo:
+            derecha.grid_configure(row=1, column=0, sticky="w", pady=(round(10 * e), 0))
         else:
             derecha.grid_configure(row=0, column=1, sticky="e", pady=0)
-        app.games_summary.configure(wraplength=max(220, evento.width - (60 if evento.width < 760 else 560)))
+        app.games_summary.configure(wraplength=max(200, interior - (0 if abajo else barra + round(24 * e))))
 
     cabecera.bind("<Configure>", acomodar_cabecera, add="+")
 
@@ -111,7 +127,9 @@ def construir(app, page: tk.Frame) -> None:
 
     def al_cambiar_ancho(evento) -> None:
         lienzo.itemconfigure(ventana, width=evento.width)
-        columnas = columnas_para(evento.width - 56)
+        import jarvis_ui_kit
+
+        columnas = columnas_para(evento.width - round(56 * jarvis_ui_kit.escala(lienzo)), jarvis_ui_kit.escala(lienzo))
         if columnas != app.__dict__.get("_games_columnas"):
             import jarvis_ui_kit
 
@@ -132,7 +150,7 @@ def _imagen(app, nombre: str):
     if archivo is None:
         app._portadas_img.pop(nombre, None)
         return None
-    marca = archivo.stat().st_mtime
+    marca = (archivo.stat().st_mtime, tamano_portada(app))  # otra escala, otra imagen
     guardada = app._portadas_img.get(nombre)
     if guardada is not None and guardada[0] == marca:
         return guardada[1]
@@ -140,7 +158,7 @@ def _imagen(app, nombre: str):
         from PIL import Image, ImageTk
 
         with Image.open(archivo) as imagen:
-            chica = imagen.convert("RGB").resize((ANCHO_TARJETA, ALTO_PORTADA), Image.LANCZOS)
+            chica = imagen.convert("RGB").resize(tamano_portada(app), Image.LANCZOS)
         foto = ImageTk.PhotoImage(chica, master=app.root)
     except Exception:
         logging.exception("No se pudo abrir la portada de %s.", nombre)
@@ -154,7 +172,8 @@ def _portada(app, padre: tk.Misc, juego) -> tk.Widget:
     if foto is not None:
         portada = tk.Label(padre, image=foto, bg=t.PANEL, bd=0, cursor="hand2")
     else:
-        portada = tk.Frame(padre, bg=t.PANEL_LIGHT, width=ANCHO_TARJETA, height=ALTO_PORTADA)
+        ancho, alto = tamano_portada(app)
+        portada = tk.Frame(padre, bg=t.PANEL_LIGHT, width=ancho, height=alto)
         portada.pack_propagate(False)
         tk.Label(portada, text=iniciales(juego.nombre), bg=t.PANEL_LIGHT, fg=t.ORB_BRIGHT,
                  font=("Segoe UI", 20, "bold")).place(relx=0.5, rely=0.42, anchor="center")

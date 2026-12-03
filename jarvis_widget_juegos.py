@@ -305,6 +305,7 @@ class WidgetJuegos:
         self._columnas = columnas_para(ancho)
         self._dibujar()
         self._guardar(PREF_TAMANO, f"{ancho}x{alto}")
+        self.ventana.after(60, self.al_fondo)
 
     def reconstruir(self) -> None:
         """Al cambiar el tema: se vuelve a armar con los colores nuevos, en el mismo lugar."""
@@ -322,6 +323,8 @@ class WidgetJuegos:
             pass
         self._construir()
         self.ventana.geometry(geometria)
+        # 2026-12-03: rearmado (tema o escala) quedaba por encima de todo, también de Jarvis.
+        self.ventana.after(60, self.al_fondo)
 
     def refrescar(self) -> None:
         if self.visible:

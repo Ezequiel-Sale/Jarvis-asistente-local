@@ -102,6 +102,16 @@ def interruptor(padre: tk.Misc, encendido: bool | None, comando, *, fondo: str =
     return lienzo
 
 
+def escala(widget: tk.Misc) -> float:
+    """Cuánto más grande se dibuja todo en el monitor de la ventana (1 = 100 %, 3 = 300 %). Las medidas en
+    píxeles (anchos de tarjetas, portadas) se multiplican por esto: las letras ya crecen solas con la
+    escala de Tk (``_aplicar_dpi``), y si los anchos no, al 300 % las tarjetas se desbordaban."""
+    try:
+        return max(1.0, float(widget.winfo_fpixels("1i")) / 96)
+    except (tk.TclError, AttributeError):  # sin ventana (vistas de prueba)
+        return 1.0
+
+
 class Rejilla(tk.Frame):
     """Hijos en tantas columnas como entren (``ancho_minimo`` cada una, hasta ``max_columnas``); se
     reacomoda al cambiar el ancho. Se agregan con ``agregar(widget)`` (hijos de la rejilla)."""
@@ -132,7 +142,9 @@ class Rejilla(tk.Frame):
                     padx=(0, self.separacion if columna < self.columnas - 1 else 0), pady=(0, self.separacion))
 
     def _al_cambiar_ancho(self, evento) -> None:
-        columnas = self.columnas_para(evento.width, self.ancho_minimo, self.separacion, self.max_columnas)
+        e = escala(self)
+        columnas = self.columnas_para(evento.width, round(self.ancho_minimo * e), round(self.separacion * e),
+                                      self.max_columnas)
         if columnas == self.columnas:
             return
         for anterior in range(self.columnas):

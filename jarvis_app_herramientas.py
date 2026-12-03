@@ -344,6 +344,9 @@ class HerramientasMixin:
     def _tool_set_theme(self, theme: str) -> str:
         return self._request_tool_ui_action("set_theme", theme)
 
+    def _tool_fix_jarvis_scaling(self) -> str:
+        return self._request_tool_ui_action("rescale_jarvis")
+
     def _set_theme(self, nombre: str) -> str:
         """Hilo de Tk: cambia los colores de todo sin reiniciar y guarda la elección."""
         nombre = jarvis_theme.nombre_valido(nombre)

@@ -33,6 +33,62 @@ class DpiTests(unittest.TestCase):
         self.assertLessEqual(abs(self.vista.page_title.winfo_reqheight() - alto_antes), 1)
         self.assertEqual(int(self.vista._sidebar_contenedor.cget("width")), 250)
 
+    def test_text_tags_and_canvas_texts_follow_the_dpi_too(self) -> None:
+        """2026-12-03: el texto de la sección Claude (una etiqueta de un Text) salió gigante al cambiar de
+        monitor: ``cget("font")`` no alcanza las etiquetas ni los textos de los lienzos."""
+        texto = tk.Text(self.root, font=("Segoe UI", 10))
+        texto.tag_configure("vacio", font=("Segoe UI", 10, "italic"))
+        lienzo = tk.Canvas(self.root)
+        item = lienzo.create_text(10, 10, text="OK", font=("Segoe UI", 17, "bold"))
+        self.vista._aplicar_dpi(288)
+        self.assertEqual(self.root.tk.splitlist(texto.tag_cget("vacio", "font"))[1], "-40")
+        self.assertEqual(self.root.tk.splitlist(lienzo.itemcget(item, "font"))[1], "-68")
+        self.vista._aplicar_dpi(96)
+        self.assertEqual(self.root.tk.splitlist(texto.tag_cget("vacio", "font"))[1], "-13")
+        self.assertEqual(self.root.tk.splitlist(lienzo.itemcget(item, "font"))[1], "-23")
+
+    def test_rescale_command_forces_everything(self) -> None:
+        from unittest.mock import Mock
+
+        from jarvis_commands import detectar_reescalar_jarvis
+
+        for frase in ("Arreglá el escalado de Jarvis", "Jarvis se ve muy chico", "reajustá jarvis"):
+            self.assertEqual(detectar_reescalar_jarvis(frase), ("fix_jarvis_scaling", {}), frase)
+        self.assertIsNone(detectar_reescalar_jarvis("arreglá el escalado del monitor 2"))  # el de Windows
+        self.vista._dpi_ventana = lambda: 144
+        self.vista._refresh_games_widget = Mock()
+        self.assertIn("150 %", self.vista._reaplicar_escala())
+        self.vista._refresh_games_widget.assert_called_once_with(reconstruir=True)
+        self.assertEqual(int(self.vista._sidebar_contenedor.cget("width")), 375)
+
+    def test_chat_is_refitted_after_a_big_dpi(self) -> None:
+        """2026-12-03: tras pasar por la tele (288 DPI) y volver, el marco de los mensajes quedaba con el alto
+        grande y el chat se veía vacío."""
+        import time
+
+        self.root.deiconify()
+        self.root.geometry("1000x780")
+        self.vista._show_page("chat")
+        for i in range(6):
+            self.vista._add_message("user", f"Mensaje {i}")
+            self.vista._add_message("assistant", "Respuesta " + "texto largo " * 20)
+
+        def esperar(segundos: float) -> None:
+            fin = time.monotonic() + segundos
+            while time.monotonic() < fin:
+                self.root.update()
+                time.sleep(0.02)
+
+        esperar(0.5)
+        for dpi in (288, 96):
+            self.vista._dpi_aplicado = self.vista.__dict__.get("_dpi_aplicado") or 96
+            self.vista._aplicar_dpi(dpi)
+            esperar(2)
+        self.assertEqual(self.vista.messages.winfo_height(), self.vista.messages.winfo_reqheight())
+        region = [int(float(x)) for x in str(self.vista.chat_canvas.cget("scrollregion")).split()]
+        self.assertEqual(region[3], self.vista.messages.winfo_reqheight())
+        self.assertEqual(self.vista.chat_canvas.yview()[1], 1.0)
+
     def test_title_bar_mode_is_set_before_the_window(self) -> None:
         """2026-11-30: la barra del título quedaba con la escala del arranque (per-monitor v1)."""
         import inspect

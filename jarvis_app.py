@@ -69,6 +69,7 @@ from jarvis_single_instance import SingleInstance
 from jarvis_theme import BG, CYAN, ERROR, MUTED
 from jarvis_ui import JarvisUIMixin
 from jarvis_ui_vistas import VistasMixin
+from jarvis_app_claude import ClaudeMixin
 from jarvis_app_ordenes import OrdenesMixin
 from jarvis_app_voz import VozMixin
 from jarvis_app_confirmaciones import ConfirmacionesMixin
@@ -114,6 +115,7 @@ class JarvisApp(
     HerramientasMixin,
     GestosMixin,
     VistasMixin,
+    ClaudeMixin,
     JarvisUIMixin,
     AudioPlayerMixin,
 ):
@@ -1112,6 +1114,8 @@ class JarvisApp(
                                     if value
                                     else "Audio de Jarvis silenciado."
                                 )
+                            elif action == "rescale_jarvis":
+                                result = self._reaplicar_escala()
                             elif action == "set_compact":
                                 if value:
                                     self._enter_compact_mode()
@@ -1243,6 +1247,12 @@ class JarvisApp(
                         self._execute_continuous_toggle(enabled, command)
                     elif event[0] == "gesture":
                         self._on_gesture(event[1])
+                    elif event[0] == "claude_progress":
+                        self._on_claude_progress(event[1])
+                    elif event[0] == "claude_reply":
+                        self._on_claude_reply(event[1], event[2])
+                    elif event[0] == "claude_send":
+                        self._claude_send(event[1])
                     elif event[0] in ("listening_pause_changed", "mic_paused_by"):
                         self._refresh_pause_indicator()
                     elif event[0] == "ejecutable_juego":

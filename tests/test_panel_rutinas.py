@@ -23,6 +23,8 @@ class FuncionesTests(unittest.TestCase):
         self.assertEqual(panel.columnas_para(1200), 3)
         self.assertEqual(panel.columnas_para(600), 1)
         self.assertEqual(panel.columnas_para(99999), 4)
+        self.assertEqual(panel.columnas_para(1200, 3.0), 1)  # al 300 % (2026-12-03)
+        self.assertEqual(panel.columnas_para(3600, 3.0), 3)
 
 
 class PanelTests(unittest.TestCase):
@@ -104,7 +106,37 @@ class PanelTests(unittest.TestCase):
         self.panel._toggle_active(rutina)
         self.assertTrue(next(r for r in self.panel._rutinas if r.identifier == self.pausada).active)
 
+    def test_fixed_height_and_see_more_on_top(self):
+        """2026-12-03: alto fijo, hasta 4 acciones; «VER MÁS» la muestra entera encima, sin mover las demás."""
+        pasos = json.dumps([{"tool": "set_system_volume", "arguments": {"percentage": n}} for n in range(10, 70, 10)])
+        jarvis_routines.crear_rutina("Seis pasos", "08:00", "", pasos, self.registry)
+        self.panel.refresh()
+        self.esperar()
+        self.assertEqual(len({t.winfo_height() for t in self.panel._tarjetas}), 1)  # todas iguales
+        larga = next(t for t in self.panel._tarjetas if t._jarvis_rutina.name == "Seis pasos")
+        self.assertEqual(larga._jarvis_restantes, 2)
+        self.assertTrue(larga._jarvis_ver_mas.winfo_ismapped())
+        lugares = [(t.winfo_x(), t.winfo_y()) for t in self.panel._tarjetas]
+        self.panel._expandir(larga)
+        self.esperar()
+        completa = self.panel._expandida[0]
+        self.assertEqual((completa.winfo_x(), completa.winfo_y()), (larga.winfo_x(), larga.winfo_y()))
+        self.assertGreater(completa.winfo_height(), larga.winfo_height())
+        self.assertEqual([(t.winfo_x(), t.winfo_y()) for t in self.panel._tarjetas], lugares)  # nada se movió
+        textos = []
+        pendientes = [completa]
+        while pendientes:
+            w = pendientes.pop()
+            pendientes.extend(w.winfo_children())
+            if isinstance(w, tk.Button):
+                textos.append(w.cget("text"))
+        self.assertIn("▴ VER MENOS", textos)
+        self.panel._cerrar_expandida()
+        self.assertIsNone(self.panel._expandida)
+        self.assertFalse(completa.winfo_exists())
+
     def test_columns_follow_the_width(self):
+        self.panel.canvas.tk.call("tk", "scaling", 96 / 72)  # al 100 % (otro test pudo dejarla en otra escala)
         self.panel._acomodar(1300)
         self.assertEqual(self.panel._columnas, 3)
         self.panel._acomodar(700)

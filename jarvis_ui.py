@@ -97,7 +97,7 @@ class JarvisUIMixin:
             pages.grid_rowconfigure(0, weight=1)
             pages.grid_columnconfigure(0, weight=1)
             self._pages: dict[str, tk.Frame] = {}
-            for nombre in ("inicio", "chat", "rutinas", "juegos", "tele", *VISTAS, "ajustes"):
+            for nombre in ("inicio", "chat", "rutinas", "juegos", "tele", "claude", *VISTAS, "ajustes"):
                 pagina = tk.Frame(pages, bg=BG)
                 pagina.grid(row=0, column=0, sticky="nsew")
                 self._pages[nombre] = pagina
@@ -106,6 +106,7 @@ class JarvisUIMixin:
             self._build_home_page(self._pages["inicio"])
             self._build_games_page(self._pages["juegos"])
             self._build_tv_page(self._pages["tele"])
+            self._build_claude_page(self._pages["claude"])
             self._build_vistas(self._pages)  # sistema, programas, mensajes y tareas (jarvis_ui_vistas)
             self._current_page = ""
             self._show_page("inicio")  # el panel de inicio es la primera página
@@ -294,7 +295,8 @@ class JarvisUIMixin:
             self._nav_buttons: dict[str, tk.Button] = {}
             self._nav_textos: dict[str, str] = {}  # con su símbolo; el tema «Nébula» usa íconos de línea
             for nombre, texto in (("inicio", "⌂   INICIO"), ("chat", "▤   CHAT"), ("rutinas", "⏱   RUTINAS"),
-                                  ("juegos", "🎮   JUEGOS"), ("tele", "📺   TELE"), *BOTONES_VISTAS,
+                                  ("juegos", "🎮   JUEGOS"), ("tele", "📺   TELE"), ("claude", "✳   CLAUDE"),
+                                  *BOTONES_VISTAS,
                                   ("ajustes", "⚙   AJUSTES")):
                 self._nav_textos[nombre] = texto
                 boton = tk.Button(
@@ -361,8 +363,93 @@ class JarvisUIMixin:
             widget = self.__dict__.get("_games_widget")
             if widget is not None and getattr(widget, "visible", False):
                 widget._ajustar_escala()
+            if anterior and anterior != dpi:
+                self.root.after(150, self._rehacer_por_dpi)
+            # Las burbujas del chat guardan su ancho y el de una letra en píxeles de cuando se crearon.
+            if anterior and anterior != dpi:
+                factor = dpi / anterior
+                for fila in self.__dict__.get("messages", self.root).winfo_children() if "messages" in self.__dict__ else ():
+                    pendientes = [fila]
+                    while pendientes:
+                        w = pendientes.pop()
+                        pendientes.extend(w.winfo_children())
+                        if getattr(w, "_jarvis_ancho_px", None):
+                            w._jarvis_ancho_px = round(w._jarvis_ancho_px * factor)
+                            w._jarvis_px_letra = max(1, round(w._jarvis_px_letra * factor))
+                self._fit_chat_text()
+            self._iconos_barra()
+            # 2026-12-03: al volver a un monitor de menos escala el chat quedaba «mirando» más abajo de donde
+            # ahora termina (en blanco): se recalcula su área y se lo lleva al último mensaje.
+            # También después de que los textos del chat se reacomodan a su ancho nuevo (``postergar``).
+            for espera in (100, 700, 1500):
+                self.root.after(espera, self._reacomodar_chat)
             if anterior is not None:
                 logging.info("DPI de la ventana: %s → %s (fuentes y barra lateral reajustadas).", anterior, dpi)
+
+        def _rehacer_por_dpi(self) -> None:
+            """Lo que se mide en píxeles al armarse, de nuevo con la escala nueva (2026-12-03: al 300 % las
+            tarjetas de juegos se desbordaban y no se veían todas, las de rutinas quedaban angostas y el
+            control de la tele chiquito). Cada sección por separado: si una falla, las demás siguen."""
+            import jarvis_ui_kit
+
+            lista = self.__dict__.get("games_list")
+            if lista is not None and lista.winfo_exists():
+                try:
+                    import jarvis_ui_juegos
+
+                    lienzo = lista.jarvis_scroll
+                    e = jarvis_ui_kit.escala(lienzo)
+                    self._games_columnas = jarvis_ui_juegos.columnas_para(lienzo.winfo_width() - round(56 * e), e)
+                    if self.__dict__.get("_games") is not None:
+                        jarvis_ui_juegos.render(self)
+                    self._reacomodar_lienzo(lienzo)
+                except Exception:
+                    logging.exception("No se pudo rearmar la página de juegos con la escala nueva.")
+            panel = self.__dict__.get("_routines_panel")
+            if panel is not None:
+                try:
+                    if panel.canvas.winfo_exists():
+                        panel._columnas = 0
+                        panel._dibujar()  # de nuevo: íconos y medidas con la escala nueva
+                        self._reacomodar_lienzo(panel.canvas)
+                except Exception:
+                    logging.exception("No se pudo rearmar el panel de rutinas con la escala nueva.")
+            pagina = self.__dict__.get("_pages", {}).get("tele")
+            if pagina is not None and self.__dict__.get("_render_tv_apps") is not None:
+                try:
+                    for hijo in pagina.winfo_children():
+                        hijo.destroy()
+                    self._build_tv_page(pagina)
+                    refrescar = getattr(self, "_refresh_tv_views", None)
+                    if callable(refrescar):
+                        refrescar()
+                except Exception:
+                    logging.exception("No se pudo rearmar la página de la tele con la escala nueva.")
+
+        def _reacomodar_lienzo(self, lienzo: tk.Canvas) -> None:
+            """El área de desplazamiento de una página con su contenido actual (sin quedar más allá del final)."""
+            if not lienzo.winfo_exists():
+                return
+            lienzo.update_idletasks()
+            lienzo.configure(scrollregion=lienzo.bbox("all"))
+            arriba, abajo = lienzo.yview()
+            if abajo >= 1.0 and arriba > 0:
+                lienzo.yview_moveto(1.0)
+
+        def _reacomodar_chat(self) -> None:
+            """Tras pasar por un DPI alto, el marco de los mensajes se quedaba con el alto grande (Tk no lo
+            achica solo) y el chat mostraba un tramo vacío más allá del final: se lo lleva a su alto pedido,
+            se recalcula el área y se baja al último mensaje."""
+            lienzo = self.__dict__.get("chat_canvas")
+            if lienzo is None or not lienzo.winfo_exists():
+                return
+            lienzo.update_idletasks()
+            alto = max(1, self.messages.winfo_reqheight())
+            lienzo.itemconfigure(self.messages_window, height=alto)
+            lienzo.update_idletasks()
+            lienzo.itemconfigure(self.messages_window, height=0)  # 0: vuelve a seguir su alto pedido
+            lienzo.configure(scrollregion=(0, 0, max(1, lienzo.winfo_width()), alto))
+            lienzo.yview_moveto(1.0)
 
         def _refrescar_fuentes(self, dpi: int) -> None:
             """Cada fuente en puntos pasa a su tamaño en píxeles para ese DPI («Segoe UI 10» a 288 DPI →
@@ -391,9 +478,98 @@ class JarvisUIMixin:
                     widget.configure(font=nueva)
                 except tk.TclError:
                     pass
+            # 2026-12-03: el texto de la sección Claude salió gigante al cambiar de monitor (las etiquetas
+            # de los Text y los textos de los lienzos quedaban con la escala vieja).
+            self._refrescar_fuentes_internas(dpi)
+            self._refrescar_fuentes_con_nombre()
+
+        def _refrescar_fuentes_con_nombre(self) -> None:
+            """Las fuentes con nombre (``tkfont.Font``, p. ej. las de las burbujas del chat) guardan el tamaño
+            en píxeles de cuando se crearon: volver a ponerles su tamaño en puntos las resuelve con la escala
+            de ahora (2026-12-03: al 300 % los mensajes del chat quedaban diminutos)."""
+            from tkinter import font as tkfont
+
+            for nombre in tkfont.names(self.root):
+                try:
+                    fuente = tkfont.nametofont(nombre, root=self.root)
+                    tamano = int(fuente.cget("size"))
+                    if tamano > 0:
+                        fuente.configure(size=tamano)
+                except (tk.TclError, ValueError):
+                    continue
+
+        def _a_pixeles(self, original: str, dpi: int):
+            """«Segoe UI 10 bold» → («Segoe UI», -40, «bold») a 288 DPI; None si no está en puntos."""
+            try:
+                partes = list(self.root.tk.splitlist(original))
+                puntos = int(partes[1]) if len(partes) >= 2 else 0
+            except (tk.TclError, ValueError):
+                return None
+            if puntos <= 0:
+                return None
+            return (partes[0], -max(1, round(puntos * dpi / 72)), *partes[2:])
+
+        def _refrescar_fuentes_internas(self, dpi: int) -> None:
+            """Lo que ``cget("font")`` no alcanza: las etiquetas de los ``Text`` (chat, sección Claude) y los
+            textos dibujados en los lienzos. Los originales quedan en ``_jarvis_fuentes``."""
+            pendientes = [self.root]
+            while pendientes:
+                widget = pendientes.pop()
+                pendientes.extend(widget.winfo_children())
+                if isinstance(widget, tk.Text):
+                    originales = widget.__dict__.setdefault("_jarvis_fuentes", {})
+                    for etiqueta in widget.tag_names():
+                        try:
+                            original = originales.get(etiqueta) or str(widget.tag_cget(etiqueta, "font"))
+                        except tk.TclError:
+                            continue
+                        nueva = self._a_pixeles(original, dpi) if original else None
+                        if nueva is not None:
+                            originales[etiqueta] = original
+                            widget.tag_configure(etiqueta, font=nueva)
+                elif isinstance(widget, tk.Canvas):
+                    originales = widget.__dict__.setdefault("_jarvis_fuentes", {})
+                    for item in widget.find_all():
+                        try:
+                            if widget.type(item) != "text":
+                                continue
+                            original = originales.get(item) or str(widget.itemcget(item, "font"))
+                        except tk.TclError:
+                            continue
+                        nueva = self._a_pixeles(original, dpi) if original else None
+                        if nueva is not None:
+                            originales[item] = original
+                            widget.itemconfigure(item, font=nueva)
+
+        def _reaplicar_escala(self) -> str:
+            """«Arreglá el escalado de Jarvis» (2026-12-03): vuelve a poner todo al DPI del monitor donde
+            está la ventana, aunque el vigilante crea que ya está bien (fuentes, barra, lienzos, el widget de
+            juegos y las secciones dibujadas)."""
+            dpi = self._dpi_ventana()
+            self._dpi_aplicado = self.__dict__.get("_dpi_aplicado") or dpi  # fuerza el refresco de fuentes
+            self._aplicar_dpi(dpi)
+            self._rehacer_por_dpi()  # juegos, rutinas y tele (con el mismo DPI, _aplicar_dpi no lo programa)
+            for nombre in ("_tv_redibujar", "_claude_pintar"):
+                redibujar = self.__dict__.get(nombre)
+                if redibujar is not None:
+                    try:
+                        redibujar()
+                    except Exception:
+                        logging.exception("No se pudo redibujar %s al reescalar.", nombre)
+            try:
+                self._draw_orb()
+            except Exception:
+                logging.debug("No se pudo redibujar el núcleo.", exc_info=True)
+            self._refresh_games_widget(reconstruir=True)
+            self._refrescar_fuentes_internas(dpi)  # lo recién dibujado, también en píxeles
+            if getattr(self, "_current_page", ""):
+                self._show_page(self._current_page)
+            logging.info("Escalado de Jarvis rehecho a %s DPI.", dpi)
+            return f"Listo: reajusté a Jarvis al monitor donde está (escala {round(dpi / 96 * 100)} %)."
 
         _PAGE_TITLES = {"inicio": "INICIO", "chat": "CHAT", "rutinas": "RUTINAS Y AUTOMATIZACIONES",
-                        "juegos": "JUEGOS", "tele": "TELEVISOR", "ajustes": "AJUSTES", **TITULOS_VISTAS}
+                        "juegos": "JUEGOS", "tele": "TELEVISOR", "claude": "CLAUDE CODE", "ajustes": "AJUSTES",
+                        **TITULOS_VISTAS}
 
         def _navigate_by_voice(self, seccion: str, command: str) -> None:
             """«Jarvis rutinas», «ve a ajustes»: muestra la ventana (aunque esté en la bandeja) y
@@ -1294,6 +1470,12 @@ class JarvisUIMixin:
                 f"Sensores   {'LibreHardwareMonitor' if not hw.sensores.error else 'no disponibles'}"
             ))
 
+        def _build_claude_page(self, page: tk.Frame) -> None:
+            """Claude Code a través de Jarvis (2026-12-02), en ``jarvis_ui_claude.construir``."""
+            import jarvis_ui_claude
+
+            jarvis_ui_claude.construir(self, page)
+
         def _build_tv_page(self, page: tk.Frame) -> None:
             """Control remoto de la tele (Google TV). 2026-12-02: igual a la pestaña Tele del celular, en
             ``jarvis_ui_tele.construir``."""
@@ -1561,6 +1743,11 @@ class JarvisUIMixin:
                 cache = self._iconos_cache = jarvis_iconos.Iconos(self.root)
             return cache
 
+        def _tam_icono(self, base: int = 18) -> int:
+            """Los íconos son imágenes en píxeles: se agrandan con el DPI de la ventana (2026-12-03: al 300 %
+            quedaban diminutos)."""
+            return max(base, round(base * (self.__dict__.get("_dpi_aplicado") or 96) / 96))
+
         def _iconos_barra(self) -> None:
             """Íconos de línea (o los símbolos de texto) en la barra lateral, MIC y ENVIAR."""
             con_iconos = bool(jarvis_theme.estilo("iconos"))
@@ -1571,7 +1758,7 @@ class JarvisUIMixin:
                     if con_iconos:
                         color = CYAN if clave == actual else MUTED
                         boton.configure(text="  " + texto.split(None, 1)[-1], compound="left",
-                                        image=self._iconos().foto(clave, color, 18))
+                                        image=self._iconos().foto(clave, color, self._tam_icono()))
                     else:
                         boton.configure(text=texto, image="", compound="none")
                 except Exception:
@@ -1579,13 +1766,13 @@ class JarvisUIMixin:
             mic, enviar = getattr(self, "mic_button", None), getattr(self, "send_button", None)
             try:
                 if mic is not None:
-                    mic.configure(image=self._iconos().foto("mic", CYAN, 18) if con_iconos else "",
+                    mic.configure(image=self._iconos().foto("mic", CYAN, self._tam_icono()) if con_iconos else "",
                                   compound="left" if con_iconos else "none")
                     if mic.cget("text") in ("🎙  MIC", "  MIC"):
                         mic.configure(text=self._texto_mic())
                 if enviar is not None:
                     enviar.configure(text="ENVIAR  " if con_iconos else "ENVIAR  ➤",
-                                     image=self._iconos().foto("enviar", CYAN, 18) if con_iconos else "",
+                                     image=self._iconos().foto("enviar", CYAN, self._tam_icono()) if con_iconos else "",
                                      compound="right" if con_iconos else "none")
             except Exception:
                 logging.exception("No se pudieron poner los íconos de MIC y ENVIAR.")
@@ -2409,7 +2596,8 @@ class JarvisUIMixin:
                         lineas[-1] = (prop, fija + mono.measure(parte))
                     else:
                         lineas[-1] = (prop + normal.measure(parte), fija)
-            ancho_px = min(self._ANCHO_BURBUJA, max(24, max(p + f for p, f in lineas) + 6))
+            maximo = round(self._ANCHO_BURBUJA * (self.__dict__.get("_dpi_aplicado") or 96) / 96)
+            ancho_px = min(maximo, max(24, max(p + f for p, f in lineas) + 6))
             if caja is not None and caja.winfo_exists():
                 ancho_px = max(ancho_px, getattr(caja, "_jarvis_ancho_px", 0))
                 columnas = max(2, -(-ancho_px // normal.measure("0")))
@@ -2423,7 +2611,9 @@ class JarvisUIMixin:
                 caja._jarvis_ajustar_alto(solo_crecer=True)
                 return caja
             caja = tk.Text(
-                parent, bg=bg, fg=TEXT, font=normal, relief="flat", bd=0, highlightthickness=0,
+                # La fuente como tupla en puntos (no el ``Font`` de medir, que Python borra al salir de
+                # aquí y queda con el tamaño de ese momento): así se reajusta al cambiar de monitor.
+                parent, bg=bg, fg=TEXT, font=("Segoe UI", 11), relief="flat", bd=0, highlightthickness=0,
                 wrap="word", padx=0, pady=0, cursor="arrow", insertwidth=0,
                 width=max(2, -(-ancho_px // normal.measure("0"))), height=1,
                 selectbackground=CYAN_DARK, spacing1=1, spacing3=1,
@@ -2431,10 +2621,10 @@ class JarvisUIMixin:
             caja.tag_configure("b", font=("Segoe UI", 11, "bold"))
             caja.tag_configure("i", font=("Segoe UI", 11, "italic"))
             caja.tag_configure("h", font=("Segoe UI", 12, "bold"), foreground=CYAN, spacing1=4, spacing3=2)
-            caja.tag_configure("code", font=mono, foreground=CYAN, background=PANEL)
-            caja.tag_configure("pre", font=mono, foreground=TEXT, background=PANEL,
+            caja.tag_configure("code", font=("Consolas", 10), foreground=CYAN, background=PANEL)
+            caja.tag_configure("pre", font=("Consolas", 10), foreground=TEXT, background=PANEL,
                                lmargin1=8, lmargin2=8, rmargin=8, spacing1=4, spacing3=4, wrap="none")
-            caja.tag_configure("table", font=mono, foreground=TEXT, wrap="none", spacing1=2)
+            caja.tag_configure("table", font=("Consolas", 10), foreground=TEXT, wrap="none", spacing1=2)
             caja.tag_configure("li", lmargin1=6, lmargin2=24)
             caja.tag_configure("quote", foreground=MUTED, lmargin1=10, lmargin2=10)
             caja.tag_configure("link", foreground=CYAN, underline=True)

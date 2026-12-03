@@ -32,6 +32,9 @@ class _TestHost:
     def _tool_resume_listening(self) -> str:
         return "escucho"
 
+    def _tool_fix_jarvis_scaling(self) -> str:
+        return "reescalado"
+
     def _tool_set_jarvis_audio(self, enabled: bool) -> str:
         return self._record(("audio", enabled), "audio set")
 
@@ -146,7 +149,7 @@ class ToolRegistryTests(unittest.TestCase):
 
     def test_registered_tools_export_ollama_schemas_without_handlers(self) -> None:
         tools = self.registry.ollama_tools()
-        self.assertEqual(len(tools), 99)
+        self.assertEqual(len(tools), 100)
         self.assertTrue(all(tool["type"] == "function" for tool in tools))
         self.assertEqual(
             {tool["function"]["name"] for tool in tools},
@@ -224,6 +227,7 @@ class ToolRegistryTests(unittest.TestCase):
                 "set_jarvis_audio",
                 "pause_listening",
                 "resume_listening",
+                "fix_jarvis_scaling",
                 "window_control",
                 "open_app",
                 "browser_history",

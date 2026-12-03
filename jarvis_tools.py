@@ -36,6 +36,8 @@ class ToolEventHost(Protocol):
 
     def _tool_pause_listening(self, seconds: int = 60) -> str: ...
 
+    def _tool_fix_jarvis_scaling(self) -> str: ...
+
     def _tool_resume_listening(self) -> str: ...
     def _tool_set_theme(self, theme: str) -> str: ...
     def _tool_set_compact_mode(self, enabled: bool) -> str: ...
@@ -697,6 +699,15 @@ def crear_registro_herramientas(
         },
         host._tool_set_compact_mode,
         label="Cambiar a modo compacto",
+        timeout_seconds=20,
+    )
+    registry.register(
+        "fix_jarvis_scaling",
+        "Rehace el tamaño de las letras y los componentes de la ventana de Jarvis para el monitor donde está "
+        "(cuando al cambiar de monitor quedaron chicos o gigantes). No toca la escala de Windows.",
+        {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        host._tool_fix_jarvis_scaling,
+        label="Reajustar el tamaño de Jarvis",
         timeout_seconds=20,
     )
     registry.register(

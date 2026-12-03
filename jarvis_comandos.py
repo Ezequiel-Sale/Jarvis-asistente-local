@@ -167,6 +167,10 @@ CATALOGO: tuple[Seccion, ...] = (
        ("¿Qué servicios puedo desactivar?", "Los que no hacen falta, cuánta memoria usan y para qué sirven."),
        ("Desactivá el servicio TeamViewer", "Ya no arranca con Windows (siempre pregunta). «Reactivá el servicio "
         "TeamViewer» lo deja como estaba."),
+       ("Arreglá el escalado de Jarvis", "Si al cambiar de monitor las letras o los componentes de Jarvis "
+        "quedaron chicos o gigantes, los vuelve a ajustar al monitor donde está."),
+       ("Claude, agregá un botón a la vista Tele", "Se lo pasa a Claude Code, que trabaja en el código de Jarvis. "
+        "La respuesta completa queda en la sección «Claude» y Jarvis te lee un resumen."),
        ("No me escuches 30 segundos", "Jarvis no escucha el micrófono ese tiempo y vuelve solo. «Volvé a "
         "escuchar» (por texto o con F9) lo corta. Mientras WhatsApp graba un audio se pausa solo."),
        ("Reiniciá el servicio de impresión", "Inicia, detiene o reinicia un servicio (siempre pregunta)."),

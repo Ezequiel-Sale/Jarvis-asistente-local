@@ -9,6 +9,7 @@ import audio_capture
 import jarvis_actions
 import jarvis_apuntar
 import jarvis_pestanas
+import jarvis_claude
 import jarvis_pausa_escucha
 import jarvis_sistema_avanzado
 import jarvis_guia_ordenes
@@ -65,6 +66,7 @@ from jarvis_commands import (
     detectar_comando_juego,
     detectar_comando_limpieza,
     detectar_comando_monitores,
+    detectar_reescalar_jarvis,
     detectar_comando_multimedia,
     detectar_navegacion_web,
     detectar_comando_nueva_pestana,
@@ -102,7 +104,7 @@ class OrdenesMixin:
                                      detectar_navegacion)
 
         try:
-            return bool(detectar_comando_gestos(texto) or detectar_navegacion(texto)
+            return bool(jarvis_claude.detectar(texto) or detectar_comando_gestos(texto) or detectar_navegacion(texto)
                         or detectar_modo_continuo(texto) is not None or detectar_comando_escucha(texto) is not None
                         or jarvis_tv.detectar(texto) or jarvis_apuntar.detectar(texto)
                         or jarvis_ajustes.detectar(texto) or jarvis_doctor.detectar(texto)
@@ -309,6 +311,12 @@ class OrdenesMixin:
         text = self.input.get("1.0", "end-1c").strip()
         if not text:
             return
+        para_claude = jarvis_claude.detectar(text)
+        if para_claude is not None:  # «Claude, …» (2026-12-02): Jarvis solo se lo pasa a Claude Code
+            self.input.delete("1.0", "end")
+            self._add_message("user", text)
+            self._claude_send(para_claude, desde_celular=bool(self.__dict__.get("_texto_desde_celular")))
+            return
         if self.__dict__.get("_correccion_pendiente") is not None:
             import jarvis_correcciones
 
@@ -447,6 +455,7 @@ class OrdenesMixin:
             or jarvis_pausa_escucha.detectar(text)
             or jarvis_routines.detectar_lista_rutinas(text)
             or detectar_consulta_sistema(text)
+            or detectar_reescalar_jarvis(text)
             or detectar_comando_monitores(text)
             or detectar_comando_tema(text)
             or detectar_comando_compacto(text)
@@ -556,6 +565,11 @@ class OrdenesMixin:
                     self.events.put(("correccion_respuesta", *decision))
                     return
             transcript = OrdenesMixin._corregir_palabras(self, transcript)
+            para_claude = jarvis_claude.detectar(transcript)
+            if para_claude is not None:  # «Claude, …» (2026-12-02)
+                self.events.put(("transcript", transcript))
+                self.events.put(("claude_send", para_claude))
+                return
             pensar, pedido = jarvis_guia_ordenes.separar_pensar(transcript)
             if pensar:  # «pensá y …»: directo a la IA con razonamiento (2026-11-27)
                 self.events.put(("transcript", transcript))
@@ -665,6 +679,7 @@ class OrdenesMixin:
                 or jarvis_pausa_escucha.detectar(transcript)
                 or jarvis_routines.detectar_lista_rutinas(transcript)
                 or detectar_consulta_sistema(transcript)
+                or detectar_reescalar_jarvis(transcript)
                 or detectar_comando_monitores(transcript)
                 or detectar_comando_tema(transcript)
                 or detectar_comando_compacto(transcript)

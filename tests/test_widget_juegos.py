@@ -220,6 +220,23 @@ class WidgetTests(unittest.TestCase):
         self.assertEqual(otra.ventana.winfo_width(), w.ANCHO + 300)  # el tamaño guardado al soltar
         otra.ocultar()
 
+    def test_rebuilt_widget_goes_back_to_the_bottom(self):
+        """2026-12-03: al rearmarse (tema o escala del monitor) quedaba por encima de todo, también de Jarvis."""
+        import time
+
+        app = _App(self.root, [_juego("Elden Ring")], {})
+        widget = w.WidgetJuegos(app)
+        widget.mostrar()
+        self.root.update()
+        w.WidgetJuegos.al_fondo.reset_mock()
+        widget.reconstruir()
+        fin = time.monotonic() + 0.5
+        while time.monotonic() < fin:
+            self.root.update()
+            time.sleep(0.02)
+        w.WidgetJuegos.al_fondo.assert_called()
+        widget.ocultar()
+
     def test_top_left_corner_keeps_the_opposite_side(self):
         """2026-11-25: en 4K la agarradera de abajo a la derecha quedaba fuera de la pantalla."""
         app = _App(self.root, [_juego("Juego")], {})

@@ -100,6 +100,9 @@ class TarjetasTests(unittest.TestCase):
         self.assertEqual(ui.recortar("Call of Duty Modern Warfare 4 2026"), "Call of Duty Modern Warfa…")
         self.assertEqual(ui.columnas_para(1200), 5)  # tarjetas de 228 px + 14 de separación
         self.assertEqual(ui.columnas_para(200), 1)
+        # 2026-12-03: al 300 % las tarjetas miden el triple; antes entraban columnas de más y se desbordaban.
+        self.assertEqual(ui.columnas_para(3600, 3.0), 5)
+        self.assertEqual(ui.columnas_para(1200, 3.0), 1)
         juego = SimpleNamespace(carpeta=Path(r"C:\Steam\steamapps\common\Left 4 Dead 2"),
                                 ejecutable=Path("left4dead2.exe"))
         self.assertEqual(ui.donde(juego), "Steam · left4dead2.exe")

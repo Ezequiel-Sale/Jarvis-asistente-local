@@ -36,6 +36,7 @@ EJEMPLOS_VOZ = (
 )
 FILTROS = (("todas", "Todas"), ("auto", "Automáticas"), ("preguntan", "Preguntan"), ("pausadas", "Pausadas"))
 ANCHO_TARJETA = 380  # px por columna de tarjetas
+MAX_PASOS_TARJETA = 4  # 2026-12-03: tarjetas de alto fijo; las demás acciones, con «VER MÁS»
 
 
 _VALORES_LEGIBLES = {
@@ -68,8 +69,9 @@ def tipo_disparador(trigger: str) -> str:
     return "evento"
 
 
-def columnas_para(ancho: int) -> int:
-    return max(1, min(4, int(ancho // ANCHO_TARJETA)))
+def columnas_para(ancho: int, escala: float = 1.0) -> int:
+    """``escala``: la del monitor (2026-12-03: al 300 % entraban 4 columnas de 380 px con letras al triple)."""
+    return max(1, min(4, int(ancho // (ANCHO_TARJETA * escala))))
 
 
 class RoutinesPanel:
@@ -264,6 +266,7 @@ class RoutinesPanel:
     def _dibujar(self) -> None:
         for child in self.rows.winfo_children():
             child.destroy()
+        self._expandida = None
         self._tarjetas = []
         for clave, nombre in FILTROS:
             cuantas = sum(1 for r in self._rutinas if coincide_filtro(r, clave))
@@ -300,7 +303,11 @@ class RoutinesPanel:
         """Tantas columnas de tarjetas como entren; el texto se ajusta al ancho de cada una."""
         if ancho < 50:
             ancho = 900
-        columnas = columnas_para(ancho)
+        import jarvis_ui_kit
+
+        e = jarvis_ui_kit.escala(self.canvas)
+        self._cerrar_expandida()
+        columnas = columnas_para(ancho, e)
         ancho_columna = (ancho - 16 * (columnas - 1)) // columnas
         for col in range(4):
             self.rows.grid_columnconfigure(col, weight=1 if col < columnas else 0,
@@ -310,8 +317,21 @@ class RoutinesPanel:
             tarjeta.grid(row=base + i // columnas, column=i % columnas, sticky="new",
                          padx=(0 if i % columnas == 0 else 8, 0 if i % columnas == columnas - 1 else 8),
                          pady=(0, 16))
+            # Una línea por texto (alto fijo); lo que no entra se ve con «VER MÁS» (2026-12-03).
+            recortada = False
             for etiqueta in getattr(tarjeta, "_jarvis_ajustables", ()):
-                etiqueta.configure(wraplength=max(160, ancho_columna - etiqueta._jarvis_margen))
+                funcion = getattr(etiqueta, "_jarvis_margen_fn", None)
+                margen = funcion() if funcion is not None else round(etiqueta._jarvis_margen * e) + 40
+                recortada |= self._una_linea(etiqueta, ancho_columna - margen)
+            mas = getattr(tarjeta, "_jarvis_ver_mas", None)
+            if mas is not None:
+                # Solo si hay más acciones de las que entran (2026-12-03: con una sola también salía, por un
+                # texto cortado).
+                if tarjeta._jarvis_restantes:
+                    mas.pack(fill="x", pady=(4, 0))
+                else:
+                    mas.pack_forget()
+        self._alto_fijo()
         filas = base + (len(self._tarjetas) + columnas - 1) // columnas
         self._ejemplos.grid(row=filas, column=0, columnspan=columnas, sticky="ew", pady=(0, 16))
         self._acomodar_etiquetas(ancho - 40)
@@ -338,45 +358,79 @@ class RoutinesPanel:
             lienzo.create_line(26, 10, 26, 16, fill=trazo, width=2)
             lienzo.create_rectangle(14, 16, 30, 24, outline=trazo, width=2)
             lienzo.create_line(22, 24, 22, 34, fill=trazo, width=2)
+        e = self._escala()
+        if e > 1:  # dibujado en 44 px: se agranda con la escala del monitor (2026-12-03)
+            lienzo.scale("all", 0, 0, e, e)
+            lienzo.configure(width=round(44 * e), height=round(44 * e))
+            for item in lienzo.find_all():
+                try:
+                    lienzo.itemconfigure(item, width=round(2 * e))
+                except tk.TclError:
+                    pass
         return lienzo
 
     @staticmethod
     def _chip(padre: tk.Misc, texto: str, fondo: str, color: str) -> tk.Label:
         return tk.Label(padre, text=texto, bg=fondo, fg=color, font=("Segoe UI", 8, "bold"), padx=8, pady=2)
 
-    def _add_row(self, routine: jarvis_routines.RoutineInfo) -> tk.Frame:
-        """Una tarjeta: ícono, nombre y estado; disparador; pasos; permiso; acciones."""
+    def _add_row(self, routine: jarvis_routines.RoutineInfo, completa: bool = False) -> tk.Frame:
+        """Una tarjeta: ícono, nombre y estado; disparador; pasos; permiso; acciones.
+
+        2026-12-03 (pedido del usuario): las tarjetas tienen alto fijo, cada texto en una línea y hasta
+        ``MAX_PASOS_TARJETA`` pasos; si hay más o algo no entra, «VER MÁS» muestra la tarjeta ``completa``
+        encima de las demás, con sombra, sin mover ninguna, y «VER MENOS» la cierra."""
         activa = routine.active
         tarjeta = tk.Frame(self.rows, bg=PANEL, padx=18, pady=16, highlightthickness=1,
-                           highlightbackground=t.BORDER_STRONG if activa else t.BORDER)
+                           highlightbackground=(CYAN if completa else t.BORDER_STRONG if activa else t.BORDER))
         tarjeta.jarvis_scroll = self.canvas
+        tarjeta._jarvis_rutina = routine
         ajustables: list[tk.Label] = []
 
         def ajustable(etiqueta: tk.Label, margen: int) -> tk.Label:
             etiqueta._jarvis_margen = margen
+            etiqueta._jarvis_texto = str(etiqueta.cget("text"))
             ajustables.append(etiqueta)
             return etiqueta
 
+        # Abajo, siempre en su lugar aunque la tarjeta tenga espacio de sobra: los botones.
+        acciones = tk.Frame(tarjeta, bg=PANEL)
+        acciones.pack(side="bottom", fill="x")
+        for col in range(3):
+            acciones.grid_columnconfigure(col, weight=1, uniform="acc")
+        self._button(acciones, "⏸ PAUSAR" if activa else "▶ REANUDAR", lambda: self._toggle_active(routine),
+                     bg=t.CYAN_DARK).grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        self._button(acciones, "✎ EDITAR", lambda: self._edit_routine(routine), fg=TEXT).grid(
+            row=0, column=1, sticky="ew", padx=4)
+        self._button(acciones, "✕ ELIMINAR", lambda: self._delete(routine), fg=ERROR).grid(
+            row=0, column=2, sticky="ew", padx=(4, 0))
+        tk.Frame(tarjeta, bg=t.BORDER, height=1).pack(side="bottom", fill="x", pady=(12, 12))
+
         arriba = tk.Frame(tarjeta, bg=PANEL)
         arriba.pack(fill="x")
-        self._icono(arriba, tipo_disparador(routine.trigger), activa).pack(side="left", anchor="n", padx=(0, 12))
+        icono = self._icono(arriba, tipo_disparador(routine.trigger), activa)
+        icono.pack(side="left", anchor="n", padx=(0, 12))
         textos = tk.Frame(arriba, bg=PANEL)
         textos.pack(side="left", fill="x", expand=True)
         linea = tk.Frame(textos, bg=PANEL)
         linea.pack(fill="x")
-        ajustable(tk.Label(linea, text=routine.name, bg=PANEL, fg=TEXT if activa else MUTED,
-                           font=("Segoe UI", 12, "bold"), justify="left", anchor="w"), 170).pack(side="left")
-        if activa:
-            self._chip(linea, "ACTIVA", t.CYAN_DARK, CYAN).pack(side="left", padx=(8, 0))
-        else:
-            self._chip(linea, "PAUSADA", PANEL_LIGHT, MUTED).pack(side="left", padx=(8, 0))
-        ajustable(tk.Label(textos, text=self._cuando(routine), bg=PANEL, fg=CYAN if activa else MUTED,
-                           font=("Segoe UI", 10), justify="left", anchor="w"), 100).pack(fill="x", pady=(3, 0))
+        titulo = ajustable(tk.Label(linea, text=routine.name, bg=PANEL, fg=TEXT if activa else MUTED,
+                                    font=("Segoe UI", 12, "bold"), justify="left", anchor="w"), 0)
+        titulo.pack(side="left")
+        estado = self._chip(linea, "ACTIVA" if activa else "PAUSADA", t.CYAN_DARK if activa else PANEL_LIGHT,
+                            CYAN if activa else MUTED)
+        estado.pack(side="left", padx=(8, 0))
+        # El espacio real que queda al lado del ícono y de «ACTIVA» (con escala, el ícono crece).
+        titulo._jarvis_margen_fn = lambda: icono.winfo_reqwidth() + estado.winfo_reqwidth() + 70
+        cuando = ajustable(tk.Label(textos, text=self._cuando(routine), bg=PANEL, fg=CYAN if activa else MUTED,
+                                    font=("Segoe UI", 10), justify="left", anchor="w"), 0)
+        cuando.pack(fill="x", pady=(3, 0))
+        cuando._jarvis_margen_fn = lambda: icono.winfo_reqwidth() + 60
 
         pasos = tk.Frame(tarjeta, bg=PANEL)
         pasos.pack(fill="x", pady=(12, 0))
         textos_pasos = self._step_texts(routine)
-        for n, texto in enumerate(textos_pasos, start=1):
+        visibles = textos_pasos if completa else textos_pasos[:MAX_PASOS_TARJETA]
+        for n, texto in enumerate(visibles, start=1):
             fila = tk.Frame(pasos, bg=PANEL_LIGHT, padx=10, pady=6, highlightthickness=1,
                             highlightbackground=t.BORDER)
             fila.pack(fill="x", pady=(0, 6))
@@ -401,28 +455,112 @@ class RoutinesPanel:
         if jarvis_routines.requiere_cuenta_atras(routine.steps):
             self._chip(permiso, "⏳ CUENTA ATRÁS", PANEL_LIGHT, MUTED).pack(side="left")
         elif bloqueantes:
-            self._chip(permiso, "SIEMPRE PREGUNTA", t.CYAN_DARK, CYAN).pack(side="left")
-            ajustable(tk.Label(permiso, text="por " + ", ".join(bloqueantes).lower(), bg=PANEL, fg=MUTED,
-                               font=("Segoe UI", 8), justify="left", anchor="w"), 200).pack(side="left",
-                                                                                            padx=(8, 0))
+            chip = self._chip(permiso, "SIEMPRE PREGUNTA", t.CYAN_DARK, CYAN)
+            chip.pack(side="left")
+            motivo = ajustable(tk.Label(permiso, text="por " + ", ".join(bloqueantes).lower(), bg=PANEL, fg=MUTED,
+                                        font=("Segoe UI", 8), justify="left", anchor="w"), 0)
+            motivo.pack(side="left", padx=(8, 0))
+            motivo._jarvis_margen_fn = lambda: chip.winfo_reqwidth() + 60
         else:
             self._button(permiso, "⚡ AUTOMÁTICA" if automatica else "✋ PREGUNTA ANTES",
                          lambda: self._toggle_permission(routine, not automatica),
                          fg=VIOLET if automatica else CYAN).pack(side="left")
 
-        tk.Frame(tarjeta, bg=t.BORDER, height=1).pack(fill="x", pady=(14, 12))
-        acciones = tk.Frame(tarjeta, bg=PANEL)
-        acciones.pack(fill="x")
-        for col in range(3):
-            acciones.grid_columnconfigure(col, weight=1, uniform="acc")
-        self._button(acciones, "⏸ PAUSAR" if activa else "▶ REANUDAR", lambda: self._toggle_active(routine),
-                     bg=t.CYAN_DARK).grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        self._button(acciones, "✎ EDITAR", lambda: self._edit_routine(routine), fg=TEXT).grid(
-            row=0, column=1, sticky="ew", padx=4)
-        self._button(acciones, "✕ ELIMINAR", lambda: self._delete(routine), fg=ERROR).grid(
-            row=0, column=2, sticky="ew", padx=(4, 0))
+        # «VER MÁS» / «VER MENOS» (el de VER MÁS se muestra solo si hace falta: ``_acomodar``).
+        mas = tk.Frame(tarjeta, bg=PANEL)
+        restantes = len(textos_pasos) - len(visibles)
+        if completa:
+            mas.pack(fill="x", pady=(8, 0))
+            self._button(mas, "▴ VER MENOS", self._cerrar_expandida, fg=CYAN).pack(side="right")
+        else:
+            boton = self._button(mas, f"▾ VER MÁS ({restantes} acciones más)" if restantes else "▾ VER MÁS",
+                                 lambda: self._expandir(tarjeta), fg=CYAN)
+            boton.pack(side="right")
+            tarjeta._jarvis_ver_mas = mas
+            tarjeta._jarvis_restantes = restantes
         tarjeta._jarvis_ajustables = ajustables
+        tarjeta._jarvis_completa = completa
         return tarjeta
+
+    # --- Tarjeta extendida (encima de las demás) -----------------------------------------------
+
+    def _expandir(self, tarjeta: tk.Frame) -> None:
+        """La tarjeta completa, en el mismo lugar y del mismo ancho, por encima de las demás (no se mueve
+        ninguna) y con sombra; «VER MENOS» la cierra. Una sola a la vez."""
+        self._cerrar_expandida()
+        completa = self._add_row(tarjeta._jarvis_rutina, completa=True)
+        ancho = tarjeta.winfo_width()
+        completa.update_idletasks()
+        for etiqueta in completa._jarvis_ajustables:  # textos enteros, ajustados al ancho
+            funcion = getattr(etiqueta, "_jarvis_margen_fn", None)
+            margen = funcion() if funcion is not None else round(etiqueta._jarvis_margen * self._escala()) + 40
+            etiqueta.configure(text=etiqueta._jarvis_texto, wraplength=max(160, ancho - margen))
+        completa.update_idletasks()
+        alto = max(tarjeta.winfo_height(), completa.winfo_reqheight())
+        x, y = tarjeta.winfo_x(), tarjeta.winfo_y()
+        e = self._escala()
+        # Sombra en dos capas con un tono del acento: sobre el fondo casi negro, una gris oscura no se ve.
+        capas = []
+        for desplazamiento, mezcla in ((14, 0.16), (7, 0.32)):
+            capa = tk.Frame(self.rows, bg=t.mezclar(BG, CYAN, mezcla))
+            d = round(desplazamiento * e)
+            capa.place(x=x + d, y=y + d, width=ancho, height=alto)
+            capa.lift()
+            capas.append(capa)
+        completa.place(x=x, y=y, width=ancho, height=alto)  # en el lugar de la tarjeta, sin moverla
+        completa.lift()
+        self._expandida = (completa, *capas)
+
+    def _alto_fijo(self) -> None:
+        """Todas las tarjetas del alto de la más alta en su forma compacta (con hasta 4 pasos de una línea),
+        con los botones abajo: así ninguna empuja a las demás."""
+        if not self._tarjetas:
+            return
+        for tarjeta in self._tarjetas:
+            tarjeta.pack_propagate(True)
+            tarjeta.configure(height=0)
+        self.rows.update_idletasks()
+        alto = max(tarjeta.winfo_reqheight() for tarjeta in self._tarjetas)
+        for tarjeta in self._tarjetas:
+            tarjeta.configure(height=alto)
+            tarjeta.pack_propagate(False)
+
+    def _cerrar_expandida(self) -> None:
+        for widget in self.__dict__.get("_expandida", ()) or ():
+            try:
+                widget.destroy()
+            except tk.TclError:
+                pass
+        self._expandida = None
+
+    def _escala(self) -> float:
+        import jarvis_ui_kit
+
+        return jarvis_ui_kit.escala(self.canvas)
+
+    @staticmethod
+    def _una_linea(etiqueta: tk.Label, ancho: int) -> bool:
+        """El texto entero de la etiqueta si entra en ``ancho`` px; si no, recortado con «…». True si se recortó."""
+        from tkinter import font as tkfont
+
+        texto = etiqueta._jarvis_texto.replace("\n", " ")
+        try:
+            fuente = tkfont.Font(root=etiqueta, font=etiqueta.cget("font"))
+        except tk.TclError:
+            etiqueta.configure(text=texto, wraplength=0)
+            return False
+        if ancho <= 0 or fuente.measure(texto) <= ancho:
+            etiqueta.configure(text=texto, wraplength=0)
+            return False
+        bajo, alto = 0, len(texto)
+        while bajo < alto:  # el prefijo más largo que entra con «…»
+            medio = (bajo + alto + 1) // 2
+            if fuente.measure(texto[:medio].rstrip() + "…") <= ancho:
+                bajo = medio
+            else:
+                alto = medio - 1
+        etiqueta.configure(text=texto[:bajo].rstrip() + "…", wraplength=0)
+        return True
 
     def _tarjeta_ejemplos(self) -> tk.Frame:
         caja = tk.Frame(self.rows, bg=PANEL, padx=18, pady=14, highlightthickness=1, highlightbackground=t.BORDER)

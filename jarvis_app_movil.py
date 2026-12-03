@@ -430,7 +430,11 @@ class MovilMixin:
         borrador = self.input.get("1.0", "end-1c")
         self.input.delete("1.0", "end")
         self.input.insert("1.0", texto)
-        self._send_text()
+        self._texto_desde_celular = True  # «Claude, …»: la respuesta completa vuelve al celular
+        try:
+            self._send_text()
+        finally:
+            self._texto_desde_celular = False
         if borrador.strip():  # lo que se estaba escribiendo en la PC no se pierde
             estado = str(self.input.cget("state"))
             self.input.configure(state="normal")

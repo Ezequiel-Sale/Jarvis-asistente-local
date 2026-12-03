@@ -25,6 +25,7 @@ class PhraseTests(unittest.TestCase):
             # Como lo transcribió Whisper el 2026-11-16 (fue a la IA, que inventó haberlo hecho).
             "Arregla el escalador": {},
             "Arregle el escalador": {},
+            "Arreglo el escalado": {},  # 2026-12-03: fue a la IA
         }
         for texto, argumentos in casos.items():
             with self.subTest(texto=texto):

@@ -963,13 +963,32 @@ def _numero_monitor(valor: str) -> int:
 
 
 _FIX_ESCALADO = re.compile(
-    r"^(?:arregla|arreglar|arreglame|arregle|corrige|corregir|corrija|repara|reparar|repare|reajusta|reajustar|"
+    r"^(?:arregla|arreglar|arreglame|arregle|arreglo|corrige|corregir|corrija|repara|reparar|repare|reajusta|reajustar|"
     r"resetea|resetear|reinicia|reiniciar|soluciona|solucionar|acomoda|acomodar)\s+"
     # «escalador»: así lo transcribe Whisper a veces (2026-11-16: fue a la IA, que inventó haberlo hecho).
     r"(?:el\s+|la\s+)?(?:escalado|escalador|escala|barra(?:\s+de\s+tareas)?)"
     r"(?:\s+(?:del|de\s+la|en\s+el|en\s+la)\s+(?:monitor|pantalla)\s+(?:numero\s+)?"
     + _NUM_MONITOR + r")?$"
 )
+
+
+# «Arreglá el escalado de Jarvis» (2026-12-03): Jarvis mismo, no el de Windows (``_FIX_ESCALADO``).
+_REESCALAR_JARVIS = re.compile(
+    r"^(?:arregla|arreglar|arreglame|corrige|corregir|repara|reparar|reajusta|reajustar|reacomoda|reacomodar|"
+    r"acomoda|acomodar|resetea|resetear|restablece|restablecer|recupera|recuperar|soluciona|solucionar)\s+"
+    r"(?:el\s+|la\s+|los\s+|las\s+)?(?:escalado|escalador|escala|tamano(?:\s+de\s+(?:la\s+|las\s+)?letras?)?|"
+    r"letras?|textos?|zoom)\s+(?:de\s+)?(?:la\s+ventana\s+de\s+)?jarvis$"
+    r"|^(?:reescala|reescalar|reajusta|reajustar)\s+(?:a\s+)?jarvis$"
+    # «Jarvis se ve muy chico»: la normalización quita el «Jarvis» del principio.
+    r"|^(?:(?:la\s+letra\s+de\s+)?jarvis\s+)?se\s+ve\s+(?:muy\s+)?(?:chic[oa]|chiquit[oa]|grande|enorme|gigante|"
+    r"diminut[oa]|mal)$"
+)
+
+
+def detectar_reescalar_jarvis(texto: str) -> tuple[str, dict] | None:
+    if _REESCALAR_JARVIS.fullmatch(_normalizar_consulta(texto)):
+        return "fix_jarvis_scaling", {}
+    return None
 
 
 _PANTALLA_TV = r"(?:la\s+|el\s+)?(?:smart\s+)?(?:tv|tele|televisor|television)"
