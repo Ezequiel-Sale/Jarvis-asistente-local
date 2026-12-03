@@ -88,6 +88,19 @@ class RecordingTests(unittest.TestCase):
         self.assertEqual(len(mic.bloques), 20 - silencio + 5)  # lo que sigue no entra
 
     @patch("jarvis_wakeword.guardar_wav")
+    def test_phrase_is_dropped_when_listening_pauses_midway(self, guardar: Mock) -> None:
+        """2026-12-02: una frase empezada antes de que WhatsApp grabara un audio se terminaba y transcribía."""
+        lecturas = []
+        detector = ww.DetectorPalabraActivacion(queue.Queue(), lambda: True, continua=lambda: True,
+                                                pausado=lambda: len(lecturas) > 5)
+        mic = _MicrofonoFalso([_bloque(3000)] * 50)
+        mic_leer = mic.read
+        mic.read = lambda n, exception_on_overflow=False: (lecturas.append(1), mic_leer(n))[1]
+        self.assertIsNone(detector._grabar_frase(mic, 0.0, [_bloque(3000)]))
+        self.assertIsNone(detector._grabar_orden(_MicrofonoFalso([_bloque(3000)] * 50), 0.0))
+        guardar.assert_not_called()
+
+    @patch("jarvis_wakeword.guardar_wav")
     def test_clicks_and_coughs_are_dropped(self, guardar: Mock) -> None:
         detector = self._detector()
         mic = _MicrofonoFalso([_bloque(3000)] + [_bloque(0)] * 30)

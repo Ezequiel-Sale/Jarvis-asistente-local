@@ -420,6 +420,8 @@ class JarvisApp(
         self.taskbar_watcher = jarvis_displays.VigilanteBarras(self.events, lambda: self._barra_auto)
         self.taskbar_watcher.start()
         self._refresh_taskbar_button()
+        self._start_mic_watcher()  # 2026-12-02: no escuchar mientras WhatsApp graba un audio
+        self._refresh_pausa_auto_button()
         self.wakeword_detector: jarvis_wakeword.DetectorPalabraActivacion | None = None
         self._continuous_enabled = self._continuous_preferred()
         self._init_speaker_filter()
@@ -1241,6 +1243,8 @@ class JarvisApp(
                         self._execute_continuous_toggle(enabled, command)
                     elif event[0] == "gesture":
                         self._on_gesture(event[1])
+                    elif event[0] in ("listening_pause_changed", "mic_paused_by"):
+                        self._refresh_pause_indicator()
                     elif event[0] == "ejecutable_juego":
                         import jarvis_ui_juegos
 
@@ -1524,6 +1528,9 @@ class JarvisApp(
         self.fps_meter.detener()
         self.games_watcher.stop()
         self.services_watcher.stop()
+        vigilante_mic = self.__dict__.get("mic_watcher")
+        if vigilante_mic is not None:
+            vigilante_mic.stop()
         self.tv.detener()
         self.gpu_watcher.stop()
         self.taskbar_watcher.stop()

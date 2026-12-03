@@ -33,6 +33,10 @@ class ToolEventHost(Protocol):
     def _tool_set_system_volume(self, percentage: int) -> str: ...
     def _tool_set_output_device(self, device: str) -> str: ...
     def _tool_set_jarvis_audio(self, enabled: bool) -> str: ...
+
+    def _tool_pause_listening(self, seconds: int = 60) -> str: ...
+
+    def _tool_resume_listening(self) -> str: ...
     def _tool_set_theme(self, theme: str) -> str: ...
     def _tool_set_compact_mode(self, enabled: bool) -> str: ...
     def _tool_games_widget(self, visible: bool) -> str: ...
@@ -607,6 +611,29 @@ def crear_registro_herramientas(
         label="Activar o silenciar el audio de Jarvis",
         timeout_seconds=20,
         verifier=verificadores.get("set_jarvis_audio"),
+    )
+    registry.register(
+        "pause_listening",
+        "Deja de escuchar el micrófono (palabra de activación y escucha continua) durante seconds "
+        "segundos y después vuelve solo. Para cuando el usuario va a grabar un audio o hablar con otros.",
+        {
+            "type": "object",
+            "properties": {"seconds": {"type": "integer", "minimum": 1, "maximum": 3600}},
+            "required": [],
+            "additionalProperties": False,
+        },
+        host._tool_pause_listening,
+        label="Pausar la escucha",
+        timeout_seconds=5,
+        verifier=verificadores.get("pause_listening"),
+    )
+    registry.register(
+        "resume_listening",
+        "Vuelve a escuchar el micrófono antes de que termine una pausa de pause_listening.",
+        {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        host._tool_resume_listening,
+        label="Volver a escuchar",
+        timeout_seconds=5,
     )
     registry.register(
         "clean_disk",

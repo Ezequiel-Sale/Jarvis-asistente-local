@@ -387,11 +387,123 @@ class VozMixin:
         """
         if self._closing or self.recorder is not None or getattr(self, "_enrolling", False):
             return False
+        if self._listening_paused():
+            return False  # 2026-12-02: «no me escuches 30 s» o WhatsApp grabando un audio
         if self._jarvis_speaking():
             return getattr(self, "_interrupt_enabled", True) and self._headphones_output()
         if self.busy and self._pending_plan_reply is None:
             return False
         return True
+
+    # --- Pausar la escucha [2026-12-02] ----------------------------------------------
+    def _pausa_escucha(self):
+        pausa = self.__dict__.get("_pausa_escucha_estado")
+        if pausa is None:
+            import jarvis_pausa_escucha
+
+            pausa = self._pausa_escucha_estado = jarvis_pausa_escucha.PausaEscucha()
+        return pausa
+
+    def _mic_busy_by(self) -> str | None:
+        """El programa de la lista que está grabando del micrófono (lo anota el vigilante), o None."""
+        vigilante = self.__dict__.get("mic_watcher")
+        return vigilante.ocupado if vigilante is not None else None
+
+    def _listening_paused(self) -> bool:
+        """Sin Tk: lo consulta el detector en cada bloque de audio."""
+        return self._pausa_escucha().activa() or self._mic_busy_by() is not None
+
+    def _tool_pause_listening(self, seconds: int = 60) -> str:
+        import jarvis_pausa_escucha
+
+        self._pausa_escucha().pausar(seconds)
+        self.events.put(("listening_pause_changed",))
+        logging.info("Escucha en pausa por %s s.", seconds)
+        return (f"No te escucho por {jarvis_pausa_escucha.describir_tiempo(int(seconds))}; después vuelvo solo. "
+                "Para antes: «volvé a escuchar» por texto o con F9.")
+
+    def _tool_resume_listening(self) -> str:
+        estaba = self._pausa_escucha().reanudar()
+        self.events.put(("listening_pause_changed",))
+        programa = self._mic_busy_by()
+        if programa:
+            return f"Quité la pausa, pero {programa} está usando el micrófono: vuelvo a escuchar cuando termine."
+        return "Ya te escucho de nuevo." if estaba else "Ya te estaba escuchando."
+
+    def _refresh_pause_indicator(self) -> None:
+        """Hilo de Tk: «🎙 MICRÓFONO EN PAUSA · 25 s» en la barra lateral (clic: volver a escuchar)."""
+        etiqueta = self.__dict__.get("pause_indicator")
+        if etiqueta is None:
+            return
+        restante = self._pausa_escucha().restante()
+        programa = self._mic_busy_by()
+        if not restante and not programa:
+            etiqueta.pack_forget()
+            return
+        texto = (f"🎙 EN PAUSA: {programa.upper()} USA EL MICRÓFONO" if programa
+                 else f"🎙 MICRÓFONO EN PAUSA · {restante} S  (CLIC: REANUDAR)")
+        etiqueta.configure(text=texto)
+        if not etiqueta.winfo_ismapped():
+            etiqueta.pack(fill="x", padx=16, pady=(0, 10), after=self.orb_status)
+        if restante:  # cuenta regresiva
+            self.root.after(1000, self._refresh_pause_indicator)
+
+    def _pausa_auto_preferida(self) -> bool:
+        import jarvis_pausa_escucha
+
+        try:
+            return core.obtener_preferencia(jarvis_pausa_escucha.PREFERENCIA_AUTO) != "0"
+        except Exception:
+            logging.exception("No se pudo leer la preferencia de la pausa automática.")
+            return True
+
+    def _pausa_programas(self) -> list[str]:
+        import jarvis_pausa_escucha
+
+        guardado = self.__dict__.get("_pausa_programas_texto")
+        if guardado is None:
+            try:
+                guardado = core.obtener_preferencia(jarvis_pausa_escucha.PREFERENCIA_PROGRAMAS)
+            except Exception:
+                guardado = None
+            guardado = self._pausa_programas_texto = guardado or jarvis_pausa_escucha.PROGRAMAS_POR_DEFECTO
+        return jarvis_pausa_escucha.lista_programas(guardado)
+
+    def _start_mic_watcher(self) -> None:
+        import jarvis_pausa_escucha
+
+        self._pausa_auto = self._pausa_auto_preferida()
+        self.mic_watcher = jarvis_pausa_escucha.VigilanteMicrofono(
+            self.events, self._pausa_programas, lambda: bool(getattr(self, "_pausa_auto", True)))
+        self.mic_watcher.start()
+
+    def _toggle_pausa_auto(self) -> None:
+        import jarvis_pausa_escucha
+
+        self._pausa_auto = not getattr(self, "_pausa_auto", True)
+        try:
+            core.guardar_preferencia(jarvis_pausa_escucha.PREFERENCIA_AUTO, "1" if self._pausa_auto else "0")
+        except Exception:
+            logging.exception("No se pudo guardar la preferencia de la pausa automática.")
+        self._refresh_pausa_auto_button()
+
+    def _guardar_pausa_programas(self, texto: str) -> None:
+        import jarvis_pausa_escucha
+
+        texto = ", ".join(jarvis_pausa_escucha.lista_programas(texto))
+        self._pausa_programas_texto = texto
+        try:
+            core.guardar_preferencia(jarvis_pausa_escucha.PREFERENCIA_PROGRAMAS, texto)
+        except Exception:
+            logging.exception("No se pudo guardar la lista de programas de la pausa automática.")
+        self._set_status("PROGRAMAS GUARDADOS", CYAN)
+
+    def _refresh_pausa_auto_button(self) -> None:
+        boton = self.__dict__.get("pausa_auto_button")
+        if boton is not None:
+            activo = getattr(self, "_pausa_auto", True)
+            boton.configure(text="PAUSA AUTOMÁTICA ON" if activo else "PAUSA AUTOMÁTICA OFF",
+                            fg=CYAN if activo else MUTED)
 
     def _start_wakeword(self) -> bool:
         if self.wakeword_detector is not None and self.wakeword_detector.is_alive():
@@ -404,6 +516,7 @@ class VozMixin:
             self._can_listen_for_wakeword,
             escucha_libre=self._free_approval_listening,
             continua=self._continuous_listening,
+            pausado=self._listening_paused,
         )
         self.wakeword_detector.start()
         return True

@@ -9,6 +9,7 @@ import audio_capture
 import jarvis_actions
 import jarvis_apuntar
 import jarvis_pestanas
+import jarvis_pausa_escucha
 import jarvis_sistema_avanzado
 import jarvis_guia_ordenes
 import jarvis_aprendizaje
@@ -443,6 +444,7 @@ class OrdenesMixin:
             or detectar_consulta_bateria(text)
             or detectar_comando_multimedia(text)
             or jarvis_sistema_avanzado.detectar(text)
+            or jarvis_pausa_escucha.detectar(text)
             or jarvis_routines.detectar_lista_rutinas(text)
             or detectar_consulta_sistema(text)
             or detectar_comando_monitores(text)
@@ -660,6 +662,7 @@ class OrdenesMixin:
                 or detectar_consulta_bateria(transcript)
                 or detectar_comando_multimedia(transcript)
                 or jarvis_sistema_avanzado.detectar(transcript)
+                or jarvis_pausa_escucha.detectar(transcript)
                 or jarvis_routines.detectar_lista_rutinas(transcript)
                 or detectar_consulta_sistema(transcript)
                 or detectar_comando_monitores(transcript)

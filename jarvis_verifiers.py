@@ -190,6 +190,12 @@ def crear_verificadores(host: VerifierHost) -> dict[str, Verificador]:
             )
         return Verificacion(False, "el estado del audio de Jarvis no cambió.")
 
+    def verificar_pausa_escucha(_arguments: Mapping[str, object], _result: object) -> Verificacion:
+        pausa = vars(host).get("_pausa_escucha_estado")
+        if pausa is not None and pausa.activa():
+            return Verificacion(True, f"La escucha está en pausa ({pausa.restante()} s más).")
+        return Verificacion(False, "la escucha no quedó en pausa.")
+
     def verificar_tema(arguments: Mapping[str, object], _result: object) -> Verificacion:
         import jarvis_theme
 
@@ -209,6 +215,7 @@ def crear_verificadores(host: VerifierHost) -> dict[str, Verificador]:
         "set_theme": verificar_tema,
         "set_system_volume": verificar_volumen,
         "set_jarvis_audio": verificar_audio_jarvis,
+        "pause_listening": verificar_pausa_escucha,
         "open_new_browser_tab": verificar_ventana_brave,
         "navigate_browser": verificar_ventana_brave,
         "search_youtube": verificar_ventana_brave,

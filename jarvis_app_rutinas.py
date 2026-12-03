@@ -244,6 +244,10 @@ class RutinasMixin:
 
             # Sin las que preguntan (servicios, cierre forzado): las encadenadas no se confirman.
             candidata = jarvis_sistema_avanzado.detectar(texto)
+            if candidata is None:
+                import jarvis_pausa_escucha
+
+                candidata = jarvis_pausa_escucha.detectar(texto)  # 2026-12-02: también encadenada
             if candidata is not None and candidata[0] != "service_control" \
                     and candidata[1].get("action") != "kill_hung":
                 orden = candidata

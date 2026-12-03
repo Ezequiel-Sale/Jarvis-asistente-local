@@ -160,6 +160,7 @@ def _host(**estado) -> Mock:
     host._interrupt_enabled = True
     host._interrupt_deadline = 0.0
     host._headphones_output = lambda: False  # por defecto, altavoces
+    host._listening_paused = lambda: False  # sin pausa de la escucha (2026-12-02)
     host._jarvis_speaking = lambda: JarvisApp._jarvis_speaking(host)
     for clave, valor in estado.items():
         setattr(host, clave, valor)
@@ -181,6 +182,10 @@ class CanListenTests(unittest.TestCase):
         ):
             with self.subTest(estado=estado):
                 self.assertFalse(JarvisApp._can_listen_for_wakeword(_host(**estado)))
+
+    def test_paused_listening_ignores_the_microphone(self) -> None:
+        """«No me escuches 30 s» o WhatsApp grabando un audio (2026-12-02)."""
+        self.assertFalse(JarvisApp._can_listen_for_wakeword(_host(_listening_paused=lambda: True)))
 
     def test_listens_during_a_pending_confirmation(self) -> None:
         host = _host(busy=True, _pending_plan_reply=object())

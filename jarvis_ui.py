@@ -284,6 +284,11 @@ class JarvisUIMixin:
             # «✋ GESTOS · ÍNDICE»: solo visible con los gestos activados (_refresh_gesture_indicator).
             self.gesture_indicator = tk.Label(sidebar, text="", bg=PANEL, fg=MUTED,
                                               font=("Consolas", 8, "bold"), wraplength=210, justify="center")
+            # «🎙 MICRÓFONO EN PAUSA · 25 s»: solo mientras dura (_refresh_pause_indicator). Clic: reanudar.
+            self.pause_indicator = tk.Label(sidebar, text="", bg=PANEL, fg=VIOLET, font=("Consolas", 8, "bold"),
+                                            wraplength=210, justify="center", cursor="hand2")
+            self.pause_indicator.bind("<Button-1>", lambda _e: (self._tool_resume_listening(),
+                                                                self._refresh_pause_indicator()))
             tk.Frame(sidebar, bg=BORDER, height=1).pack(fill="x", padx=18, pady=(0, 10))
 
             self._nav_buttons: dict[str, tk.Button] = {}
@@ -760,6 +765,26 @@ class JarvisUIMixin:
                  "Mientras Jarvis habla, decir «Hey Jarvis» lo calla y te escucha. Solo con la salida en "
                  "los auriculares: por los altavoces el micrófono oiría su propia voz.",
                  "interrupt_button", "✋  INTERRUMPIR …", self._toggle_interrupt)
+            marco = fila("Pausar mientras otro programa graba",
+                         "Mientras uno de estos programas graba del micrófono (p. ej. un audio de WhatsApp), Jarvis "
+                         "no escucha y no transcribe nada. Para pausar a mano: «no me escuches 30 segundos»; "
+                         "«volvé a escuchar» (por texto o con F9) la corta. También va como paso de rutina.",
+                         "pausa_auto_button", "PAUSA AUTOMÁTICA …", self._toggle_pausa_auto)
+            extras = tk.Frame(marco, bg=PANEL)
+            extras.grid(row=2, column=0, columnspan=2, sticky="we", pady=(10, 0))
+            tk.Label(extras, text="Programas (separados por comas):", bg=PANEL, fg=MUTED,
+                     font=("Segoe UI", 9)).pack(side="left")
+            try:
+                actuales = ", ".join(self._pausa_programas())
+            except TypeError:  # vistas de prueba sin VozMixin
+                actuales = ""
+            programas = tk.StringVar(master=extras, value=actuales)
+            tk.Entry(extras, textvariable=programas, bg=PANEL_LIGHT, fg=TEXT, insertbackground=TEXT, relief="flat",
+                     font=("Segoe UI", 10), width=32, highlightthickness=1, highlightbackground=BORDER).pack(
+                side="left", padx=(8, 8), ipady=4)
+            self._ui_button(extras, "GUARDAR", lambda: self._guardar_pausa_programas(programas.get()),
+                            fg=CYAN).pack(side="left")
+            self._refresh_pausa_auto_button()
             self._build_correcciones_settings(cuerpo)
             marco = fila("Solo mi voz",
                          "Jarvis reconoce tu voz y no obedece a otras personas, a la tele ni a un vídeo. "

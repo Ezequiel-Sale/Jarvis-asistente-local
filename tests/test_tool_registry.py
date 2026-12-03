@@ -26,6 +26,12 @@ class _TestHost:
     def _tool_set_output_device(self, device: str) -> str:
         return self._record(("device", device), "device set")
 
+    def _tool_pause_listening(self, seconds: int = 60) -> str:
+        return f"pausa {seconds}"
+
+    def _tool_resume_listening(self) -> str:
+        return "escucho"
+
     def _tool_set_jarvis_audio(self, enabled: bool) -> str:
         return self._record(("audio", enabled), "audio set")
 
@@ -140,7 +146,7 @@ class ToolRegistryTests(unittest.TestCase):
 
     def test_registered_tools_export_ollama_schemas_without_handlers(self) -> None:
         tools = self.registry.ollama_tools()
-        self.assertEqual(len(tools), 97)
+        self.assertEqual(len(tools), 99)
         self.assertTrue(all(tool["type"] == "function" for tool in tools))
         self.assertEqual(
             {tool["function"]["name"] for tool in tools},
@@ -216,6 +222,8 @@ class ToolRegistryTests(unittest.TestCase):
                 "lock_computer",
                 "set_output_device",
                 "set_jarvis_audio",
+                "pause_listening",
+                "resume_listening",
                 "window_control",
                 "open_app",
                 "browser_history",

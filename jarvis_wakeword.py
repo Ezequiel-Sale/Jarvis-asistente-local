@@ -217,6 +217,7 @@ class DetectorPalabraActivacion(threading.Thread):
         umbral: float = UMBRAL_DETECCION,
         escucha_libre: Callable[[], bool] | None = None,
         continua: Callable[[], bool] | None = None,
+        pausado: Callable[[], bool] | None = None,
     ) -> None:
         """``escucha_libre``: mientras devuelva True (hay una confirmación abierta),
         cualquier frase corta se graba sin esperar «Hey Jarvis» y se publica como
@@ -227,6 +228,9 @@ class DetectorPalabraActivacion(threading.Thread):
         self.umbral = umbral
         self.escucha_libre = escucha_libre
         self.continua = continua  # True: toda frase es una posible orden (sin el modelo)
+        # 2026-12-02: la escucha se pausó (p. ej. WhatsApp empezó a grabar un audio) mientras se grababa una
+        # frase: se descarta en vez de terminarla y transcribirla.
+        self.pausado = pausado or (lambda: False)
         self._stop_event = threading.Event()
 
     def stop(self) -> None:
@@ -361,6 +365,10 @@ class DetectorPalabraActivacion(threading.Thread):
         silencio = 0.0
         while not self._stop_event.is_set():
             bloque = stream.read(BLOQUE, exception_on_overflow=False)
+            if self.pausado():
+                logging.info("Grabación descartada: la escucha se pausó a mitad de camino.")
+                self.ultima_cortada = False
+                return None
             bloques.append(bloque)
             if rms(bloque) >= umbral:
                 voz += 1
@@ -389,6 +397,10 @@ class DetectorPalabraActivacion(threading.Thread):
             terminado = segmentador.agregar(rms(bloque)) and segmentador.hablo
         while not terminado and not self._stop_event.is_set():
             bloque = stream.read(BLOQUE, exception_on_overflow=False)
+            if self.pausado():
+                logging.info("Grabación descartada: la escucha se pausó a mitad de camino.")
+                self.ultima_cortada = False
+                return None
             bloques.append(bloque)
             terminado = segmentador.agregar(rms(bloque))
         voz = len(segmentador._voz) * SEGUNDOS_POR_BLOQUE
@@ -406,6 +418,10 @@ class DetectorPalabraActivacion(threading.Thread):
         bloques: list[bytes] = []
         while not self._stop_event.is_set():
             bloque = stream.read(BLOQUE, exception_on_overflow=False)
+            if self.pausado():
+                logging.info("Grabación descartada: la escucha se pausó a mitad de camino.")
+                self.ultima_cortada = False
+                return None
             bloques.append(bloque)
             if segmentador.agregar(rms(bloque)):
                 break

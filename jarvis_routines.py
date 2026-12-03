@@ -80,6 +80,8 @@ _ROUTINE_ALLOWED_TOOLS = frozenset(
         "set_system_volume",
         "set_output_device",
         "set_jarvis_audio",
+        "pause_listening",
+        "resume_listening",
         "set_theme",
         "set_voice",
         "video_fullscreen",
