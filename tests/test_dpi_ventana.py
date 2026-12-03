@@ -89,6 +89,18 @@ class DpiTests(unittest.TestCase):
         self.assertEqual(region[3], self.vista.messages.winfo_reqheight())
         self.assertEqual(self.vista.chat_canvas.yview()[1], 1.0)
 
+    def test_only_the_visible_section_is_rebuilt_at_once(self) -> None:
+        """2026-12-03 (fluidez): al cambiar de escala se rehace solo la sección a la vista; las demás, al entrar."""
+        self.vista._show_page("chat")
+        self.vista._dpi_aplicado = 96
+        self.vista._aplicar_dpi(144)
+        pendientes = self.vista._paginas_por_rehacer
+        self.assertNotIn("chat", pendientes)
+        self.assertIn("tele", pendientes)
+        self.vista._show_page("tele")
+        self.assertNotIn("tele", pendientes)
+        self.vista._aplicar_dpi(96)
+
     def test_title_bar_mode_is_set_before_the_window(self) -> None:
         """2026-11-30: la barra del título quedaba con la escala del arranque (per-monitor v1)."""
         import inspect

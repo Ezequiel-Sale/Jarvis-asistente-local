@@ -343,6 +343,10 @@ class JarvisUIMixin:
         def _aplicar_dpi(self, dpi: int) -> None:
             anterior = self.__dict__.get("_dpi_aplicado")
             self._dpi_aplicado = dpi
+            cambio = bool(anterior) and anterior != dpi
+            # 2026-12-03 (fluidez, pedido del usuario): mientras todo cambia de tamaño, una tapa lisa encima;
+            # se ve el resultado terminado en vez de la ventana armándose por partes (al 300 % eran ~5 s).
+            tapa = self._tapar_ventana() if cambio else None
             escala = dpi / 96
             cambia_escala = abs(float(self.root.winfo_fpixels("1i")) - dpi) > 1
             if cambia_escala:
@@ -363,10 +367,8 @@ class JarvisUIMixin:
             widget = self.__dict__.get("_games_widget")
             if widget is not None and getattr(widget, "visible", False):
                 widget._ajustar_escala()
-            if anterior and anterior != dpi:
-                self.root.after(150, self._rehacer_por_dpi)
             # Las burbujas del chat guardan su ancho y el de una letra en píxeles de cuando se crearon.
-            if anterior and anterior != dpi:
+            if cambio:
                 factor = dpi / anterior
                 for fila in self.__dict__.get("messages", self.root).winfo_children() if "messages" in self.__dict__ else ():
                     pendientes = [fila]
@@ -376,55 +378,87 @@ class JarvisUIMixin:
                         if getattr(w, "_jarvis_ancho_px", None):
                             w._jarvis_ancho_px = round(w._jarvis_ancho_px * factor)
                             w._jarvis_px_letra = max(1, round(w._jarvis_px_letra * factor))
-                self._fit_chat_text()
             self._iconos_barra()
-            # 2026-12-03: al volver a un monitor de menos escala el chat quedaba «mirando» más abajo de donde
-            # ahora termina (en blanco): se recalcula su área y se lo lleva al último mensaje.
-            # También después de que los textos del chat se reacomodan a su ancho nuevo (``postergar``).
-            for espera in (100, 700, 1500):
-                self.root.after(espera, self._reacomodar_chat)
+            if cambio:
+                # Solo la sección que se está viendo; las demás, al entrar en ellas (``_show_page``).
+                self._rehacer_por_dpi()
+            if tapa is not None:
+                self.root.update_idletasks()
+                self.root.after(120, tapa.destroy)
             if anterior is not None:
                 logging.info("DPI de la ventana: %s → %s (fuentes y barra lateral reajustadas).", anterior, dpi)
 
+        SECCIONES_A_REHACER = ("chat", "juegos", "rutinas", "tele")
+
         def _rehacer_por_dpi(self) -> None:
             """Lo que se mide en píxeles al armarse, de nuevo con la escala nueva (2026-12-03: al 300 % las
-            tarjetas de juegos se desbordaban y no se veían todas, las de rutinas quedaban angostas y el
-            control de la tele chiquito). Cada sección por separado: si una falla, las demás siguen."""
+            tarjetas de juegos se desbordaban, las de rutinas quedaban angostas y el control de la tele
+            chiquito). Para que el cambio sea fluido, solo se rehace ya la sección que se está viendo; las
+            demás quedan anotadas y se rehacen al entrar en ellas."""
+            self._paginas_por_rehacer = set(self.SECCIONES_A_REHACER)
+            self._rehacer_pagina(self.__dict__.get("_current_page", ""))
+
+        def _rehacer_pagina(self, nombre: str) -> None:
+            pendientes = self.__dict__.get("_paginas_por_rehacer")
+            if not pendientes or nombre not in pendientes:
+                return
+            pendientes.discard(nombre)
             import jarvis_ui_kit
 
-            lista = self.__dict__.get("games_list")
-            if lista is not None and lista.winfo_exists():
-                try:
-                    import jarvis_ui_juegos
+            try:
+                if nombre == "chat":
+                    self._fit_chat_text()
+                    # Al volver a un monitor de menos escala el chat quedaba «mirando» más allá del final
+                    # (en blanco): se recalcula su área, también cuando los textos terminan de reacomodarse.
+                    for espera in (60, 700, 1500):
+                        self.root.after(espera, self._reacomodar_chat)
+                elif nombre == "juegos":
+                    lista = self.__dict__.get("games_list")
+                    if lista is not None and lista.winfo_exists():
+                        import jarvis_ui_juegos
 
-                    lienzo = lista.jarvis_scroll
-                    e = jarvis_ui_kit.escala(lienzo)
-                    self._games_columnas = jarvis_ui_juegos.columnas_para(lienzo.winfo_width() - round(56 * e), e)
-                    if self.__dict__.get("_games") is not None:
-                        jarvis_ui_juegos.render(self)
-                    self._reacomodar_lienzo(lienzo)
-                except Exception:
-                    logging.exception("No se pudo rearmar la página de juegos con la escala nueva.")
-            panel = self.__dict__.get("_routines_panel")
-            if panel is not None:
-                try:
-                    if panel.canvas.winfo_exists():
+                        lienzo = lista.jarvis_scroll
+                        e = jarvis_ui_kit.escala(lienzo)
+                        self._games_columnas = jarvis_ui_juegos.columnas_para(lienzo.winfo_width() - round(56 * e), e)
+                        if self.__dict__.get("_games") is not None:
+                            jarvis_ui_juegos.render(self)
+                        self._reacomodar_lienzo(lienzo)
+                elif nombre == "rutinas":
+                    panel = self.__dict__.get("_routines_panel")
+                    if panel is not None and panel.canvas.winfo_exists():
                         panel._columnas = 0
                         panel._dibujar()  # de nuevo: íconos y medidas con la escala nueva
                         self._reacomodar_lienzo(panel.canvas)
-                except Exception:
-                    logging.exception("No se pudo rearmar el panel de rutinas con la escala nueva.")
-            pagina = self.__dict__.get("_pages", {}).get("tele")
-            if pagina is not None and self.__dict__.get("_render_tv_apps") is not None:
-                try:
-                    for hijo in pagina.winfo_children():
-                        hijo.destroy()
-                    self._build_tv_page(pagina)
-                    refrescar = getattr(self, "_refresh_tv_views", None)
-                    if callable(refrescar):
-                        refrescar()
-                except Exception:
-                    logging.exception("No se pudo rearmar la página de la tele con la escala nueva.")
+                elif nombre == "tele":
+                    pagina = self.__dict__.get("_pages", {}).get("tele")
+                    if pagina is not None and self.__dict__.get("_render_tv_apps") is not None:
+                        for hijo in pagina.winfo_children():
+                            hijo.destroy()
+                        self._build_tv_page(pagina)
+                        refrescar = getattr(self, "_refresh_tv_views", None)
+                        if callable(refrescar):
+                            refrescar()
+            except Exception:
+                logging.exception("No se pudo rearmar la sección %s con la escala nueva.", nombre)
+                return
+            dpi = self.__dict__.get("_dpi_aplicado")
+            if dpi and nombre != "chat":
+                self._refrescar_fuentes_internas(dpi)  # lo recién dibujado, también en píxeles
+
+        def _tapar_ventana(self) -> tk.Frame | None:
+            """Una tapa lisa sobre toda la ventana mientras cambia de escala; quien la pide la quita."""
+            if self.root.state() in ("withdrawn", "iconic"):
+                return None
+            tapa = tk.Frame(self.root, bg=BG)
+            tk.Label(tapa, text="AJUSTANDO A ESTE MONITOR…", bg=BG, fg=MUTED,
+                     font=("Consolas", 10, "bold")).place(relx=0.5, rely=0.5, anchor="center")
+            tapa.place(x=0, y=0, relwidth=1, relheight=1)
+            tapa.lift()
+            try:
+                self.root.update_idletasks()  # que se vea antes del trabajo pesado
+            except tk.TclError:
+                pass
+            return tapa
 
         def _reacomodar_lienzo(self, lienzo: tk.Canvas) -> None:
             """El área de desplazamiento de una página con su contenido actual (sin quedar más allá del final)."""
@@ -547,8 +581,9 @@ class JarvisUIMixin:
             juegos y las secciones dibujadas)."""
             dpi = self._dpi_ventana()
             self._dpi_aplicado = self.__dict__.get("_dpi_aplicado") or dpi  # fuerza el refresco de fuentes
+            tapa = self._tapar_ventana()
             self._aplicar_dpi(dpi)
-            self._rehacer_por_dpi()  # juegos, rutinas y tele (con el mismo DPI, _aplicar_dpi no lo programa)
+            self._rehacer_por_dpi()  # con el mismo DPI, _aplicar_dpi no lo hace
             for nombre in ("_tv_redibujar", "_claude_pintar"):
                 redibujar = self.__dict__.get(nombre)
                 if redibujar is not None:
@@ -561,9 +596,11 @@ class JarvisUIMixin:
             except Exception:
                 logging.debug("No se pudo redibujar el núcleo.", exc_info=True)
             self._refresh_games_widget(reconstruir=True)
-            self._refrescar_fuentes_internas(dpi)  # lo recién dibujado, también en píxeles
             if getattr(self, "_current_page", ""):
                 self._show_page(self._current_page)
+            if tapa is not None:
+                self.root.update_idletasks()
+                self.root.after(120, tapa.destroy)
             logging.info("Escalado de Jarvis rehecho a %s DPI.", dpi)
             return f"Listo: reajusté a Jarvis al monitor donde está (escala {round(dpi / 96 * 100)} %)."
 
@@ -658,6 +695,7 @@ class JarvisUIMixin:
                 self._refresh_tv_views()
             if nombre == "juegos" and getattr(self, "_games", None) is None:
                 self._load_games_page()
+            self._rehacer_pagina(nombre)  # si cambió la escala mientras no se veía (2026-12-03)
             if nombre in VISTAS:
                 self._cargar_vista(nombre)
 
@@ -2579,6 +2617,7 @@ class JarvisUIMixin:
             from tkinter import font as tkfont
 
             import jarvis_markdown
+            import jarvis_ui_kit
 
             normal = tkfont.Font(family="Segoe UI", size=11)
             mono = tkfont.Font(family="Consolas", size=10)
@@ -2645,7 +2684,10 @@ class JarvisUIMixin:
                 if actual != alto and not (solo_crecer and alto < actual):
                     caja.configure(height=alto)
 
-            caja.bind("<Configure>", ajustar_alto, add="+")
+            # Un recálculo por mensaje aunque lleguen varios <Configure> seguidos (al cambiar de escala cada
+            # burbuja recibía varios y contaba sus líneas cada vez: 2026-12-03, ~4 s al 300 % con 60 mensajes).
+            caja.bind("<Configure>", lambda _e: jarvis_ui_kit.postergar(caja, ajustar_alto, ms=30, clave="alto"),
+                      add="+")
             caja._jarvis_ajustar_alto = ajustar_alto
             caja._jarvis_ancho_px, caja._jarvis_px_letra = ancho_px, max(1, normal.measure("0"))  # _fit_chat_text
             return caja
