@@ -135,6 +135,13 @@ CATALOGO: tuple[Seccion, ...] = (
        ("Pon la tele en HDMI 1", "Cambia la entrada de la tele."),
        ("Inicio en la tele / Atrás en la tele", "Vuelve a la pantalla de inicio o atrás."),
        ("¿Qué está pasando en la tele?", "Te dice si está encendida, qué app tiene y el volumen.")),
+    _s("◉", "Cámaras de seguridad",
+       ("Mostrame las cámaras / Mostrame la cámara 91", "Abre la sección Cámaras en vivo; con un número, esa "
+        "cámara ampliada en HD con el control para moverla."),
+       ("Prendé la luz de la cámara 77 / Apagá la luz de las cámaras", "Prende o apaga la luz blanca (al "
+        "apagar vuelve al modo que tenía)."),
+       ("Sacale una foto a la cámara 91", "Guarda una foto del momento en Imágenes\\Jarvis\\Cámaras."),
+       ("Activá la sirena de la cámara 77", "Hace sonar la sirena 10 segundos (te pide confirmación).")),
     _s("🖥", "Monitores",
        ("Desactiva el monitor 3", "Apaga esa pantalla para Windows."),
        ("Extiende el monitor 3", "Vuelve a usar esa pantalla como escritorio extendido."),
@@ -169,6 +176,8 @@ CATALOGO: tuple[Seccion, ...] = (
         "TeamViewer» lo deja como estaba."),
        ("Arreglá el escalado de Jarvis", "Si al cambiar de monitor las letras o los componentes de Jarvis "
         "quedaron chicos o gigantes, los vuelve a ajustar al monitor donde está."),
+       ("Reiniciá Claude / Claude se colgó", "Usa «Reiniciar Claude» del menú del ícono de Claude en la bandeja "
+        "(la app de escritorio); si no está abierta, la abre."),
        ("Claude, agregá un botón a la vista Tele", "Se lo pasa a Claude Code, que trabaja en el código de Jarvis. "
         "La respuesta completa queda en la sección «Claude» y Jarvis te lee un resumen."),
        ("No me escuches 30 segundos", "Jarvis no escucha el micrófono ese tiempo y vuelve solo. «Volvé a "

@@ -45,6 +45,29 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(eventos.get_nowait(), ("taskbar_misplaced", 2))
         self.assertTrue(eventos.empty())
 
+    def _vigilante_monitores(self, conjuntos):
+        eventos: queue.Queue = queue.Queue()
+        lecturas = iter(conjuntos)
+        vigilante = d.VigilanteBarras(
+            eventos, lambda: True, revisar=lambda: (False, None), reloj=lambda: 0.0,
+            monitores=lambda: next(lecturas),
+        )
+        return vigilante, eventos
+
+    def test_fixes_when_a_monitor_is_turned_on(self) -> None:
+        # La tele (3) se enciende: la barra queda en su lugar pero mal dibujada.
+        vigilante, eventos = self._vigilante_monitores([{1, 2}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}])
+        for _ in range(4):
+            vigilante.revisar_una_vez()
+        self.assertEqual(eventos.get_nowait(), ("taskbar_misplaced", 3))
+        self.assertTrue(eventos.empty())
+
+    def test_no_fix_at_start_or_for_a_monitor_that_went_away_again(self) -> None:
+        vigilante, eventos = self._vigilante_monitores([{1, 2, 3}, {1, 2}, {1, 2, 3}, {1, 2}, {1, 2}])
+        for _ in range(5):
+            vigilante.revisar_una_vez()
+        self.assertTrue(eventos.empty())
+
     def test_waits_between_fixes_to_avoid_loops(self) -> None:
         vigilante, eventos, reloj = self._vigilante([(True, 2)] * 6)
         for _ in range(4):

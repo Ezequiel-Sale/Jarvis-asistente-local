@@ -1484,6 +1484,7 @@ SECCIONES = {
     "rutinas": ("rutinas", "rutina", "automatizaciones", "tareas programadas"),
     "juegos": ("juegos", "biblioteca de juegos", "mis juegos"),
     "tele": ("tele", "television", "televisor", "tv", "control de la tele", "control remoto"),
+    "camaras": ("camaras", "camara", "camaras de seguridad", "seguridad", "sentinel"),
     "ajustes": ("ajustes", "configuracion", "opciones", "preferencias", "settings"),
     "sistema": ("sistema", "salud de la pc", "estado de la pc", "doctor", "ajustes de windows"),
     "programas": ("programas", "actualizaciones", "aplicaciones", "programas de inicio"),
@@ -1510,8 +1511,10 @@ def detectar_navegacion(texto: str) -> str | None:
 
 
 # Lo que Whisper «oye» en el ruido o en un silencio (aprendido de subtítulos de vídeos).
+# 2026-12-04: «amara» (de «Amara.org») como palabra suelta; antes atrapaba «cámaras» y toda frase con
+# cámaras se tiraba como ruido («quiero ver las cámaras» no hacía nada).
 _ALUCINACIONES = re.compile(
-    r"amara|subtitulos? (?:realizados|hechos|por)|suscribete|suscribanse|gracias por ver"
+    r"\bamara\b|subtitulos? (?:realizados|hechos|por)|suscribete|suscribanse|gracias por ver"
     r"|gracias por mirar|nos vemos en el proximo|hasta la proxima|dale like|\bwww\b|^musica$"
 )
 _MULETILLAS = {

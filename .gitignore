@@ -75,3 +75,6 @@ apps_inicio.tmp
 servicios_desactivados.json
 servicios_desactivados.tmp
 /cache/
+camaras.json
+camaras.tmp
+@AutomationLog.txt

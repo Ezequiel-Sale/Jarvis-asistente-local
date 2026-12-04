@@ -111,8 +111,9 @@ class FormattingTests(unittest.TestCase):
 
     def test_home_panel_has_one_bar_per_disk(self) -> None:
         import tkinter as tk
+        from types import SimpleNamespace
 
-        from jarvis_app import JarvisApp
+        import jarvis_ui_inicio
 
         try:
             raiz = tk.Tk()
@@ -120,25 +121,17 @@ class FormattingTests(unittest.TestCase):
             self.skipTest(f"Tk no disponible: {error}")
         raiz.withdraw()
         self.addCleanup(raiz.destroy)
-
-        class Host:
-            _home_bar_row = JarvisApp._home_bar_row
-            _render_home_disks = JarvisApp._render_home_disks
-            _set_home_bar = JarvisApp._set_home_bar
-            _draw_home_bar = JarvisApp._draw_home_bar
-
-        host = Host()
-        host._home_bars = {}
-        host._home_disks = tk.Frame(raiz)
-        host._home_disk_keys = None
+        vista = SimpleNamespace(e=1.0, discos=tk.Frame(raiz), _disco_claves=None)
+        vista._dibujar_barra = lambda barra: jarvis_ui_inicio.Inicio._dibujar_barra(vista, barra)
+        pintar = lambda discos: jarvis_ui_inicio.Inicio._pintar_discos(vista, discos)
         c = info.Disco("C:", "", 50 * GB, 1000 * GB)
         d = info.Disco("D:", "Juegos", 300 * GB, 500 * GB)
-        host._render_home_disks([c, d])
-        self.assertEqual(len(host._home_disks.winfo_children()), 2)
-        self.assertEqual(host._home_bars["disco:C:"][1].cget("text"), "95 % · 50 GB libres de 1000")
-        host._render_home_disks([c])  # se desconectó uno
-        self.assertEqual(list(host._home_bars), ["disco:C:"])
-        self.assertEqual(len(host._home_disks.winfo_children()), 1)
+        pintar([c, d])
+        self.assertEqual(len(vista.discos.winfo_children()), 2)
+        self.assertEqual(vista._disco_filas["C:"][1].cget("text"), "95 % · 50 GB libres de 1000")
+        pintar([c])  # se desconectó uno
+        self.assertEqual(list(vista._disco_filas), ["C:"])
+        self.assertEqual(len(vista.discos.winfo_children()), 1)
 
     def test_friendly_names(self) -> None:
         self.assertEqual(info.nombre_aplicacion("brave.exe"), "Brave")

@@ -365,10 +365,14 @@ class MonitoresMixin:
             return
         self._start_direct_tool_action(herramienta, dict(argumentos), f"Vista de monitores: {texto}")
 
-    def _on_taskbar_misplaced(self, numero: int | None) -> None:
+    def _on_taskbar_misplaced(self, numero: int | None, intento: int = 0) -> None:
         """Una barra de tareas quedó fuera de su sitio: se arregla sola, sin preguntar."""
-        if self._closing or self.busy or self.recorder is not None or self._pending_plan_reply is not None:
-            logging.info("Barra de tareas mal, pero Jarvis está ocupado; se reintentará.")
+        if self._closing:
+            return
+        if self.busy or self.recorder is not None or self._pending_plan_reply is not None:
+            if intento < 20:  # hasta ~5 min: el vigilante no vuelve a avisar por un monitor ya visto
+                logging.info("Barra de tareas mal, pero Jarvis está ocupado; se reintentará en 15 s.")
+                self.root.after(15000, lambda: self._on_taskbar_misplaced(numero, intento + 1))
             return
         donde = f"del monitor {numero}" if numero else "de un monitor"
         self._start_direct_tool_action(

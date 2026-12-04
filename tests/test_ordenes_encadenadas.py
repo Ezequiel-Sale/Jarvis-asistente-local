@@ -76,5 +76,17 @@ class ChainedOrdersTests(unittest.TestCase):
         self.assertIsNone(_pasos("minimiza Discord"))  # una sola orden: no es una cadena
 
 
+class ChainedFocusAndPlaceTests(unittest.TestCase):
+    def test_luego_with_y_and_accented_pronouns(self) -> None:
+        """2026-12-03: iba a la IA («muévelo» con tilde y «… y colócalo» dentro de una parte)."""
+        self.assertEqual(_pasos("Pon jarvis al frente y luego muévelo a la izquierda del monitor 2 luego "
+                                "trae claude al frente y colocalo a la derecha del monitor 2"), [
+            ("window_control", {"app": "jarvis", "action": "window_focus"}),
+            ("arrange_windows", {"windows": [{"app": "jarvis", "position": "left"}], "monitor": 2}),
+            ("window_control", {"app": "claude", "action": "window_focus"}),
+            ("arrange_windows", {"windows": [{"app": "claude", "position": "right"}], "monitor": 2}),
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

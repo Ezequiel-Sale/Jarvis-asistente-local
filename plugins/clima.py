@@ -204,6 +204,19 @@ def formatear_clima(lugar: dict, datos: dict, dia: str, unidad: str = "°C") -> 
     )
 
 
+# Salida y puesta del sol de hoy en la ciudad guardada («HH:MM», «HH:MM»), para el arco de «Buenos días» del
+# inicio (2026-12-04). Se actualiza con cada consulta del clima de hoy; no cambia el texto que se lee.
+ultimo_sol: tuple[str, str] | None = None
+
+
+def horas_de_sol(datos: dict) -> tuple[str, str] | None:
+    try:
+        diario = datos["daily"]
+        return diario["sunrise"][0][-5:], diario["sunset"][0][-5:]
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
 def consultar_clima(city: str = "", day: str = "today") -> str:
     obtener = _preferencias.get("obtener")
     guardado = _lugar_guardado(obtener(PREFERENCIA_CIUDAD) if callable(obtener) else None)
@@ -228,7 +241,7 @@ def consultar_clima(city: str = "", day: str = "today") -> str:
             "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
             "weather_code,wind_speed_10m",
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,"
-            "precipitation_probability_max",
+            "precipitation_probability_max,sunrise,sunset",
             "timezone": "auto",
             "forecast_days": 2,
             "temperature_unit": "fahrenheit" if fahrenheit else "celsius",
@@ -236,7 +249,11 @@ def consultar_clima(city: str = "", day: str = "today") -> str:
         timeout=TIMEOUT_HTTP,
     )
     respuesta.raise_for_status()
-    texto = formatear_clima(lugar, respuesta.json(), day, "°F" if fahrenheit else "°C")
+    datos = respuesta.json()
+    texto = formatear_clima(lugar, datos, day, "°F" if fahrenheit else "°C")
+    if not city.strip():
+        global ultimo_sol
+        ultimo_sol = horas_de_sol(datos) or ultimo_sol
     if not city.strip() and day == "today":
         # El mismo dato que muestra el panel de inicio: al preguntar, el panel se actualiza también.
         try:

@@ -13,7 +13,9 @@ a = Analysis(
            # Sensores de temperatura (LibreHardwareMonitor, MPL 2.0) y sus dependencias.
            ('vendor/LibreHardwareMonitor', 'vendor/LibreHardwareMonitor'),
            ('vendor/PresentMon', 'vendor/PresentMon'),
-           ('vendor/adb', 'vendor/adb')]
+           ('vendor/adb', 'vendor/adb'),
+           # Fuentes del inicio (Space Grotesk, Inter, JetBrains Mono; OFL).
+           ('vendor/fonts', 'vendor/fonts')]
     + collect_data_files('openwakeword') + collect_data_files('pythonnet')
     + collect_data_files('clr_loader') + collect_data_files('mediapipe')
     # Documentos (jarvis_documentos): las plantillas XML de python-docx.

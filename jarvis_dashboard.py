@@ -25,9 +25,16 @@ _cache: dict[str, tuple[float, object]] = {}
 @dataclass
 class DatosPanel:
     clima: str | None = None
+    sol: tuple[str, str] | None = None  # («06:12», «20:01»): salida y puesta de hoy (2026-12-04)
     recordatorios: list[str] = field(default_factory=list)
     rutinas: list[str] = field(default_factory=list)
     sonando: str | None = None
+    # 2026-12-04 (inicio nuevo): lo mismo por partes, para la tarjeta «Sonando ahora».
+    sonando_titulo: str = ""
+    sonando_artista: str = ""
+    sonando_app: str = ""
+    reproduciendo: bool = False
+    volumen: int | None = None  # volumen del sistema (2026-12-04: en la tarjeta «Sonando ahora»)
     bateria: int | None = None
     auriculares: bool | None = None
     salud: jarvis_hardware.Temperaturas = field(default_factory=jarvis_hardware.Temperaturas)
@@ -133,6 +140,7 @@ def recolectar(ultima_salud: jarvis_hardware.Temperaturas | None = None) -> Dato
         from plugins import clima as plugin
 
         datos.clima = _cacheado("clima", CACHE_CLIMA, lambda: plugin.consultar_clima())
+        datos.sol = plugin.ultimo_sol
 
     def recordatorios() -> None:
         import jarvis_reminders
@@ -155,6 +163,13 @@ def recolectar(ultima_salud: jarvis_hardware.Temperaturas | None = None) -> Dato
             estado = "▶" if sesion.estado == "reproduciendo" else "⏸"
             artista = f" — {sesion.artista}" if sesion.artista else ""
             datos.sonando = f"{estado} {sesion.titulo}{artista} ({sesion.app})"
+            datos.sonando_titulo, datos.sonando_artista = sesion.titulo, sesion.artista or ""
+            datos.sonando_app, datos.reproduciendo = sesion.app or "", sesion.estado == "reproduciendo"
+
+    def volumen() -> None:
+        import jarvis_audio_devices
+
+        datos.volumen = jarvis_audio_devices.obtener_volumen_sistema()
 
     def bateria() -> None:
         from jarvis_headset import consultar_g533, porcentaje_bateria
@@ -177,7 +192,7 @@ def recolectar(ultima_salud: jarvis_hardware.Temperaturas | None = None) -> Dato
         datos.ollama_ok = True
 
     for nombre, funcion in (("clima", clima), ("recordatorios", recordatorios), ("rutinas", rutinas),
-                            ("sonando", sonando), ("batería", bateria), ("memoria", memoria_y_disco),
+                            ("sonando", sonando), ("volumen", volumen), ("batería", bateria), ("memoria", memoria_y_disco),
                             ("ollama", ollama)):
         intentar(nombre, funcion)
     datos.salud = ultima_salud if ultima_salud is not None else jarvis_hardware.sensores.leer()

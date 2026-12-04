@@ -343,6 +343,18 @@ class PausedPhraseTests(unittest.TestCase):
         host._run_continuous_command.assert_called_once_with("abre la carpeta de descargas")
 
 
+class CamarasNoSonRuidoTests(unittest.TestCase):
+    """2026-12-04: «amara» (de Amara.org) atrapaba «cámaras» y la orden se tiraba como ruido."""
+
+    def test_camera_orders_pass_and_amara_is_still_noise(self) -> None:
+        from jarvis_commands import frase_continua
+
+        self.assertEqual(frase_continua("Quiero ver las cámaras.", False, 0.4), ("orden", "Quiero ver las cámaras"))
+        self.assertEqual(frase_continua("Mostrame la cámara 91", False, 0.5)[0], "orden")
+        self.assertIsNone(frase_continua("Subtítulos por la comunidad de Amara.org", False, 1.0))
+        self.assertIsNone(frase_continua("Amara.org", False, 0.5))
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -1048,8 +1048,20 @@ def revisar_barras() -> tuple[bool, int | None]:
     return monitor_de_barra_mal(barras_de_tareas(), monitores)
 
 
+def numeros_monitores() -> set[int]:
+    """Los números (fijos) de los monitores activos ahora."""
+    import jarvis_vision
+
+    return {m.numero for m in jarvis_vision.listar_monitores()}
+
+
 class VigilanteBarras:
     """Hilo que revisa cada ``intervalo`` s si alguna barra de tareas quedó mal.
+
+    2026-12-03: cuando la tele se enciende, Windows dibuja mal el contenido de su barra pero la ventana de
+    la barra queda en su lugar, así que la revisión de posición nunca saltaba (el usuario siempre tenía que
+    decir «arreglá el escalado»). Ahora, si se pasa ``monitores``, también avisa cuando aparece un monitor
+    nuevo y sigue ahí en la revisión siguiente (``taskbar_misplaced`` con su número).
 
     Solo avisa (evento ``taskbar_misplaced``) si la barra sigue mal en dos
     revisiones seguidas —durante un cambio de monitores es normal un instante—
@@ -1066,6 +1078,7 @@ class VigilanteBarras:
         pausa: float = 120.0,
         revisar: Callable[[], tuple[bool, int | None]] = revisar_barras,
         reloj: Callable[[], float] | None = None,
+        monitores: Callable[[], set[int]] | None = None,
     ) -> None:
         import threading
         import time
@@ -1080,6 +1093,9 @@ class VigilanteBarras:
         self._despertar = threading.Event()
         self._sospecha = False
         self._ultimo_aviso = -float("inf")
+        self._monitores = monitores
+        self._conocidos: set[int] | None = None
+        self._nuevo: int | None = None  # monitor recién aparecido, a confirmar en la próxima revisión
         self._hilo = threading.Thread(target=self._bucle, name="JarvisBarrasTareas", daemon=True)
 
     def start(self) -> None:
@@ -1092,9 +1108,34 @@ class VigilanteBarras:
     def despertar(self) -> None:
         self._despertar.set()
 
+    def _monitor_nuevo(self) -> int | None:
+        """El número de un monitor que apareció y sigue ahí una revisión después (o None)."""
+        if self._monitores is None:
+            return None
+        try:
+            actuales = set(self._monitores())
+        except Exception:
+            logging.debug("No se pudieron leer los monitores activos.", exc_info=True)
+            return None
+        anteriores, self._conocidos = self._conocidos, actuales
+        confirmado = self._nuevo if self._nuevo in actuales else None
+        self._nuevo = None
+        if anteriores is not None and (nuevos := actuales - anteriores):
+            self._nuevo = max(nuevos)  # se confirma en la próxima revisión
+        return confirmado
+
     def revisar_una_vez(self) -> None:
         if not self._activo():
             self._sospecha = False
+            self._nuevo = None
+            self._conocidos = None
+            return
+        nuevo = self._monitor_nuevo()
+        if nuevo is not None:
+            self._ultimo_aviso = self._reloj()
+            self._sospecha = False
+            logging.info("Se encendió el monitor %s: se reajusta su escalado por la barra de tareas.", nuevo)
+            self._eventos.put(("taskbar_misplaced", nuevo))
             return
         try:
             mal, numero = self._revisar()

@@ -35,6 +35,18 @@ class _TestHost:
     def _tool_fix_jarvis_scaling(self) -> str:
         return "reescalado"
 
+    def _tool_show_cameras(self, camera=None) -> str:
+        return "camaras"
+
+    def _tool_camera_light(self, on, camera=None) -> str:
+        return "luz"
+
+    def _tool_camera_siren(self, camera=None, seconds=10) -> str:
+        return "sirena"
+
+    def _tool_camera_snapshot(self, camera=None) -> str:
+        return "foto"
+
     def _tool_set_jarvis_audio(self, enabled: bool) -> str:
         return self._record(("audio", enabled), "audio set")
 
@@ -149,7 +161,7 @@ class ToolRegistryTests(unittest.TestCase):
 
     def test_registered_tools_export_ollama_schemas_without_handlers(self) -> None:
         tools = self.registry.ollama_tools()
-        self.assertEqual(len(tools), 100)
+        self.assertEqual(len(tools), 104)
         self.assertTrue(all(tool["type"] == "function" for tool in tools))
         self.assertEqual(
             {tool["function"]["name"] for tool in tools},
@@ -228,6 +240,10 @@ class ToolRegistryTests(unittest.TestCase):
                 "pause_listening",
                 "resume_listening",
                 "fix_jarvis_scaling",
+                "show_cameras",
+                "camera_light",
+                "camera_siren",
+                "camera_snapshot",
                 "window_control",
                 "open_app",
                 "browser_history",

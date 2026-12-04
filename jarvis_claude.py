@@ -58,6 +58,17 @@ def proyecto_por_defecto() -> Path:
     return candidata if candidata.is_dir() else Path.cwd()
 
 
+# Variables que la CLI hereda si Jarvis se abrió desde otra sesión de Claude Code (al instalar una versión
+# nueva, Jarvis se reinicia desde ahí) y que cambian a qué servidor o con qué credenciales se conecta.
+_HEREDADAS = ("CLAUDE", "ANTHROPIC_", "USE_LOCAL_OAUTH", "USE_STAGING_OAUTH")
+
+
+def entorno_limpio(entorno) -> dict[str, str]:
+    """El entorno de Jarvis sin las marcas de otra sesión de Claude Code (2026-12-04: con la sesión recién
+    iniciada en la terminal, desde Jarvis seguía diciendo que había vencido)."""
+    return {clave: valor for clave, valor in entorno.items() if not clave.upper().startswith(_HEREDADAS)}
+
+
 def comando(ejecutable: str, sesion: str | None) -> list[str]:
     partes = [ejecutable, "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
               "--allowedTools", *PERMITIDAS, "--disallowedTools", *PROHIBIDAS,
@@ -113,6 +124,21 @@ def interpretar(linea: str) -> dict | None:
                 "sesion": dato.get("session_id"), "costo": dato.get("total_cost_usd"),
                 "segundos": round((dato.get("duration_ms") or 0) / 1000)}
     return None
+
+
+_SIN_SESION = re.compile(
+    r"oauth|authenticat|not logged in|please run /login|issue with the selected model|"
+    r"may not have access to it", re.I)
+AVISO_SIN_SESION = ("La sesión de Claude Code en esta PC venció, así que no puede trabajar. Abrí una terminal, "
+                    "escribí «claude» y después «/login» para volver a entrar; después probá de nuevo.")
+
+
+def explicar_error(texto: str) -> str:
+    """Los errores de la CLI que no se entienden, en castellano. 2026-12-04: con la sesión OAuth vencida la
+    CLI decía «There's an issue with the selected model (claude-opus-5-5)…», que hacía pensar en el modelo."""
+    if _SIN_SESION.search(texto or ""):
+        return AVISO_SIN_SESION
+    return texto
 
 
 def resumen_hablado(texto: str, maximo: int = 220) -> str:
@@ -192,9 +218,7 @@ class PuenteClaude:
         final: dict | None = None
         textos: list[str] = []
         try:
-            # Sin las marcas de «estoy dentro de otra sesión de Claude Code» (si Jarvis se abrió desde una).
-            entorno = {clave: valor for clave, valor in os.environ.items()
-                       if clave != "CLAUDECODE" and not clave.startswith("CLAUDE_CODE_")}
+            entorno = entorno_limpio(os.environ)
             entorno["PYTHONIOENCODING"] = "utf-8"
             self._proceso = proceso = self._ejecutar(
                 comando(ejecutable, self.sesion()), cwd=str(self.proyecto()), stdin=subprocess.PIPE,
@@ -235,9 +259,15 @@ class PuenteClaude:
             self.events.put(("claude_reply", "Detuve a Claude Code: lo que ya editó queda como está.", True))
         elif final is None:
             detalle = error_salida.splitlines()[-1] if error_salida else "terminó sin respuesta"
-            self.events.put(("claude_reply", f"Claude Code no respondió ({detalle}).", True))
+            logging.warning("Claude Code terminó sin resultado: %s", error_salida[-300:] or "(sin salida de error)")
+            self.events.put(("claude_reply", explicar_error(f"Claude Code no respondió ({detalle})."), True))
         else:
             texto = final["texto"] or "\n\n".join(textos) or "(sin texto)"
+            if final["error"]:
+                # El error tal cual, para poder diagnosticarlo (el usuario ve la explicación en castellano).
+                logging.warning("Claude Code devolvió un error: %s%s", texto[:300],
+                                f" | stderr: {error_salida[-300:]}" if error_salida else "")
+                texto = explicar_error(texto)
             logging.info("Claude Code respondió en %s s%s.", segundos,
                          f" (USD {final['costo']:.2f})" if isinstance(final.get("costo"), (int, float)) else "")
             self.events.put(("claude_reply", texto, final["error"]))

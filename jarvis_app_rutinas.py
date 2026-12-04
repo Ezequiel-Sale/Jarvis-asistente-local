@@ -187,6 +187,16 @@ class RutinasMixin:
             return None
         import re
 
+        # 2026-12-03: «… luego trae Claude al frente y colócalo a la derecha del monitor 2»: una
+        # parte que no es una orden sola se parte también por «y» (el pronombre se resuelve abajo).
+        expandidas: list[str] = []
+        for parte in partes:
+            if self._direct_tool_for(parte) is None and jarvis_routines.buscar_rutina_por_frase(parte) is None:
+                expandidas.extend(dividir_por_y(parte) or [parte])
+            else:
+                expandidas.append(parte)
+        partes = expandidas
+
         pasos: list[jarvis_routines.RoutineStep] = []
         for parte in partes:
             rutina = jarvis_routines.buscar_rutina_por_frase(parte)
@@ -196,6 +206,9 @@ class RutinasMixin:
             orden = None
             verbo, _, resto = parte.partition(" ")
             sin_pronombre = re.sub(r"(?<=\w{3})(?:la|lo|le|las|los)$", "", verbo)
+            # «muévelo» → «mueve», «colócalo» → «coloca»: sin el pronombre la tilde sobra.
+            sin_pronombre = sin_pronombre.translate(str.maketrans("áéíóúÁÉÍÓÚ", "aeiouAEIOU")) \
+                if sin_pronombre != verbo else verbo
             if pasos and sin_pronombre != verbo:
                 # «… ponla en HDMI 1», «… pausala», «… muévelo al monitor 2»: el pronombre es lo de
                 # la parte anterior (la tele o el programa), antes que la misma orden para la PC.

@@ -66,6 +66,7 @@ class JarvisUIMixin:
 
             header = tk.Frame(content, bg=BG, padx=28, pady=16)
             header.grid(row=0, column=0, sticky="ew")
+            self._cabecera_pagina = header
             header.grid_columnconfigure(1, weight=1)
             self.page_title = tk.Label(
                 header, text="CHAT", bg=BG, fg=CYAN, font=("Segoe UI", 17, "bold"),
@@ -90,14 +91,15 @@ class JarvisUIMixin:
             self.commands_button = self._ui_button(self.header_actions, "?  COMANDOS", self._show_commands_help,
                                                    fg=MUTED)
             self.commands_button.pack(side="right", padx=(8, 0))
-            tk.Frame(content, bg=BORDER, height=1).grid(row=1, column=0, sticky="ew", padx=28)
+            self._linea_cabecera = tk.Frame(content, bg=BORDER, height=1)
+            self._linea_cabecera.grid(row=1, column=0, sticky="ew", padx=28)
 
             pages = tk.Frame(content, bg=BG)
             pages.grid(row=2, column=0, sticky="nsew")
             pages.grid_rowconfigure(0, weight=1)
             pages.grid_columnconfigure(0, weight=1)
             self._pages: dict[str, tk.Frame] = {}
-            for nombre in ("inicio", "chat", "rutinas", "juegos", "tele", "claude", *VISTAS, "ajustes"):
+            for nombre in ("inicio", "chat", "rutinas", "juegos", "tele", "camaras", "claude", *VISTAS, "ajustes"):
                 pagina = tk.Frame(pages, bg=BG)
                 pagina.grid(row=0, column=0, sticky="nsew")
                 self._pages[nombre] = pagina
@@ -107,6 +109,7 @@ class JarvisUIMixin:
             self._build_games_page(self._pages["juegos"])
             self._build_tv_page(self._pages["tele"])
             self._build_claude_page(self._pages["claude"])
+            self._build_cameras_page(self._pages["camaras"])
             self._build_vistas(self._pages)  # sistema, programas, mensajes y tareas (jarvis_ui_vistas)
             self._current_page = ""
             self._show_page("inicio")  # el panel de inicio es la primera página
@@ -225,7 +228,8 @@ class JarvisUIMixin:
             contenedor.grid(row=0, column=0, sticky="ns")
             contenedor.grid_propagate(False)
             contenedor.pack_propagate(False)
-            tk.Frame(self.root, bg=BORDER, width=1).grid(row=0, column=0, sticky="nse")
+            self._sidebar_borde = tk.Frame(self.root, bg=BORDER, width=1)
+            self._sidebar_borde.grid(row=0, column=0, sticky="nse")
             lienzo = tk.Canvas(contenedor, bg=PANEL, highlightthickness=0, bd=0)
             barra = ttk.Scrollbar(contenedor, orient="vertical", command=lienzo.yview,
                                   style="Jarvis.Vertical.TScrollbar")
@@ -295,7 +299,8 @@ class JarvisUIMixin:
             self._nav_buttons: dict[str, tk.Button] = {}
             self._nav_textos: dict[str, str] = {}  # con su símbolo; el tema «Nébula» usa íconos de línea
             for nombre, texto in (("inicio", "⌂   INICIO"), ("chat", "▤   CHAT"), ("rutinas", "⏱   RUTINAS"),
-                                  ("juegos", "🎮   JUEGOS"), ("tele", "📺   TELE"), ("claude", "✳   CLAUDE"),
+                                  ("juegos", "🎮   JUEGOS"), ("tele", "📺   TELE"),
+                                  ("camaras", "◉   CÁMARAS"), ("claude", "✳   CLAUDE"),
                                   *BOTONES_VISTAS,
                                   ("ajustes", "⚙   AJUSTES")):
                 self._nav_textos[nombre] = texto
@@ -605,7 +610,8 @@ class JarvisUIMixin:
             return f"Listo: reajusté a Jarvis al monitor donde está (escala {round(dpi / 96 * 100)} %)."
 
         _PAGE_TITLES = {"inicio": "INICIO", "chat": "CHAT", "rutinas": "RUTINAS Y AUTOMATIZACIONES",
-                        "juegos": "JUEGOS", "tele": "TELEVISOR", "claude": "CLAUDE CODE", "ajustes": "AJUSTES",
+                        "juegos": "JUEGOS", "tele": "TELEVISOR", "camaras": "CÁMARAS",
+                        "claude": "CLAUDE CODE", "ajustes": "AJUSTES",
                         **TITULOS_VISTAS}
 
         def _navigate_by_voice(self, seccion: str, command: str) -> None:
@@ -654,6 +660,22 @@ class JarvisUIMixin:
             self.root.grid_columnconfigure(1, weight=1, minsize=0)
             self.root.grid_rowconfigure(0, weight=1, minsize=0)
 
+        SIN_BARRA = ("inicio",)            # tiene su propio dock (2026-12-04)
+        SIN_CABECERA = ("inicio", "claude")  # tienen su propia cabecera (2026-12-04)
+
+        def _mostrar_marco(self, nombre: str) -> None:
+            """Barra lateral y cabecera de la sección, salvo en las que tienen las suyas."""
+            for clave, lista in (("_sidebar_contenedor", self.SIN_BARRA), ("_sidebar_borde", self.SIN_BARRA),
+                                 ("_cabecera_pagina", self.SIN_CABECERA), ("_linea_cabecera", self.SIN_CABECERA)):
+                widget = self.__dict__.get(clave)
+                visible = nombre not in lista
+                if widget is None:
+                    continue
+                if visible and not widget.winfo_ismapped():
+                    widget.grid()
+                elif not visible:
+                    widget.grid_remove()
+
         def _show_page(self, nombre: str) -> None:
             if nombre not in self._pages:
                 return
@@ -661,11 +683,13 @@ class JarvisUIMixin:
             # ocultas se sacan de la grilla. Con tkraise seguían ocupando la celda y TODAS se reacomodaban
             # con cada píxel del arrastre (380 ms por paso medidos); la que se muestra recibe su tamaño al
             # volver.
+            anterior = self.__dict__.get("_current_page", "")
             for otra, pagina in self._pages.items():
                 if otra != nombre:
                     pagina.grid_remove()
             self._pages[nombre].grid()
             self._pages[nombre].tkraise()
+            self._mostrar_marco(nombre)
             self._current_page = nombre
             cambia = getattr(self, "_current_page", "") != nombre
             self.page_title.configure(text=self._PAGE_TITLES[nombre], fg=CYAN)
@@ -696,6 +720,9 @@ class JarvisUIMixin:
             if nombre == "juegos" and getattr(self, "_games", None) is None:
                 self._load_games_page()
             self._rehacer_pagina(nombre)  # si cambió la escala mientras no se veía (2026-12-03)
+            al_cambiar = getattr(self, "_camaras_al_cambiar_pagina", None)
+            if callable(al_cambiar):
+                al_cambiar(anterior, nombre)  # el video de las cámaras corre solo con la sección a la vista
             if nombre in VISTAS:
                 self._cargar_vista(nombre)
 
@@ -1210,14 +1237,6 @@ class JarvisUIMixin:
 
         # --- Panel de inicio ------------------------------------------------------
 
-        def _home_card(self, parent: tk.Misc, titulo: str) -> tk.Frame:
-            marco = tk.Frame(parent, bg=PANEL, padx=18, pady=14, highlightthickness=1, highlightbackground=BORDER)
-            tk.Label(marco, text=titulo, bg=PANEL, fg=MUTED, font=("Consolas", 9, "bold")).pack(anchor="w")
-            cuerpo = tk.Frame(marco, bg=PANEL)
-            cuerpo.pack(fill="both", expand=True, pady=(8, 0))
-            marco.jarvis_cuerpo = cuerpo
-            return marco
-
         # --- Juegos que reconoce Jarvis --------------------------------------------------------
 
         def _build_games_page(self, page: tk.Frame) -> None:
@@ -1280,233 +1299,21 @@ class JarvisUIMixin:
             self._start_direct_tool_action("launch_game", {"name": nombre}, f"abre {nombre}")
 
         def _build_home_page(self, page: tk.Frame) -> None:
-            import jarvis_dashboard
+            """Inicio «Puente de mando» (2026-12-04, diseño elegido por el usuario): ``jarvis_ui_inicio``."""
+            import jarvis_ui_inicio
 
-            lienzo = tk.Canvas(page, bg=BG, highlightthickness=0, bd=0)
-            lienzo.pack(fill="both", expand=True)
-            cuerpo = tk.Frame(lienzo, bg=BG, padx=28, pady=18)
-            ventana = lienzo.create_window((0, 0), window=cuerpo, anchor="nw")
-            cuerpo.bind("<Configure>", lambda _e: lienzo.configure(scrollregion=lienzo.bbox("all")))
-            lienzo.bind("<Configure>", lambda e: lienzo.itemconfigure(ventana, width=e.width))
-            cuerpo.jarvis_scroll = lienzo
-            cuerpo.grid_columnconfigure((0, 1), weight=1, uniform="inicio")
-            self._home_layout = None  # «ancho» o «angosto»: se reacomoda al cambiar el tamaño
-
-            # Encabezado: hora, fecha, saludo, clima y accesos rápidos.
-            hero = tk.Frame(cuerpo, bg=PANEL, padx=22, pady=18, highlightthickness=1, highlightbackground=BORDER)
-            hero.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 12))
-            hero.grid_columnconfigure(1, weight=1)
-            izquierda = tk.Frame(hero, bg=PANEL)
-            izquierda.grid(row=0, column=0, sticky="nw")
-            self.home_greet = tk.Label(izquierda, text="", bg=PANEL, fg=MUTED, font=("Segoe UI", 11))
-            self.home_greet.pack(anchor="w")
-            self.home_clock = tk.Label(izquierda, text="--:--", bg=PANEL, fg=CYAN, font=("Segoe UI", 40, "bold"))
-            self.home_clock.pack(anchor="w")
-            self.home_date = tk.Label(izquierda, text="", bg=PANEL, fg=TEXT, font=("Segoe UI", 12))
-            self.home_date.pack(anchor="w")
-            derecha = tk.Frame(hero, bg=PANEL)
-            derecha.grid(row=0, column=1, sticky="nsew", padx=(28, 0))
-            self._home_hero = (izquierda, derecha)
-            tk.Label(derecha, text="CLIMA", bg=PANEL, fg=MUTED, font=("Consolas", 9, "bold")).pack(anchor="w")
-            self.home_weather = tk.Label(derecha, text="Consultando…", bg=PANEL, fg=TEXT, font=("Segoe UI", 10),
-                                         justify="left", anchor="w", wraplength=300)
-            self.home_weather.pack(anchor="w", fill="x", pady=(4, 10))
-            accesos = tk.Frame(derecha, bg=PANEL)
-            accesos.pack(anchor="w")
-            for texto, comando in (("🎙  HABLAR", self._on_orb_click), ("🧹  LIBERAR ESPACIO",
-                                   lambda: self._start_cleanup("Panel de inicio: liberar espacio", None)),
-                                   ("▣  MODO COMPACTO", self._enter_compact_mode)):
-                self._ui_button(accesos, texto, comando).pack(side="left", padx=(0, 8))
-
-            # Salud del equipo.
-            salud = self._home_card(cuerpo, "SALUD DEL EQUIPO")
-            salud.grid(row=1, column=0, sticky="nsew", padx=(0, 6), pady=(0, 12))
-            self._home_bars = {}
-            for clave, nombre in (("gpu", "GPU"), ("gpu_hot", "GPU punto caliente"), ("gpu_load", "Carga GPU"),
-                                  ("gpu_mem", "Memoria GPU"), ("cpu", "CPU"), ("cpu_load", "Carga CPU"), ("ram", "Memoria RAM")):
-                self._home_bars[clave] = self._home_bar_row(salud.jarvis_cuerpo, nombre)
-            # Una barra por disco instalado; se rehacen si cambian (p. ej. al conectar uno).
-            self._home_disks = tk.Frame(salud.jarvis_cuerpo, bg=PANEL)
-            self._home_disks.pack(fill="x")
-            self._home_disk_keys: list[str] | None = None
-            self.home_health_note = tk.Label(salud.jarvis_cuerpo, text="", bg=PANEL, fg=MUTED,
-                                             font=("Segoe UI", 8), justify="left", wraplength=260)
-            self.home_health_note.pack(anchor="w", fill="x", pady=(6, 0))
-
-            proximo = self._home_card(cuerpo, "PRÓXIMO")
-            proximo.grid(row=1, column=1, sticky="nsew", padx=(6, 0), pady=(0, 12))
-            self.home_upcoming = tk.Label(proximo.jarvis_cuerpo, text="…", bg=PANEL, fg=TEXT, font=("Segoe UI", 10),
-                                          justify="left", anchor="nw", wraplength=260)
-            self.home_upcoming.pack(anchor="w", fill="x")
-
-            sonando = self._home_card(cuerpo, "SONANDO AHORA · AURICULARES")
-            sonando.grid(row=2, column=0, sticky="nsew", padx=(0, 6))
-            self.home_media = tk.Label(sonando.jarvis_cuerpo, text="…", bg=PANEL, fg=TEXT, font=("Segoe UI", 10),
-                                       justify="left", anchor="w", wraplength=260)
-            self.home_media.pack(anchor="w", fill="x")
-            self.home_battery = tk.Label(sonando.jarvis_cuerpo, text="", bg=PANEL, fg=MUTED, font=("Segoe UI", 10),
-                                         anchor="w")
-            self.home_battery.pack(anchor="w", pady=(8, 0))
-
-            servicios = self._home_card(cuerpo, "SERVICIOS")
-            servicios.grid(row=2, column=1, sticky="nsew", padx=(6, 0))
-            self.home_services = tk.Label(servicios.jarvis_cuerpo, text="…", bg=PANEL, fg=TEXT,
-                                          font=("Consolas", 9), justify="left", anchor="w")
-            self.home_services.pack(anchor="w", fill="x")
-            self._home_cards = (salud, proximo, sonando, servicios)
-            # Los textos se cortan al ancho real de su tarjeta (antes, a un ancho fijo que no entraba).
-            for etiqueta in (self.home_weather, self.home_upcoming, self.home_media, self.home_health_note):
-                etiqueta.bind("<Configure>", lambda e, l=etiqueta: l.configure(wraplength=max(120, e.width - 4)))
-            cuerpo.bind("<Configure>", lambda e: self._layout_home(e.width), add="+")
-            self._saludo = jarvis_dashboard.saludo
-            self._tick_home_clock()
-
-        HOME_ANCHO_DOS_COLUMNAS = 760  # px de la página: menos que eso, una tarjeta debajo de la otra
-
-        def _layout_home(self, ancho: int) -> None:
-            """Dos columnas de tarjetas (y el clima al lado de la hora) si entran; si no, una sola."""
-            modo = "ancho" if ancho >= self.HOME_ANCHO_DOS_COLUMNAS else "angosto"
-            if modo == self._home_layout:
-                return
-            self._home_layout = modo
-            salud, proximo, sonando, servicios = self._home_cards
-            _izquierda, derecha = self._home_hero
-            if modo == "ancho":
-                derecha.grid_configure(row=0, column=1, padx=(28, 0), pady=0)
-                for tarjeta, (fila, columna) in zip(self._home_cards, ((1, 0), (1, 1), (2, 0), (2, 1))):
-                    tarjeta.grid_configure(row=fila, column=columna, columnspan=1,
-                                           padx=(0, 6) if columna == 0 else (6, 0))
-            else:
-                derecha.grid_configure(row=1, column=0, padx=0, pady=(14, 0))
-                for fila, tarjeta in enumerate(self._home_cards, start=1):
-                    tarjeta.grid_configure(row=fila, column=0, columnspan=2, padx=0)
-            for tarjeta in self._home_cards:
-                tarjeta.grid_configure(pady=(0, 12))
-
-        def _tick_home_clock(self) -> None:
-            from datetime import datetime
-
-            reloj = getattr(self, "home_clock", None)
-            if reloj is None or not reloj.winfo_exists():
-                return
-            ahora = datetime.now()
-            dias = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
-            meses = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
-                     "septiembre", "octubre", "noviembre", "diciembre")
-            reloj.configure(text=ahora.strftime("%H:%M"))
-            self.home_date.configure(text=f"{dias[ahora.weekday()].capitalize()} {ahora.day} de "
-                                          f"{meses[ahora.month - 1]} de {ahora.year}")
-            self.home_greet.configure(text=self._saludo(ahora.hour))
-            reloj.after(1000, self._tick_home_clock)
-
-        def _home_bar_row(self, padre: tk.Frame, nombre: str) -> tuple:
-            """Nombre a la izquierda y valor a la derecha; debajo, la barra a todo el ancho (así el
-            valor se ve aunque la ventana sea angosta)."""
-            fila = tk.Frame(padre, bg=PANEL)
-            fila.pack(fill="x", pady=(2, 5))
-            arriba = tk.Frame(fila, bg=PANEL)
-            arriba.pack(fill="x")
-            tk.Label(arriba, text=nombre, bg=PANEL, fg=TEXT, font=("Segoe UI", 9), anchor="w").pack(side="left")
-            valor = tk.Label(arriba, text="…", bg=PANEL, fg=MUTED, font=("Consolas", 9), anchor="e")
-            valor.pack(side="right")
-            barra = tk.Canvas(fila, height=6, bg=PANEL_LIGHT, highlightthickness=0, bd=0)
-            barra.pack(fill="x", pady=(3, 0))
-            barra.jarvis_barra = (None, CYAN)
-            barra.bind("<Configure>", lambda _e: self._draw_home_bar(barra))
-            return barra, valor
-
-        def _draw_home_bar(self, barra: tk.Canvas) -> None:
-            fraccion, color = barra.jarvis_barra
-            barra.delete("all")
-            if fraccion is not None:
-                ancho = max(0.0, min(1.0, fraccion)) * max(1, barra.winfo_width())
-                barra.create_rectangle(0, 0, ancho, 6, fill=color, outline="")
-
-        def _render_home_disks(self, discos) -> None:
-            claves = [d.unidad for d in discos]
-            if claves != self._home_disk_keys:
-                for fila in self._home_disks.winfo_children():
-                    fila.destroy()
-                for clave in [c for c in self._home_bars if c.startswith("disco:")]:
-                    del self._home_bars[clave]
-                for disco in discos:
-                    self._home_bars["disco:" + disco.unidad] = self._home_bar_row(self._home_disks,
-                                                                                  "Disco " + disco.titulo)
-                self._home_disk_keys = claves
-            for disco in discos:
-                pct = disco.usado_pct
-                self._set_home_bar("disco:" + disco.unidad, pct / 100,
-                                   f"{pct:.0f} % · {disco.libre / 1024**3:.0f} GB libres de "
-                                   f"{disco.total / 1024**3:.0f}", alerta=pct >= 90)
-
-        def _set_home_bar(self, clave: str, fraccion: float | None, texto: str, alerta: bool = False) -> None:
-            barra, valor = self._home_bars[clave]
-            barra.jarvis_barra = (fraccion, ERROR if alerta else CYAN)
-            self._draw_home_bar(barra)
-            valor.configure(text=texto, fg=ERROR if alerta else (TEXT if fraccion is not None else MUTED))
+            jarvis_ui_inicio.construir(self, page)
 
         def _render_home(self, datos) -> None:
-            import jarvis_hardware as hw
+            vista = self.__dict__.get("_vista_inicio")
+            if vista is not None:
+                vista.pintar(datos)
 
-            if not hasattr(self, "home_weather") or not self.home_weather.winfo_exists():
-                return
-            self.home_weather.configure(text=datos.clima or "Sin datos del clima (¿sin internet o sin ciudad? "
-                                                            "Dime «mi ciudad es …»).")
-            s = datos.salud
+        def _build_cameras_page(self, page: tk.Frame) -> None:
+            """Cámaras de seguridad (SENTINEL, 2026-12-03), en ``jarvis_ui_camaras.construir``."""
+            import jarvis_ui_camaras
 
-            def temp(clave, valor, limite):
-                if valor is None:
-                    self._set_home_bar(clave, None, "sin dato")
-                else:
-                    self._set_home_bar(clave, valor / 110, f"{valor:.0f} °C", alerta=valor >= limite)
-
-            temp("gpu", s.gpu, hw.LIMITE_GPU)
-            temp("gpu_hot", s.gpu_punto_caliente, hw.LIMITE_GPU_PUNTO_CALIENTE)
-            temp("cpu", s.cpu, hw.LIMITE_CPU)
-            for clave, valor in (("gpu_load", s.gpu_carga), ("cpu_load", s.cpu_carga)):
-                if valor is None:
-                    self._set_home_bar(clave, None, "sin dato")
-                else:
-                    self._set_home_bar(clave, valor / 100, f"{valor:.0f} %")
-            vram = hw.vram_pct(s)
-            if vram is None:
-                self._set_home_bar("gpu_mem", None, "sin dato")
-            else:
-                self._set_home_bar("gpu_mem", vram / 100, f"{vram:.0f} % · {s.gpu_mem_usada / 1024:.1f}/"
-                                   f"{s.gpu_mem_total / 1024:.0f} GB", alerta=vram >= 95)
-            self._set_home_bar("ram", datos.ram_pct / 100, f"{datos.ram_pct:.0f} % · {datos.ram_texto}",
-                               alerta=datos.ram_pct >= 90)
-            self._render_home_disks(datos.discos)
-            nota = []
-            if s.cpu is None and s.cpu_nombre:
-                nota.append("La temperatura de la CPU necesita el driver PawnIO (pawnio.eu).")
-            if hw.sensores.error:
-                nota.append("Sensores no disponibles: " + hw.sensores.error)
-            self.home_health_note.configure(text="\n".join(nota))
-            lineas = []
-            if datos.recordatorios:
-                lineas += ["⏰  " + r for r in datos.recordatorios]
-            if datos.rutinas:
-                lineas += ["⏱  " + r for r in datos.rutinas]
-            self.home_upcoming.configure(text="\n".join(lineas) or "Nada programado. Prueba «recuérdame en 20 "
-                                                                   "minutos…» o crea una rutina.")
-            self.home_media.configure(text=datos.sonando or "No suena nada.")
-            if datos.auriculares is None:
-                self.home_battery.configure(text="🎧  G533: no detectado")
-            elif not datos.auriculares:
-                self.home_battery.configure(text="🎧  G533: apagado")
-            else:
-                carga = f"{datos.bateria} %" if datos.bateria is not None else "sin dato"
-                self.home_battery.configure(text=f"🎧  G533: batería {carga}",
-                                            fg=ERROR if datos.bateria is not None and datos.bateria <= 15 else MUTED)
-            modelos = ", ".join(datos.modelos_cargados) if datos.modelos_cargados else "ninguno cargado"
-            voz = getattr(self, "_voice_services_ready", None)
-            self.home_services.configure(text=(
-                f"Ollama     {'en línea' if datos.ollama_ok else 'sin conexión'}\n"
-                f"Modelos    {modelos}\n"
-                f"Voz        {'lista' if voz else ('iniciando…' if voz is None else 'sin conexión')}\n"
-                f"Sensores   {'LibreHardwareMonitor' if not hw.sensores.error else 'no disponibles'}"
-            ))
+            jarvis_ui_camaras.construir(self, page)
 
         def _build_claude_page(self, page: tk.Frame) -> None:
             """Claude Code a través de Jarvis (2026-12-02), en ``jarvis_ui_claude.construir``."""
@@ -2740,4 +2547,10 @@ class JarvisUIMixin:
 
         def _set_status(self, message: str, color: str) -> None:
             self.status.configure(text=f"●  {message}", fg=color)
+            pastilla = self.__dict__.get("home_status")
+            if pastilla is not None:
+                try:
+                    pastilla.configure(text=f"●  {message}", fg=color)
+                except tk.TclError:
+                    pass
             self._update_orb_mode()

@@ -157,5 +157,26 @@ class MixinTests(unittest.TestCase):
         host._announce.assert_not_called()
 
 
+
+class ErrorSesionTests(unittest.TestCase):
+    def test_expired_login_is_explained_in_spanish(self) -> None:
+        import jarvis_claude
+
+        for texto in ("There's an issue with the selected model (claude-opus-5-5). It may not exist or you may not "
+                      "have access to it. Run --model to pick a different model.",
+                      "Failed to authenticate: OAuth session expired and could not be refreshed"):
+            self.assertEqual(jarvis_claude.explicar_error(texto), jarvis_claude.AVISO_SIN_SESION)
+        self.assertEqual(jarvis_claude.explicar_error("Otro error"), "Otro error")
+
+
+class EntornoTests(unittest.TestCase):
+    def test_inherited_claude_session_variables_are_dropped(self) -> None:
+        import jarvis_claude
+
+        limpio = jarvis_claude.entorno_limpio({
+            "PATH": "x", "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s", "CLAUDE_EFFORT": "low",
+            "ANTHROPIC_BASE_URL": "https://proxy", "USE_LOCAL_OAUTH": "1", "USERPROFILE": "u"})
+        self.assertEqual(limpio, {"PATH": "x", "USERPROFILE": "u"})
+
 if __name__ == "__main__":
     unittest.main()

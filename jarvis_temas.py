@@ -22,6 +22,7 @@ PAGINA = "pagina"
 WHATSAPP = "whatsapp"
 CORREO = "correo"
 SISTEMA = "sistema"
+CAMARAS = "camaras"
 
 # Medido 2026-11-19 (bonsai-2:27b): ocultar las de tele, GPU, monitores y rutinas empeoró casos ajenos
 # («Abrí una pestaña nueva y andá a github.com»: 3/3 bien con todas, 0/3 sin ellas). Por eso solo se
@@ -80,6 +81,12 @@ TEMAS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
         frozenset({"screenshot", "screen_record", "service_status", "service_control", "process_control"}),
         re.compile(r"\b(?:captur\w*|screenshot|pantallazo|grab\w*|servicios?|procesos?|colgad\w*|"
                    r"responde\w*|prioridad|forz\w*|mata\w*)\b"),
+    ),
+    # 2026-12-03 (SENTINEL): las de las cámaras de seguridad, solo si se habla de cámaras.
+    CAMARAS: (
+        frozenset({"show_cameras", "camera_light", "camera_siren", "camera_snapshot"}),
+        re.compile(r"\b(?:camaras?|sirena|seguridad|vigil\w*|patio|vereda|porton|garage|garaje|"
+                   r"quien\s+(?:esta|hay|anda)|alguien\s+afuera)\b"),
     ),
     CORREO: (
         frozenset({"email_unread", "email_read", "email_send", "calendar_events", "calendar_create", "connect_account"}),

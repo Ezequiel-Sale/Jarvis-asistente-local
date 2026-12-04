@@ -10,6 +10,8 @@ import jarvis_actions
 import jarvis_apuntar
 import jarvis_pestanas
 import jarvis_claude
+import jarvis_camaras
+import jarvis_reiniciar_claude
 import jarvis_pausa_escucha
 import jarvis_sistema_avanzado
 import jarvis_guia_ordenes
@@ -112,6 +114,7 @@ class OrdenesMixin:
                         or jarvis_whatsapp.detectar(texto) or jarvis_correo.detectar(texto)
                         or jarvis_piloto.detectar(texto) or jarvis_control.detectar(texto)
                         or jarvis_screen_actions.detectar_comando(texto)
+                        or jarvis_camaras.detectar(texto) or jarvis_reiniciar_claude.detectar(texto)
                         or detectar_comando_nueva_ventana(texto) is not None
                         or self._direct_tool_for(texto) or jarvis_routines.buscar_rutina_por_frase(texto))
         except Exception:
@@ -453,6 +456,8 @@ class OrdenesMixin:
             or detectar_comando_multimedia(text)
             or jarvis_sistema_avanzado.detectar(text)
             or jarvis_pausa_escucha.detectar(text)
+            or jarvis_camaras.detectar(text)
+            or jarvis_reiniciar_claude.detectar(text)
             or jarvis_routines.detectar_lista_rutinas(text)
             or detectar_consulta_sistema(text)
             or detectar_reescalar_jarvis(text)
@@ -677,6 +682,8 @@ class OrdenesMixin:
                 or detectar_comando_multimedia(transcript)
                 or jarvis_sistema_avanzado.detectar(transcript)
                 or jarvis_pausa_escucha.detectar(transcript)
+                or jarvis_camaras.detectar(transcript)
+                or jarvis_reiniciar_claude.detectar(transcript)
                 or jarvis_routines.detectar_lista_rutinas(transcript)
                 or detectar_consulta_sistema(transcript)
                 or detectar_reescalar_jarvis(transcript)

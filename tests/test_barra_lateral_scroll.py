@@ -18,6 +18,7 @@ class BarraLateralTests(unittest.TestCase):
         with patch("jarvis_core.obtener_preferencia", return_value=None):
             self.vista = _Vista(self.root, crear_registro_herramientas(Mock()))
         self.root.maxsize(4000, 4000)
+        self.vista._show_page("chat")  # en Inicio no hay barra lateral (2026-12-04)
 
     def medir(self, alto: int) -> None:
         self.root.geometry(f"1100x{alto}+-4000+-4000")

@@ -70,6 +70,7 @@ from jarvis_theme import BG, CYAN, ERROR, MUTED
 from jarvis_ui import JarvisUIMixin
 from jarvis_ui_vistas import VistasMixin
 from jarvis_app_claude import ClaudeMixin
+from jarvis_app_camaras import CamarasMixin
 from jarvis_app_ordenes import OrdenesMixin
 from jarvis_app_voz import VozMixin
 from jarvis_app_confirmaciones import ConfirmacionesMixin
@@ -116,6 +117,7 @@ class JarvisApp(
     GestosMixin,
     VistasMixin,
     ClaudeMixin,
+    CamarasMixin,
     JarvisUIMixin,
     AudioPlayerMixin,
 ):
@@ -419,7 +421,9 @@ class JarvisApp(
         self.gpu_watcher.start()
         self._refresh_gpu_profile_button()
         self._barra_auto = self._barra_auto_preferida()
-        self.taskbar_watcher = jarvis_displays.VigilanteBarras(self.events, lambda: self._barra_auto)
+        self.taskbar_watcher = jarvis_displays.VigilanteBarras(
+            self.events, lambda: self._barra_auto, monitores=jarvis_displays.numeros_monitores
+        )
         self.taskbar_watcher.start()
         self._refresh_taskbar_button()
         self._start_mic_watcher()  # 2026-12-02: no escuchar mientras WhatsApp graba un audio
@@ -1114,6 +1118,8 @@ class JarvisApp(
                                     if value
                                     else "Audio de Jarvis silenciado."
                                 )
+                            elif action == "show_cameras":
+                                result = self._mostrar_camaras(value)
                             elif action == "rescale_jarvis":
                                 result = self._reaplicar_escala()
                             elif action == "set_compact":
@@ -1525,6 +1531,7 @@ class JarvisApp(
         movil = getattr(self, "mobile", None)
         if movil is not None:
             movil.detener()
+        self._cerrar_camaras()
         self._set_status("DETENIENDO SERVICIOS DOCKER…", CYAN)
         self.global_hotkey_listener.stop()
         self.global_hotkey_listener.join(timeout=1)
@@ -1680,6 +1687,9 @@ def main() -> None:
     # de Brave). Si en 90 s no termina de armarse, se escriben las pilas de todos los hilos para ver dónde.
     vigia = _vigia_de_arranque(core.APP_DIR / "logs" / "arranque_trabado.txt")
     dpi_por_monitor()
+    import jarvis_fuentes
+
+    jarvis_fuentes.cargar()  # antes de la ventana: Tk lee la lista de fuentes una vez
     root = tk.Tk()
     capturar_errores_tk(root)
     resource_dir = Path(

@@ -38,6 +38,14 @@ class ToolEventHost(Protocol):
 
     def _tool_fix_jarvis_scaling(self) -> str: ...
 
+    def _tool_show_cameras(self, camera: str | None = None) -> str: ...
+
+    def _tool_camera_light(self, on: bool, camera: str | None = None) -> str: ...
+
+    def _tool_camera_siren(self, camera: str | None = None, seconds: int = 10) -> str: ...
+
+    def _tool_camera_snapshot(self, camera: str | None = None) -> str: ...
+
     def _tool_resume_listening(self) -> str: ...
     def _tool_set_theme(self, theme: str) -> str: ...
     def _tool_set_compact_mode(self, enabled: bool) -> str: ...
@@ -709,6 +717,59 @@ def crear_registro_herramientas(
         host._tool_fix_jarvis_scaling,
         label="Reajustar el tamaño de Jarvis",
         timeout_seconds=20,
+    )
+    camara = {"camera": {"type": "string", "maxLength": 60,
+                         "description": "Qué cámara («91», «GEOTEK 77»); vacío = todas."}}
+    registry.register(
+        "restart_claude",
+        "Reinicia la app de escritorio de Claude con «Reiniciar Claude» del menú de su ícono en la bandeja "
+        "(cuando se colgó). Si no está abierta, la abre.",
+        {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        lambda: __import__("jarvis_reiniciar_claude").reiniciar(),
+        risk=ToolRisk.MEDIUM,
+        label="Reiniciar Claude",
+        timeout_seconds=30,
+        exposed=False,  # solo como orden directa («reiniciá Claude»): no cambia lo que se le ofrece al modelo
+    )
+    registry.register(
+        "show_cameras",
+        "Muestra las cámaras de seguridad en vivo en Jarvis (sección Cámaras); con camera, esa cámara "
+        "ampliada en HD con el control para moverla.",
+        {"type": "object", "properties": camara, "required": [], "additionalProperties": False},
+        host._tool_show_cameras,
+        label="Mostrar las cámaras",
+        timeout_seconds=15,
+    )
+    registry.register(
+        "camera_light",
+        "Prende (on=true) o apaga la luz blanca de una cámara de seguridad (o de todas si no dice cuál). "
+        "Al apagarla vuelve al modo de luz que tenía.",
+        {"type": "object", "properties": {"on": {"type": "boolean"}, **camara}, "required": ["on"],
+         "additionalProperties": False},
+        host._tool_camera_light,
+        risk=ToolRisk.MEDIUM,
+        label="Luz de la cámara",
+        timeout_seconds=25,
+    )
+    registry.register(
+        "camera_siren",
+        "Hace sonar la sirena de una cámara de seguridad durante seconds segundos (10 si no dice). Se "
+        "escucha fuerte afuera: solo si el usuario lo pide.",
+        {"type": "object", "properties": {**camara, "seconds": {"type": "integer", "minimum": 3, "maximum": 30}},
+         "required": [], "additionalProperties": False},
+        host._tool_camera_siren,
+        risk=ToolRisk.HIGH,
+        requires_confirmation=True,
+        label="Sirena de la cámara",
+        timeout_seconds=15,
+    )
+    registry.register(
+        "camera_snapshot",
+        "Saca una foto ahora de una cámara de seguridad (o de todas) y la guarda en Imágenes\\Jarvis\\Cámaras.",
+        {"type": "object", "properties": camara, "required": [], "additionalProperties": False},
+        host._tool_camera_snapshot,
+        label="Foto de la cámara",
+        timeout_seconds=30,
     )
     registry.register(
         "games_widget",
