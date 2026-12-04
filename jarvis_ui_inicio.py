@@ -164,6 +164,12 @@ class BotonRedondo(tk.Canvas):
         self.bind("<Leave>", lambda _e: self._hover(False))
         self.dibujar()
 
+    def tamano(self, lado: int) -> None:
+        if lado != self.lado:
+            self.lado = lado
+            self.configure(width=lado, height=lado)
+            self.dibujar()
+
     def _hover(self, encima: bool) -> None:
         self._encima = encima
         self.dibujar()
@@ -219,11 +225,15 @@ class Inicio:
             lienzo.itemconfigure(item, width=lienzo.winfo_width(), height=alto)
             lienzo.configure(scrollregion=(0, 0, lienzo.winfo_width(), alto))
 
+        self._ajustar_alto = ajustar
         lienzo.bind("<Configure>", ajustar, add="+")
         cuerpo.bind("<Configure>", lambda _e: kit.postergar(lienzo, ajustar, 40, clave="inicio"), add="+")
         cuerpo.grid_columnconfigure(0, weight=1)
         cuerpo.grid_rowconfigure(2, weight=1)
         self.cuerpo = cuerpo
+        self._angosto = False
+        cuerpo.bind("<Configure>", lambda ev: kit.postergar(cuerpo, lambda w=ev.width: self._al_ancho(w), 80,
+                                                            clave="angosto"), add="+")
 
         self._cabecera(cuerpo)
         self._saludo(cuerpo)
@@ -369,8 +379,10 @@ class Inicio:
         fila, _ = self._encabezado(texto, "BUENOS DÍAS", fondo=t.PANEL_LIGHT, fg=t.TEXT)
         self.bd_auto = tk.Label(fila, text="", bg=t.PANEL_LIGHT, fg=t.MUTED, font=F("mono", 9))
         self.bd_auto.pack(side="left", padx=(round(10 * e), 0))
-        tk.Label(texto, text="Tu resumen de la mañana", bg=t.PANEL_LIGHT, fg=t.TEXT, font=F("titulo_m", 15),
-                 anchor="w").pack(anchor="w", pady=(round(10 * e), 0))
+        self.bd_titulo = tk.Label(texto, text="Tu resumen de la mañana", bg=t.PANEL_LIGHT, fg=t.TEXT,
+                                  font=F("titulo_m", 15), anchor="w", justify="left")
+        self.bd_titulo.pack(anchor="w", fill="x", pady=(round(10 * e), 0))
+        self.bd_titulo.bind("<Configure>", lambda ev: self.bd_titulo.configure(wraplength=max(120, ev.width - 4)))
         # El clima, dentro de la tarjeta (pedido del usuario, 2026-12-04).
         self.clima1 = tk.Label(texto, text="Consultando el clima…", bg=t.PANEL_LIGHT, fg=t.TEXT, font=F("texto", 11),
                                anchor="w", justify="left")
@@ -562,6 +574,68 @@ class Inicio:
             except Exception:
                 logging.debug("Sin ícono para %s en el dock.", clave, exc_info=True)
 
+    # --- Ventana angosta (2026-12-04: Jarvis a media pantalla, con Claude al lado) -------------------
+
+    ANCHO_ANGOSTO = 1250  # px a escala 1 del cuerpo del inicio: menos que eso, el modo compacto
+
+    def _al_ancho(self, ancho: int) -> None:
+        angosto = ancho < self.ANCHO_ANGOSTO * self.e
+        if angosto == self._angosto:
+            return
+        self._angosto = angosto
+        e = self.e
+        # Anillos: el texto debajo del anillo (al lado no entraba) y sin el segundo renglón.
+        for anillo, nombre, linea1, linea2 in self.medidores.values():
+            textos = nombre.master
+            anillo.pack_forget()
+            textos.pack_forget()
+            lado = round((66 if angosto else 78) * e)
+            anillo.configure(width=lado, height=lado)
+            if angosto:
+                anillo.pack(side="top")
+                textos.pack(side="top", pady=(round(6 * e), 0))
+                for etiqueta in (nombre, linea1):
+                    etiqueta.pack_configure(anchor="center")
+                linea2.pack_forget()
+            else:
+                anillo.pack(side="left")
+                textos.pack(side="left", fill="x", expand=True, padx=(round(10 * e), 0))
+                for etiqueta in (nombre, linea1):
+                    etiqueta.pack_configure(anchor="w")
+                linea2.pack(anchor="w")
+        # Fichas: en una fila, con nombres cortos (de a dos no entraban los tres discos).
+        cortos = {"MEMORIA GPU": "VRAM", "PUNTO CALIENTE": "PICO GPU", "ENCENDIDA": "ENCENDIDA", "MODELO IA": "IA"}
+        for clave, valor in self.fichas.items():
+            caja = valor.master
+            caja.configure(padx=round((7 if angosto else 10) * e))
+            caja.winfo_children()[0].configure(text=cortos[clave] if angosto else clave)
+            valor.configure(font=F("titulo_m", 10 if angosto else 12))
+        # Buenos días: el arco más chico.
+        self.sol.configure(width=round((130 if angosto else 190) * e), height=round((104 if angosto else 120) * e))
+        # Buenos días: sin el renglón del pronóstico (no entraba en el alto de la tarjeta).
+        if angosto:
+            self.clima2.pack_forget()
+        elif not self.clima2.winfo_ismapped():
+            self.clima2.pack(anchor="w", fill="x", pady=(round(2 * e), 0), after=self.clima1)
+        # Dock: botones más angostos.
+        for _clave, boton in self.dock:
+            boton.configure(width=round((60 if angosto else 76) * e))
+        # Sonando ahora: sin la portada y con botones más chicos.
+        if angosto:
+            self.portada.pack_forget()
+        elif not self.portada.winfo_ismapped():
+            self.portada.pack(side="left", before=self.son_rotulo.master)
+        for accion, (chico, grande) in (("previous", (34, 44)), ("toggle", (44, 56)), ("next", (34, 44))):
+            self.botones_media[accion].tamano(round((chico if angosto else grande) * e))
+        if self._datos is not None:
+            self.pintar(self._datos)
+        else:
+            self._dibujar_sol(datetime.now())
+        # El alto del contenido cambia con el modo (textos que se acomodan al ancho nuevo): recalcularlo,
+        # si no quedaba el del modo anterior y el pie se iba de la pantalla.
+        for espera in (60, 300, 800):
+            self.cuerpo.after(espera, self._ajustar_alto)
+
     # --- Acciones ----------------------------------------------------------------------------------
 
     def _buenos_dias_ahora(self) -> None:
@@ -613,7 +687,9 @@ class Inicio:
         self._medidor("RAM", datos.ram_pct, datos.ram_texto or "…", "Memoria en uso", alerta=datos.ram_pct >= 90)
         vram = hw.vram_pct(s)
         self.fichas["MEMORIA GPU"].configure(
-            text="sin dato" if vram is None else f"{s.gpu_mem_usada / 1024:.1f} / {s.gpu_mem_total / 1024:.0f} GB",
+            text="sin dato" if vram is None else (f"{s.gpu_mem_usada / 1024:.1f}/{s.gpu_mem_total / 1024:.0f} GB"
+                                                 if self._angosto else
+                                                 f"{s.gpu_mem_usada / 1024:.1f} / {s.gpu_mem_total / 1024:.0f} GB"),
             fg=t.ERROR if vram is not None and vram >= 95 else t.TEXT)
         caliente = s.gpu_punto_caliente
         self.fichas["PUNTO CALIENTE"].configure(
@@ -622,7 +698,10 @@ class Inicio:
         try:
             import psutil
 
-            self.fichas["ENCENDIDA"].configure(text=tiempo_encendida(time.time() - psutil.boot_time()))
+            encendida = tiempo_encendida(time.time() - psutil.boot_time())
+            if self._angosto:  # «3 h 15 min» → «3h 15m»
+                encendida = encendida.replace(" min", "m").replace(" h", "h").replace(" d", "d")
+            self.fichas["ENCENDIDA"].configure(text=encendida)
         except Exception:
             self.fichas["ENCENDIDA"].configure(text="sin dato")
         self.fichas["MODELO IA"].configure(
@@ -640,6 +719,8 @@ class Inicio:
         self.servicios_titulo.configure(text=f"SERVICIOS · {activos} DE {len(lista)} ACTIVOS")
         for (punto, nombre), (texto, ok) in zip(self.servicios_chips, lista):
             punto.configure(fg=t.CYAN if ok else (t.ERROR if ok is False else t.MUTED))
+            if self._angosto:
+                texto = texto.replace("App del celular", "Celular")
             nombre.configure(text=texto, fg=t.TEXT if ok is not False else t.ERROR)
 
         try:
@@ -732,8 +813,9 @@ class Inicio:
             alerta = pct >= 90
             barra.jarvis_barra = (pct / 100, t.ERROR if alerta else t.CYAN)
             self._dibujar_barra(barra)
-            detalle.configure(text=f"{pct:.0f} % · {disco.libre / 1024**3:.0f} GB libres de {disco.total / 1024**3:.0f}",
-                              fg=t.ERROR if alerta else t.MUTED)
+            libre = f"{disco.libre / 1024**3:.0f} GB libres"
+            texto = f"{pct:.0f} % · {libre}" if self._angosto else f"{pct:.0f} % · {libre} de {disco.total / 1024**3:.0f}"
+            detalle.configure(text=texto, width=21 if self._angosto else 30, fg=t.ERROR if alerta else t.MUTED)
 
     def _dibujar_barra(self, barra: tk.Canvas) -> None:
         fraccion, color = barra.jarvis_barra

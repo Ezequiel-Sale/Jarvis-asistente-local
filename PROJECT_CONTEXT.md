@@ -627,3 +627,10 @@ El `.exe` usa siempre el `init_db.sql` empaquetado (`_MEIPASS`), no el que haya 
     - viñetas y bloques de código.
   - **Dibujado:** solo se agregan los mensajes nuevos, y se rehace todo si la conversación se acorta (nueva conversación).
   - **Abajo:** sugerencias rápidas y el cuadro de texto con texto de ayuda (Ctrl+Enter o «Enviar»).
+  - **Modo angosto del inicio [2026-12-04, pedido del usuario: Jarvis a media pantalla con Claude al lado]:** `Inicio._al_ancho` lo activa cuando el cuerpo mide menos de 1250 px (a escala 1).
+    - **Sistema:** los anillos llevan el texto debajo y sin el segundo renglón; las fichas van en una fila con nombres cortos (VRAM, PICO GPU, ENCENDIDA, IA) y valores compactos; el texto de los discos se acorta.
+    - **Buenos días:** el arco es más chico, el título se acomoda al ancho y el renglón del pronóstico se oculta.
+    - **Sonando ahora:** sin portada y con botones más chicos.
+    - **Servicios:** «App del celular» se muestra como «Celular».
+    - **Dock:** botones más angostos.
+    - **Al cambiar de modo:** se vuelve a calcular el alto del contenido; si no, quedaba el del modo anterior.

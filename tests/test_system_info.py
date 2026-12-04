@@ -121,7 +121,7 @@ class FormattingTests(unittest.TestCase):
             self.skipTest(f"Tk no disponible: {error}")
         raiz.withdraw()
         self.addCleanup(raiz.destroy)
-        vista = SimpleNamespace(e=1.0, discos=tk.Frame(raiz), _disco_claves=None)
+        vista = SimpleNamespace(e=1.0, discos=tk.Frame(raiz), _disco_claves=None, _angosto=False)
         vista._dibujar_barra = lambda barra: jarvis_ui_inicio.Inicio._dibujar_barra(vista, barra)
         pintar = lambda discos: jarvis_ui_inicio.Inicio._pintar_discos(vista, discos)
         c = info.Disco("C:", "", 50 * GB, 1000 * GB)
