@@ -97,6 +97,7 @@ DISPARADORES = (
     ("usb_disconnected", "Al desconectar un pendrive o disco USB"),
     ("internet_lost", "Al quedarme sin internet"),
     ("internet_restored", "Al volver internet"),
+    ("camera_detection", "Al detectar a alguien en una cámara"),
 )
 GRUPOS_DISPARADORES = (
     ("POR VOZ O TEXTO", ("frase",)),
@@ -106,6 +107,7 @@ GRUPOS_DISPARADORES = (
     ("PROGRAMAS", ("program_started", "program_stopped")),
     ("PENDRIVE O DISCO USB", ("usb_connected", "usb_disconnected")),
     ("INTERNET", ("internet_lost", "internet_restored")),
+    ("CÁMARAS", ("camera_detection",)),
 )
 # Texto corto de cada opción dentro de su grupo (el grupo ya dice de qué se trata).
 DISPARADORES_CORTOS = {
@@ -115,6 +117,7 @@ DISPARADORES_CORTOS = {
     "program_started": "Al abrir uno", "program_stopped": "Al cerrarlo",
     "usb_connected": "Al conectarlo", "usb_disconnected": "Al desconectarlo",
     "internet_lost": "Al quedarme sin internet", "internet_restored": "Al volver internet",
+    "camera_detection": "Al detectar a alguien",
 }
 
 
@@ -156,6 +159,7 @@ _DB_A_FORM = {
     jarvis_routines.DISPARADOR_USB_DESCONECTADO: "usb_disconnected",
     jarvis_routines.DISPARADOR_SIN_INTERNET: "internet_lost",
     jarvis_routines.DISPARADOR_CON_INTERNET: "internet_restored",
+    jarvis_routines.DISPARADOR_CAMARA: "camera_detection",
 }
 
 
@@ -623,15 +627,18 @@ class RoutineForm:
             boton.configure(highlightbackground=CYAN if elegido else BORDER, highlightthickness=2 if elegido else 1)
         self.marco_frase.pack_forget()
         self.marco_hora.pack_forget()
-        if self.disparador.get() in ("frase", "program_started", "program_stopped"):
-            # En los de programa, el mismo campo guarda el nombre del programa (2026-11-19).
-            es_frase = self.disparador.get() == "frase"
-            self.etiqueta_frase.configure(
-                text="Frases que lo activan (separadas por comas):" if es_frase
-                else "Programa (su nombre, p. ej. Spotify, Discord, chrome):")
-            self.ejemplo_frase.configure(
-                text="Ej.: modo juego, empieza a jugar. Funciona con «Hey Jarvis…», F9 o escribiéndola."
-                if es_frase else "Varios separados por comas. Vale el nombre del programa o de su .exe.")
+        if self.disparador.get() in ("frase", "program_started", "program_stopped", "camera_detection"):
+            # En los de programa, el mismo campo guarda el nombre del programa (2026-11-19); en el de
+            # cámaras, cuál (2026-12-05).
+            textos = {
+                "frase": ("Frases que lo activan (separadas por comas):",
+                          "Ej.: modo juego, empieza a jugar. Funciona con «Hey Jarvis…», F9 o escribiéndola."),
+                "camera_detection": ("Cámara (opcional: frente, salón o su número):",
+                                     "Vacío = cualquier cámara. Avisa como mucho cada 2 minutos por cámara."),
+            }.get(self.disparador.get(), ("Programa (su nombre, p. ej. Spotify, Discord, chrome):",
+                                          "Varios separados por comas. Vale el nombre del programa o de su .exe."))
+            self.etiqueta_frase.configure(text=textos[0])
+            self.ejemplo_frase.configure(text=textos[1])
             self.marco_frase.pack(fill="x", pady=(10, 0), before=self.ancla_cuando)
         elif self.disparador.get() == "time":
             self.marco_hora.pack(fill="x", pady=(10, 0), before=self.ancla_cuando)

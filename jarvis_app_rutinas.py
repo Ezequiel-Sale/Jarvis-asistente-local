@@ -85,7 +85,8 @@ class RutinasMixin:
         phrases: str = "",
     ) -> str:
         disparador = jarvis_routines._validate_trigger(trigger)
-        programas = (program,) if program and disparador in jarvis_routines.DISPARADORES_PROGRAMA else ()
+        programas = (program,) if program and (disparador in jarvis_routines.DISPARADORES_PROGRAMA
+                                               or disparador == jarvis_routines.DISPARADOR_CAMARA) else ()
         if disparador == jarvis_routines.DISPARADOR_FRASE:
             programas = tuple(f.strip() for f in (phrases or name).split(",") if f.strip())
         jarvis_routines.crear_rutina(
@@ -137,6 +138,7 @@ class RutinasMixin:
         "programa_cerrado": "SE CERRÓ {detalle}",
         "sin_internet": "SIN INTERNET",
         "con_internet": "VOLVIÓ INTERNET",
+        "deteccion_camara": "ALGUIEN EN {detalle}",
     }
 
     @property

@@ -28,11 +28,14 @@ DISPARADOR_PROGRAMA_ABIERTO = "programa_abierto"   # el programa va en «frases�
 DISPARADOR_PROGRAMA_CERRADO = "programa_cerrado"
 DISPARADOR_SIN_INTERNET = "sin_internet"
 DISPARADOR_CON_INTERNET = "con_internet"
+# 2026-12-05 (SENTINEL): una cámara de seguridad detectó a alguien. En «frases», opcional, qué cámara
+# («frente», «91»); vacío = cualquiera.
+DISPARADOR_CAMARA = "deteccion_camara"
 DISPARADORES_PROGRAMA = frozenset({DISPARADOR_PROGRAMA_ABIERTO, DISPARADOR_PROGRAMA_CERRADO})
 DISPARADORES_EVENTO = frozenset(
     {DISPARADOR_AURICULARES_CONECTADOS, DISPARADOR_AURICULARES_DESCONECTADOS,
      DISPARADOR_JUEGO_ABIERTO, DISPARADOR_JUEGO_CERRADO, DISPARADOR_USB_CONECTADO,
-     DISPARADOR_USB_DESCONECTADO, DISPARADOR_SIN_INTERNET, DISPARADOR_CON_INTERNET}
+     DISPARADOR_USB_DESCONECTADO, DISPARADOR_SIN_INTERNET, DISPARADOR_CON_INTERNET, DISPARADOR_CAMARA}
     | DISPARADORES_PROGRAMA
 )
 # Valores que usa la herramienta schedule_routine (en inglés, como el resto de su esquema)
@@ -48,6 +51,7 @@ _TRIGGER_FROM_TOOL = {
     "program_stopped": DISPARADOR_PROGRAMA_CERRADO,
     "internet_lost": DISPARADOR_SIN_INTERNET,
     "internet_restored": DISPARADOR_CON_INTERNET,
+    "camera_detection": DISPARADOR_CAMARA,
     "phrase": DISPARADOR_FRASE,  # 2026-11-28: la IA también arma rutinas que se activan al decir una frase
 }
 _TRIGGER_TO_TOOL = {value: key for key, value in _TRIGGER_FROM_TOOL.items()}
@@ -60,6 +64,7 @@ _TRIGGER_LABELS = {
     DISPARADOR_USB_DESCONECTADO: "al desconectar un pendrive o disco USB",
     DISPARADOR_SIN_INTERNET: "al quedarse sin internet",
     DISPARADOR_CON_INTERNET: "al volver internet",
+    DISPARADOR_CAMARA: "al detectar a alguien en una cámara",
 }
 PERMISO_PREGUNTAR = "preguntar"
 PERMISO_AUTOMATICA = "automatica"
@@ -456,6 +461,8 @@ def describir_disparador(
     if trigger in DISPARADORES_PROGRAMA:
         programa = phrases[0] if phrases else "un programa"
         return f"al {'abrir' if trigger == DISPARADOR_PROGRAMA_ABIERTO else 'cerrar'} {programa}"
+    if trigger == DISPARADOR_CAMARA and phrases:
+        return f"al detectar a alguien en la cámara {phrases[0]}"
     if trigger in _TRIGGER_LABELS:
         return _TRIGGER_LABELS[trigger]
     return f"a las {time}, {_routine_days_label(days)}"
@@ -473,6 +480,7 @@ def _event_routine_name(trigger: str, programa: str = "") -> str:
         DISPARADOR_PROGRAMA_CERRADO: f"Al cerrar {programa}",
         DISPARADOR_SIN_INTERNET: "Sin internet",
         DISPARADOR_CON_INTERNET: "Volvió internet",
+        DISPARADOR_CAMARA: "Alguien en una cámara",
     }.get(trigger, "Rutina")
     existentes = {name.casefold() for _, name, _, _, _ in listar_rutinas()}
     if base.casefold() not in existentes:
@@ -989,6 +997,8 @@ def _validate_phrases(phrases: Iterable[str], trigger: str) -> str:
         if not frases:
             raise ValueError("Indica qué programa (por ejemplo, Spotify).")
         frases = frases[:1]
+    elif trigger == DISPARADOR_CAMARA:
+        frases = frases[:1]  # qué cámara, opcional
     elif trigger != DISPARADOR_FRASE:
         frases = []
     return json.dumps(frases, ensure_ascii=False)
@@ -1156,10 +1166,21 @@ def rutinas_para_evento(trigger: str, valor: str = "") -> list[Routine]:
             frases = _leer_frases(row[7])
             if trigger in DISPARADORES_PROGRAMA and not any(programa_coincide(valor, f) for f in frases):
                 continue
+            if trigger == DISPARADOR_CAMARA and frases and not any(camara_coincide(valor, f) for f in frases):
+                continue
             routine = _routine_from_row(connection, row[:7])
             if routine is not None:
                 routines.append(routine)
     return routines
+
+
+def camara_coincide(camara: str, filtro: str) -> bool:
+    """``camara``: cómo se describe la que detectó («GEOTEK 77 frente»); ``filtro``: lo que eligió el usuario
+    («frente», «la 77», «cámara del frente»)."""
+    palabras = set(normalizar_frase(camara).split())
+    pedido = [p for p in normalizar_frase(filtro).split()
+              if p not in {"la", "el", "de", "del", "camara", "camaras", "en"}]
+    return bool(pedido) and all(p in palabras for p in pedido)
 
 
 def programa_coincide(proceso: str, nombre: str) -> bool:
@@ -1492,7 +1513,8 @@ def registrar_herramienta(
             "headphones_disconnected (al desconectarlos), game_started (al abrir un juego), "
             "game_stopped (al cerrar el último juego), usb_connected / usb_disconnected (pendrive o "
             "disco USB), program_started / program_stopped (al abrir o cerrar el programa de program) "
-            "o internet_lost / internet_restored, o phrase (al decir una de las frases de phrases, separadas "
+            "internet_lost / internet_restored, camera_detection (al detectar a alguien en una cámara de "
+            "seguridad; en program, opcional, cuál: «frente», «salón»), o phrase (al decir una de las frases de phrases, separadas "
             "por comas: «música favorita»; si el usuario no da una hora, usá phrase con el nombre de la rutina). "
             "steps_json debe ser una cadena JSON como "
             "'[{\"tool\":\"set_system_volume\",\"arguments\":{\"percentage\":30}}]'. "

@@ -1003,6 +1003,8 @@ class JarvisApp(
                         self._announce(event[1], imagen=event[2])
                     elif event[0] == "camera_status":
                         self._on_camera_status(event[1], event[2])
+                    elif event[0] == "camera_stuck":
+                        self._on_camera_stuck(event[1], event[2])
                     elif event[0] in ("game_started", "game_stopped"):
                         if event[0] == "game_started":
                             self._on_game_started(event[1])

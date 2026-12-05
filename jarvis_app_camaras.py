@@ -13,6 +13,7 @@ import threading
 import jarvis_cam_alarmas
 import jarvis_camaras
 import jarvis_core as core
+import jarvis_routines
 
 PREF_AVISOS = "camaras_avisos"  # "0" = sin avisos de detección (las caídas se avisan igual)
 
@@ -83,7 +84,12 @@ class CamarasMixin:
             return True
 
     def _on_camera_alarm(self, camara: dict, tipo: str) -> None:
-        """Hilo de Tk: saca la foto en otro hilo y avisa en la PC y en el celular."""
+        """Hilo de Tk: dispara las rutinas «al detectar a alguien en una cámara» y, si los avisos están
+        activos, saca la foto en otro hilo y avisa en la PC y en el celular."""
+        if tipo in ("persona", "movimiento"):
+            lugar = jarvis_camaras.como_se_llama(camara).removeprefix("la cámara ")
+            self._handle_device_event(jarvis_routines.DISPARADOR_CAMARA,
+                                      detalle=f"{camara['nombre']} {lugar}".strip())
         if not self._avisos_camaras_activos():
             return
 
@@ -108,6 +114,11 @@ class CamarasMixin:
         else:
             self._announce(f"{nombre[0].upper()}{nombre[1:]} dejó de responder hace unos minutos: puede estar "
                            "sin luz o sin wifi.", alarm=True)
+
+    def _on_camera_stuck(self, camara: dict, ultima) -> None:
+        nombre = jarvis_camaras.como_se_llama(camara)
+        self._announce(f"{nombre[0].upper()}{nombre[1:]} no detecta nada desde las {ultima:%H:%M}, más de lo normal: "
+                       "puede estar trabada. Desenchufala unos segundos y volvela a enchufar.")
 
     def _cerrar_camaras(self) -> None:
         alarmas = self.__dict__.get("_alarmas_camaras")
