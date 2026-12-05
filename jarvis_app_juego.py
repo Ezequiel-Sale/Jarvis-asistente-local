@@ -210,11 +210,15 @@ class JuegoMixin:
         except Exception:
             logging.exception("No se pudo redibujar el widget de juegos.")
 
-    def _quiet_message(self, text: str) -> None:
-        """Mensaje solo en el chat: sin voz, sin notificación y sin burbuja sobre el juego."""
+    def _quiet_message(self, text: str, aviso: str | None = None, imagen: bytes | None = None) -> None:
+        """Mensaje solo en el chat: sin voz, sin notificación y sin burbuja sobre el juego. Con ``aviso``, el
+        celular lo notifica igual (las cámaras, con su foto)."""
         self._floating_muted = True
         try:
-            self._add_message("assistant", text)
+            if aviso:
+                self._add_message("assistant", text, aviso=aviso, imagen=imagen)
+            else:
+                self._add_message("assistant", text)
         finally:
             self._floating_muted = False
 

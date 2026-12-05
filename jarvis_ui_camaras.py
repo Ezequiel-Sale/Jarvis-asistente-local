@@ -263,6 +263,9 @@ class VistaCamaras:
                  "cámara».", fondo="BG").pack(side="left", fill="x", expand=True)
         self.b_modo = app._ui_button(cabecera, "🎞  GRABACIONES", self.alternar_grabaciones)
         self.b_modo.pack(side="right", padx=(16, 0))
+        self.b_avisos = app._ui_button(cabecera, "🔔  AVISOS", app._alternar_avisos_camaras)
+        self.b_avisos.pack(side="right", padx=(16, 0))
+        self.pintar_avisos(app._avisos_camaras_activos())
         self.cuerpo = tk.Frame(marco, bg=t.BG)
         self.cuerpo.pack(fill="both", expand=True, pady=(12, 0))
         self.vivo = tk.Frame(self.cuerpo, bg=t.BG)
@@ -270,6 +273,12 @@ class VistaCamaras:
         self.vivo.pack(fill="both", expand=True)
         self.vivo.bind("<Configure>", lambda e: kit.postergar(self.vivo, self._acomodar, clave="cols"))
         self._en_grabaciones = False
+
+    def pintar_avisos(self, activos: bool) -> None:
+        """«🔔 AVISOS» / «🔕 AVISOS EN PAUSA»: si Jarvis avisa cuando una cámara detecta a alguien."""
+        if self.b_avisos.winfo_exists():
+            self.b_avisos.configure(text="🔔  AVISOS ACTIVOS" if activos else "🔕  AVISOS EN PAUSA",
+                                    fg=t.CYAN if activos else t.MUTED)
 
     # Hilos → Tk
     def en_hilo(self, trabajo, al_terminar) -> None:

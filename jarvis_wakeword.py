@@ -76,6 +76,12 @@ class SegmentadorVoz:
     # debe contar como que el usuario ya habló.
     ignorar_inicio: float = 0.3
     relativo: float = 0.2  # ~14 dB por debajo de la voz cuenta como silencio
+    # 2026-12-05: con un ventilador apuntando al micrófono, el ruido entraba como «voz» (más fuerte que el
+    # umbral) y la mediana de la «voz» era el propio ventilador: la frase nunca terminaba (25 s, y la
+    # repetición se pegaba a la anterior). Ahora, además, cuenta como silencio lo que queda cerca del piso
+    # de los últimos ``ventana_piso`` s (el percentil 10: el fondo entre palabra y palabra).
+    ventana_piso: float = 4.0
+    margen_piso: float = 1.6
 
     def __post_init__(self) -> None:
         self.umbral = max(self.ruido * self.factor, self.minimo_umbral)
@@ -85,13 +91,21 @@ class SegmentadorVoz:
         self._voz: list[float] = []
         self.energias: list[float] = []
 
+    def _piso(self) -> float:
+        """El fondo reciente: percentil 10 de los últimos ``ventana_piso`` s (0 si hay pocos datos)."""
+        cuantos = int(self.ventana_piso / SEGUNDOS_POR_BLOQUE)
+        recientes = self.energias[-cuantos:]
+        if len(recientes) < cuantos // 2:
+            return 0.0
+        return sorted(recientes)[len(recientes) // 10]
+
     @property
     def umbral_fin(self) -> float:
         """Energía mínima para que un bloque cuente como voz una vez que se habló."""
         if not self._voz:
             return self.umbral
         ordenadas = sorted(self._voz)
-        return max(self.umbral, ordenadas[len(ordenadas) // 2] * self.relativo)
+        return max(self.umbral, ordenadas[len(ordenadas) // 2] * self.relativo, self._piso() * self.margen_piso)
 
     def agregar(self, energia: float, segundos: float = SEGUNDOS_POR_BLOQUE) -> bool:
         """Registra un bloque; devuelve True cuando la grabación debe terminar."""

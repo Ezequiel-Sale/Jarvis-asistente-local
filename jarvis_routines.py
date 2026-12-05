@@ -136,6 +136,11 @@ _ROUTINE_ALLOWED_TOOLS = frozenset(
         "open_settings",
         "pc_doctor",
         "replay_recording",
+        # Cámaras (2026-12-05): la sirena es de riesgo alto y siempre pide permiso.
+        "show_cameras",
+        "camera_light",
+        "camera_snapshot",
+        "camera_siren",
     }
 )
 _LIST_PATTERN = re.compile(
@@ -247,6 +252,17 @@ _PROGRAM_ROUTINE = re.compile(
 _NET_ROUTINE = re.compile(
     _CUANDO + r"(?:(?P<sin>me\s+quede\s+sin|se\s+(?:corte|caiga|vaya)|no\s+haya)\s+(?:el\s+)?internet"
     r"|(?:vuelva|regrese|vuelve)\s+(?:el\s+)?internet)\s*[,:]?\s*(?P<rest>.+)$", re.IGNORECASE)
+# «Cuando la cámara del frente detecte a alguien, prendé la luz» / «cuando haya alguien en las cámaras: …»
+_CAMERA_ROUTINE = re.compile(
+    _CUANDO + r"(?:(?:la|alguna|una|cualquier|las)\s+)?c[aá]maras?(?:\s+de\s+seguridad)?"
+    r"(?:\s+(?:del|de\s+la|de\s+el|de)?\s*(?P<programa>(?!detect|vea|registr|capt)[\w]+))?"
+    r"\s+(?:detecte|detectan|detecten|vea|vean|registre|capte)\s+"
+    r"(?:a\s+alguien|a\s+una\s+persona|una\s+persona|personas|gente|movimiento|algo)"
+    r"\s*[,:]?\s*(?P<rest>.+)$"
+    r"|" + _CUANDO + r"(?:haya|aparezca|pase|entre)\s+(?:alguien|una\s+persona|gente)\s+(?:en|por|frente\s+a)\s+"
+    r"(?:la\s+|las\s+|alguna\s+)?c[aá]maras?(?:\s+de\s+seguridad)?"
+    r"(?:\s+(?:del|de\s+la|de)?\s*(?P<programa2>\w+))?\s*[,:]\s*(?P<rest2>.+)$",
+    re.IGNORECASE)
 _AUTOMATIC_WORDS = re.compile(
     r"\b(?:autom[aá]ticamente|de\s+forma\s+autom[aá]tica|sin\s+preguntar(?:me)?|"
     r"sin\s+pedir(?:me)?\s+(?:permiso|confirmaci[oó]n))\b",
@@ -729,11 +745,17 @@ def detectar_disparador(text: str) -> tuple[str, str, str, bool] | None:
          if (m.group("event") or "").casefold().startswith(("des", "apag", "quit")) else DISPARADOR_AURICULARES_CONECTADOS),
         (_GAME_ROUTINE, lambda m: DISPARADOR_JUEGO_CERRADO if (m.group("cerrar") or m.group("dejar"))
          else DISPARADOR_JUEGO_ABIERTO),
+        (_CAMERA_ROUTINE, lambda m: DISPARADOR_CAMARA),
         (_PROGRAM_ROUTINE, lambda m: DISPARADOR_PROGRAMA_CERRADO if m.group("cerrar") else DISPARADOR_PROGRAMA_ABIERTO),
     ):
         m = patron.search(text)
         if m is None:
             continue
+        if patron is _CAMERA_ROUTINE:
+            camara = (m.group("programa") or m.group("programa2") or "").strip()
+            resto = (m.group("rest") or m.group("rest2") or "")
+            automatica = _AUTOMATIC_WORDS.search(resto) is not None
+            return DISPARADOR_CAMARA, camara, _AUTOMATIC_WORDS.sub(" ", resto).strip(" ,.;:"), automatica
         programa = (m.groupdict().get("programa") or "").strip()
         if patron is _PROGRAM_ROUTINE and re.search(r"\b(?:juego|videojuego|partida)\b", programa, re.IGNORECASE):
             continue

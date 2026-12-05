@@ -73,7 +73,7 @@ class SegmenterTests(unittest.TestCase):
                 fin = indice
                 break
         self.assertEqual(fin, 2 + 20 + 13)  # 1,3 s después de dejar de hablar, no a los 25 s
-        self.assertAlmostEqual(seg.umbral_fin, 600)
+        self.assertAlmostEqual(seg.umbral_fin, 640)  # el fondo (400) × 1,6: más que 0,2 × la voz
 
     def test_soft_words_still_count_as_voice(self) -> None:
         seg = ww.SegmentadorVoz(50, silencio_final=0.5)
@@ -295,6 +295,41 @@ class IndicatorTests(unittest.TestCase):
         host = self._host(True)
         JarvisApp._toggle_wakeword_button(host)
         self.assertFalse(host._execute_wakeword_toggle.call_args.args[0])
+
+
+
+
+class VentiladorTests(unittest.TestCase):
+    """2026-12-05: un ventilador apuntando al micrófono hacía que la frase no terminara nunca."""
+
+    def test_con_fondo_fuerte_termina_al_callarse(self):
+        import random
+
+        from jarvis_wakeword import SEGUNDOS_POR_BLOQUE, SegmentadorVoz
+
+        azar = random.Random(1)
+        s = SegmentadorVoz(30, espera_inicio=0.0, silencio_final=1.3, maximo=25.0, ignorar_inicio=0.0)
+        t = 0.0
+        while True:
+            if 0.5 <= t < 3.5:
+                e = 350 * azar.uniform(0.4, 1.3) if azar.random() > 0.15 else 150 * azar.uniform(0.9, 1.1)
+            else:
+                e = 150 * azar.uniform(0.85, 1.15)
+            if s.agregar(e):
+                break
+            t += SEGUNDOS_POR_BLOQUE
+        self.assertLess(s.duracion, 6.0)
+
+
+class RepeticionTests(unittest.TestCase):
+    def test_frase_repetida(self):
+        from jarvis_commands import quitar_repeticion, unir_continuacion
+
+        f = "Cuando la cámara del frente detecte a alguien prendé la luz"
+        self.assertEqual(quitar_repeticion(f"{f} {f}"), f)
+        self.assertEqual(quitar_repeticion("sí sí"), "sí sí")
+        self.assertEqual(unir_continuacion(f, f), f)
+        self.assertEqual(unir_continuacion("mostrame el partido de", "fútbol"), "mostrame el partido de fútbol")
 
 
 if __name__ == "__main__":

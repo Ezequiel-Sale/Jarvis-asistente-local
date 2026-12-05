@@ -442,6 +442,13 @@ _SIRENA = re.compile(
     + _CAMARA + _CUAL + r"$")
 
 
+# «Pausá los avisos de las cámaras» / «activá las alertas de las cámaras» (2026-12-05).
+_AVISOS = re.compile(
+    r"^(?P<acc>pausa|pausame|desactiva|apaga|silencia|quita|saca|activa|prende|enciende|reanuda|pone|pon|"
+    r"vuelve\s+a\s+activar|volve\s+a\s+activar)\s+(?:los\s+|las\s+)?(?:avisos|alertas|notificaciones)\s+(?:de\s+|en\s+)?"
+    r"(?:las\s+|la\s+)?(?:camaras?|camaras\s+de\s+seguridad)$")
+
+
 def _cual(m: re.Match) -> dict:
     cual = (m.group("cual") or "").strip()
     return {"camera": cual} if cual and cual not in ("seguridad", "de seguridad", "todas") else {}
@@ -459,4 +466,7 @@ def detectar(texto: str) -> tuple[str, dict] | None:
         return "camera_snapshot", _cual(m)
     if (m := _SIRENA.fullmatch(consulta)) is not None:
         return "camera_siren", _cual(m)
+    if (m := _AVISOS.fullmatch(consulta)) is not None:
+        apagar = m.group("acc") in ("pausa", "pausame", "desactiva", "apaga", "silencia", "quita", "saca")
+        return "camera_alerts", {"enabled": not apagar}
     return None

@@ -107,6 +107,10 @@ class CamarasMixin:
 
         threading.Thread(target=avisar, name="JarvisAvisoCamara", daemon=True).start()
 
+    def _avisar_camara(self, texto: str, foto: bytes | None) -> None:
+        """Hilo de Tk. Jugando con silencio, igual llega al celular con la foto (sin voz en la PC)."""
+        self._announce(texto, imagen=foto, movil_jugando=True)
+
     def _on_camera_status(self, camara: dict, responde: bool) -> None:
         nombre = jarvis_camaras.como_se_llama(camara)
         if responde:
@@ -114,6 +118,25 @@ class CamarasMixin:
         else:
             self._announce(f"{nombre[0].upper()}{nombre[1:]} dejó de responder hace unos minutos: puede estar "
                            "sin luz o sin wifi.", alarm=True)
+
+    def _tool_camera_alerts(self, enabled: bool) -> str:
+        core.guardar_preferencia(PREF_AVISOS, "1" if enabled else "0")
+        self._request_tool_ui_action("refresh_camera_alerts", None)
+        if enabled:
+            return "Listo: te aviso cuando las cámaras detecten a alguien."
+        return "Pausé los avisos de las cámaras. Las rutinas por cámara siguen andando; «activá los avisos de las cámaras» los vuelve a prender."
+
+    def _refrescar_boton_avisos(self) -> None:
+        vista = self.__dict__.get("_vista_camaras")
+        if vista is not None:
+            vista.pintar_avisos(self._avisos_camaras_activos())
+
+    def _alternar_avisos_camaras(self) -> None:
+        """Botón de la sección Cámaras (hilo de Tk)."""
+        activos = not self._avisos_camaras_activos()
+        core.guardar_preferencia(PREF_AVISOS, "1" if activos else "0")
+        logging.info("Avisos de cámaras: %s (botón).", "activos" if activos else "en pausa")
+        self._refrescar_boton_avisos()
 
     def _on_camera_stuck(self, camara: dict, ultima) -> None:
         nombre = jarvis_camaras.como_se_llama(camara)

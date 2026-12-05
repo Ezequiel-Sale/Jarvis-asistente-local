@@ -167,12 +167,16 @@ _DB_A_FORM = {
 # de 35 nombres (y dos se llamaban igual, «Navegar en Brave»: la segunda no se podía elegir).
 CATEGORIAS = (
     "Básicas", "Tele", "Monitores y pantalla", "Audio", "Música y vídeo", "Programas, juegos y ventanas",
-    "Navegador", "Equipo y energía", "Avisos e información", "Jarvis", "Otras",
+    "Navegador", "Equipo y energía", "Avisos e información", "Cámaras", "Jarvis", "Otras",
 )
 CATALOGO: dict[str, tuple[str, str, str]] = {
     "routine_wait": ("Básicas", "Esperar", "Pausa unos segundos antes del paso siguiente (p. ej. a que cargue algo)."),
     "say_text": ("Básicas", "Decir un mensaje", "Jarvis lo dice en voz alta y lo escribe en el chat y en el celular."),
     "notify_phone": ("Básicas", "Avisar al celular", "Una notificación en la app del celular, sin hablar en la PC."),
+    "show_cameras": ("Cámaras", "Mostrar las cámaras", "Abre la sección Cámaras; con una cámara, esa ampliada."),
+    "camera_light": ("Cámaras", "Luz de una cámara", "Prende o apaga la luz blanca (una cámara o todas)."),
+    "camera_snapshot": ("Cámaras", "Foto de una cámara", "Saca una foto y la guarda en Imágenes\Jarvis\Cámaras."),
+    "camera_siren": ("Cámaras", "Sirena de una cámara", "Hace sonar la sirena. Siempre pide permiso."),
     "close_program": ("Programas, juegos y ventanas", "Cerrar un programa",
                       "Por su nombre, varios separados por comas (Discord, Spotify…). Nunca Jarvis ni el sistema."),
     "open_file": ("Programas, juegos y ventanas", "Abrir un archivo", "Un documento, foto o carpeta por su ruta."),

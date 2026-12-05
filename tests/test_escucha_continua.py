@@ -19,6 +19,12 @@ def _bloque(valor: int) -> bytes:
     return struct.pack(f"<{ww.BLOQUE}h", *([valor] * ww.BLOQUE))
 
 
+def _hablando(cuantos: int) -> list[bytes]:
+    """Voz que sube y baja (una voz real nunca tiene la energía constante; un zumbido sí, y desde
+    2026-12-05 cuenta como silencio)."""
+    return [_bloque(3000 if i % 2 else 1500) for i in range(cuantos)]
+
+
 class _MicrofonoFalso:
     def __init__(self, bloques: list[bytes]) -> None:
         self.bloques = list(bloques)
@@ -110,7 +116,7 @@ class RecordingTests(unittest.TestCase):
     @patch("jarvis_wakeword.guardar_wav", return_value="larga.wav")
     def test_maximum_length(self, guardar: Mock) -> None:
         detector = self._detector()
-        mic = _MicrofonoFalso([_bloque(3000)] * 1000)
+        mic = _MicrofonoFalso(_hablando(1000))
         detector._grabar_frase(mic, 0.0, [_bloque(3000)])
         duracion = len(guardar.call_args.args[0]) * ww.SEGUNDOS_POR_BLOQUE
         self.assertAlmostEqual(duracion, ww.MAXIMO_FRASE, delta=0.1)
@@ -366,7 +372,7 @@ class FraseCortadaTests(unittest.TestCase):
     def test_recording_knows_it_was_cut(self, _guardar: Mock) -> None:
         detector = ww.DetectorPalabraActivacion(queue.Queue(), lambda: True, continua=lambda: True)
         self.assertGreaterEqual(ww.MAXIMO_FRASE, 25.0)
-        detector._grabar_frase(_MicrofonoFalso([_bloque(3000)] * 1000), 0.0, [_bloque(3000)])
+        detector._grabar_frase(_MicrofonoFalso(_hablando(1000)), 0.0, [_bloque(3000)])
         self.assertTrue(detector.ultima_cortada)
         detector._grabar_frase(_MicrofonoFalso([_bloque(3000)] * 10 + [_bloque(0)] * 40), 0.0, [_bloque(3000)])
         self.assertFalse(detector.ultima_cortada)

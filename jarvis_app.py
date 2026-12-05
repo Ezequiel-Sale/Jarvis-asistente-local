@@ -587,14 +587,19 @@ class JarvisApp(
         self.root.lift()
         self.root.focus_force()
 
-    def _announce(self, text: str, *, alarm: bool = False, imagen: bytes | None = None) -> None:
+    def _announce(self, text: str, *, alarm: bool = False, imagen: bytes | None = None,
+                  movil_jugando: bool = False) -> None:
         """Aviso que no responde a una orden: chat, notificación de Windows,
         sonido opcional y voz. No cambia el estado ocupado/libre de la app.
 
         Jugando (modo juego con silencio), los avisos no urgentes solo quedan en el chat y se
         resumen al cerrar el juego; las alarmas y los de temperatura suenan igual."""
         if getattr(self, "_game_quiet", False) is True and not alarm:
-            self._quiet_message(text)
+            # movil_jugando (cámaras, 2026-12-05): sin voz ni burbuja sobre el juego, pero el celular avisa.
+            if movil_jugando:
+                self._quiet_message(text, aviso="info", imagen=imagen)
+            else:
+                self._quiet_message(text)
             self._quiet_backlog = [*getattr(self, "_quiet_backlog", []), text]
             return
         if imagen:
@@ -1000,7 +1005,7 @@ class JarvisApp(
                     elif event[0] == "camera_alarm":
                         self._on_camera_alarm(event[1], event[2])
                     elif event[0] == "camera_alarm_ready":
-                        self._announce(event[1], imagen=event[2])
+                        self._avisar_camara(event[1], event[2])
                     elif event[0] == "camera_status":
                         self._on_camera_status(event[1], event[2])
                     elif event[0] == "camera_stuck":
@@ -1132,6 +1137,9 @@ class JarvisApp(
                                 )
                             elif action == "show_cameras":
                                 result = self._mostrar_camaras(value)
+                            elif action == "refresh_camera_alerts":
+                                self._refrescar_boton_avisos()
+                                result = "ok"
                             elif action == "rescale_jarvis":
                                 result = self._reaplicar_escala()
                             elif action == "set_compact":

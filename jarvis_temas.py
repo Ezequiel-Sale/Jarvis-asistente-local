@@ -84,7 +84,7 @@ TEMAS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
     ),
     # 2026-12-03 (SENTINEL): las de las cámaras de seguridad, solo si se habla de cámaras.
     CAMARAS: (
-        frozenset({"show_cameras", "camera_light", "camera_siren", "camera_snapshot"}),
+        frozenset({"show_cameras", "camera_light", "camera_siren", "camera_snapshot", "camera_alerts"}),
         re.compile(r"\b(?:camaras?|sirena|seguridad|vigil\w*|patio|vereda|porton|garage|garaje|"
                    r"quien\s+(?:esta|hay|anda)|alguien\s+afuera)\b"),
     ),

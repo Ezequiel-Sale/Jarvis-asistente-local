@@ -191,5 +191,61 @@ class DisparadorCamaraTests(unittest.TestCase):
                          "al detectar a alguien en la cámara frente")
 
 
+class FrasesTests(unittest.TestCase):
+    def test_rutina_por_camara_con_una_frase(self):
+        from jarvis_routines import DISPARADOR_CAMARA, detectar_disparador
+
+        self.assertEqual(detectar_disparador("cuando la cámara del frente detecte a alguien, prendé la luz de la "
+                                             "cámara del frente"),
+                         (DISPARADOR_CAMARA, "frente", "prendé la luz de la cámara del frente", False))
+        self.assertEqual(detectar_disparador("Cuando las cámaras detecten movimiento avisame al celular")[:3],
+                         (DISPARADOR_CAMARA, "", "avisame al celular"))
+        self.assertEqual(detectar_disparador("cuando haya alguien en la cámara del salón: sacale una foto")[:2],
+                         (DISPARADOR_CAMARA, "salón"))
+        self.assertTrue(detectar_disparador("cuando la cámara 91 detecte a alguien prendé la luz sin preguntar")[3])
+        self.assertEqual(detectar_disparador("cuando abra Spotify, poné el volumen al 20")[0], "programa_abierto")
+
+    def test_pausar_y_activar_avisos(self):
+        from jarvis_camaras import detectar
+
+        self.assertEqual(detectar("pausá los avisos de las cámaras"), ("camera_alerts", {"enabled": False}))
+        self.assertEqual(detectar("Desactivá las alertas de la cámara"), ("camera_alerts", {"enabled": False}))
+        self.assertEqual(detectar("activá los avisos de las cámaras"), ("camera_alerts", {"enabled": True}))
+        self.assertEqual(detectar("volvé a activar las notificaciones de las cámaras"),
+                         ("camera_alerts", {"enabled": True}))
+
+
+class RutinaConOrdenesTests(unittest.TestCase):
+    def test_la_frase_arma_la_rutina_con_la_luz(self):
+        from unittest.mock import Mock
+
+        from jarvis_app import JarvisApp
+
+        host = Mock()
+        host._chained_orders.return_value = None
+        host._direct_tool_for = lambda texto: JarvisApp._direct_tool_for(host, texto)
+        pedido = JarvisApp._rutina_de_evento_con_ordenes(
+            host, "cuando la cámara del frente detecte a alguien, prendé la luz de la cámara del frente")
+        self.assertIsNotNone(pedido)
+        self.assertEqual(pedido.trigger, "camera_detection")
+        self.assertEqual(pedido.program, "frente")
+        self.assertIn("camera_light", pedido.steps_json)
+
+
+class JugandoTests(unittest.TestCase):
+    def test_jugando_el_aviso_de_camara_va_al_celular_con_la_foto(self):
+        from unittest.mock import Mock
+
+        from jarvis_app import JarvisApp
+
+        host = Mock(_game_quiet=True, _quiet_backlog=[])
+        JarvisApp._announce(host, "Detecté una persona en la cámara del frente.", imagen=b"jpg", movil_jugando=True)
+        host._quiet_message.assert_called_once_with("Detecté una persona en la cámara del frente.", aviso="info",
+                                                    imagen=b"jpg")
+        host2 = Mock(_game_quiet=True, _quiet_backlog=[])
+        JarvisApp._announce(host2, "Otro aviso.")
+        host2._quiet_message.assert_called_once_with("Otro aviso.")
+
+
 if __name__ == "__main__":
     unittest.main()

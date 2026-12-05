@@ -284,6 +284,39 @@ class AppFilterTests(unittest.TestCase):
         self.assertEqual(limpiados, {ruta, transcriptos[0]})  # se borran los dos
 
     @patch("audio_capture.limpiar_audio")
+    def test_long_accepted_clip_with_a_video_keeps_only_your_part(self, _limpiar: Mock) -> None:
+        """2026-12-05: un trozo de 25 s con un video de fondo que pasaba entero se transcribía entero."""
+        import jarvis_hablante
+
+        carpeta = Path(tempfile.mkdtemp())
+        ruta = _wav(carpeta, "largo.wav", np.concatenate([_voz(3.0, 5000), _voz(9.0, 5000)]))
+        host = _host(TRAMO_DESDE=JarvisApp.TRAMO_DESDE)
+        host._speaker_rejected = lambda _ruta, **_k: False  # el trozo entero pasa
+        host._last_speaker_check = jarvis_hablante.Resultado(True, 0.5, 12.0)
+        host.speaker_verifier.buscar_tramo.return_value = (0, 3 * 16000, 0.6)  # tu voz, al principio
+        host._continuous_cut = True
+        transcriptos = []
+        with patch("jarvis_core.procesar_stt", side_effect=lambda r, **_k: transcriptos.append(r) or "abrí brave"):
+            JarvisApp._continuous_worker(host, ruta, False)
+        self.assertNotEqual(transcriptos[0], ruta)  # solo tu parte
+        self.assertFalse(host._continuous_cut)  # al final ya no eras vos: lo siguiente no se une sin filtro
+
+    @patch("audio_capture.limpiar_audio")
+    def test_long_clip_with_your_voice_until_the_end_still_continues(self, _limpiar: Mock) -> None:
+        import jarvis_hablante
+
+        carpeta = Path(tempfile.mkdtemp())
+        ruta = _wav(carpeta, "largo.wav", _voz(12.0, 5000))
+        host = _host(TRAMO_DESDE=JarvisApp.TRAMO_DESDE)
+        host._speaker_rejected = lambda _ruta, **_k: False
+        host._last_speaker_check = jarvis_hablante.Resultado(True, 0.5, 12.0)
+        host.speaker_verifier.buscar_tramo.return_value = (0, 12 * 16000, 0.6)
+        host._continuous_cut = True
+        with patch("jarvis_core.procesar_stt", return_value="abrí brave"):
+            JarvisApp._continuous_worker(host, ruta, False)
+        self.assertTrue(host._continuous_cut)
+
+    @patch("audio_capture.limpiar_audio")
     def test_wakeword_command_from_other_voice(self, limpiar: Mock) -> None:
         host = _host()
         host._speaker_rejected = lambda _ruta, **_k: True

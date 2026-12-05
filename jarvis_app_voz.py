@@ -615,6 +615,10 @@ class VozMixin:
             # «Solo mi voz»: si no es tu voz, ni se transcribe (decision queda en None). En un trozo
             # largo con la tele de fondo se busca el tramo con tu voz y se transcribe solo ese.
             recorte = audio_path if confiar else self._speaker_clip(audio_path)
+            if not confiar and self.__dict__.get("_tramo_al_final") is False:
+                # Cortada por el tope, pero al final ya no eras vos (el video siguió): lo que venga después
+                # no es la continuación de tu frase y vuelve a pasar por «solo mi voz».
+                self._continuous_cut = False
             if recorte is not None:
                 audio_path_original, audio_path = audio_path, recorte
                 try:  # cuánta voz hubo de verdad: con 0,4 s no caben 456 caracteres
@@ -709,12 +713,17 @@ class VozMixin:
             self._interrupt_speech()
         if accion != "orden":
             return
-        from jarvis_commands import frase_incompleta
+        from jarvis_commands import frase_incompleta, quitar_repeticion
+
+        texto = quitar_repeticion(texto)  # «X X»: la misma frase dos veces (2026-12-05)
 
         anterior = getattr(self, "_continuous_partial", None)
         if anterior:
-            # La continuación de una frase cortada por una pausa: «… de» + «fútbol».
-            texto = f"{anterior} {texto}"
+            # La continuación de una frase cortada por una pausa: «… de» + «fútbol». Si repetiste la frase
+            # entera (Jarvis no te respondía), queda una sola (2026-12-05).
+            from jarvis_commands import unir_continuacion
+
+            texto = unir_continuacion(anterior, texto)
             self._continuous_partial = None
             self._continuous_partial_cut = False
         elif palabra_suelta_desconocida(texto, self._direct_tool_for):
@@ -806,28 +815,37 @@ class VozMixin:
         return not resultado.aceptada
 
     TRAMO_DESDE = 2.5  # s de voz: con menos, el trozo no es «largo con ruido de fondo»
+    # 2026-12-05: un trozo largo (un video de fondo) que se parece a tu voz se transcribía entero, con lo
+    # que decía el video. Desde estos s de voz se recorta tu tramo aunque el trozo entero pase.
+    RECORTE_DESDE = 6.0
+    FINAL_TRAMO = 1.0  # s: tu tramo «llega al final» del trozo si termina a menos de esto
 
     def _speaker_clip(self, audio_path: str) -> str | None:
         """Escucha continua: la ruta a transcribir si es tu voz (la misma, o un recorte con solo tu
         tramo cuando el trozo largo mezcla la tele o un directo); None si no es tu voz."""
+        self._tramo_al_final = True  # lo lee _continuous_worker: ¿tu voz sigue al final del trozo?
         if not getattr(self, "_speaker_filter", False):
             return audio_path
         # Con «¿Quisiste decir…?» abierta, un «sí» demasiado corto para la huella pasa (como en las
         # confirmaciones); fuera de esa pregunta, no.
         corta = {"corta_pasa": True} if self.__dict__.get("_correccion_pendiente") is not None else {}
-        if not self._speaker_rejected(audio_path, **corta):
-            return audio_path
+        aceptado = not self._speaker_rejected(audio_path, **corta)
+        if aceptado:
+            resultado = self.__dict__.get("_last_speaker_check")
+            if resultado is None or (resultado.segundos_voz or 0) < VozMixin.RECORTE_DESDE:
+                return audio_path
         try:
             muestras = jarvis_hablante.leer_wav(audio_path)
-            if jarvis_hablante.solo_voz(muestras)[1] < self.TRAMO_DESDE:
+            if not aceptado and jarvis_hablante.solo_voz(muestras)[1] < self.TRAMO_DESDE:
                 return None
             tramo = self.speaker_verifier.buscar_tramo(muestras, self._speaker_strictness)
         except Exception:
             logging.exception("No se pudo buscar tu voz dentro del trozo.")
-            return None
+            return audio_path if aceptado else None
         if tramo is None:
-            return None
+            return audio_path if aceptado else None
         inicio, fin, parecido = tramo
+        self._tramo_al_final = len(muestras) - fin <= VozMixin.FINAL_TRAMO * jarvis_hablante.FRECUENCIA
         import tempfile
 
         descriptor, ruta = tempfile.mkstemp(suffix=".wav", prefix="jarvis_tramo_")

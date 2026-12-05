@@ -743,6 +743,16 @@ def crear_registro_herramientas(
         exposed=False,  # solo como orden directa («compilá e instalá Jarvis») o con el botón de la sección Claude
     )
     registry.register(
+        "camera_alerts",
+        "Activa (enabled=true) o pausa los avisos de las cámaras de seguridad cuando detectan a alguien "
+        "(en la PC y en el celular). Las rutinas por cámara y el aviso de cámara caída siguen igual.",
+        {"type": "object", "properties": {"enabled": {"type": "boolean"}}, "required": ["enabled"],
+         "additionalProperties": False},
+        lambda enabled: host._tool_camera_alerts(enabled),
+        label="Avisos de las cámaras",
+        timeout_seconds=10,
+    )
+    registry.register(
         "show_cameras",
         "Muestra las cámaras de seguridad en vivo en Jarvis (sección Cámaras); con camera, esa cámara "
         "ampliada en HD con el control para moverla.",
@@ -758,7 +768,7 @@ def crear_registro_herramientas(
         {"type": "object", "properties": {"on": {"type": "boolean"}, **camara}, "required": ["on"],
          "additionalProperties": False},
         host._tool_camera_light,
-        risk=ToolRisk.MEDIUM,
+        risk=ToolRisk.LOW,  # 2026-12-05: una luz; así va en rutinas automáticas
         label="Luz de la cámara",
         timeout_seconds=25,
     )

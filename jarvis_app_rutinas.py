@@ -266,6 +266,13 @@ class RutinasMixin:
             if candidata is not None and candidata[0] != "service_control" \
                     and candidata[1].get("action") != "kill_hung":
                 orden = candidata
+        if orden is None:
+            import jarvis_camaras
+
+            # Luz, foto, mostrar y avisos (2026-12-05); la sirena no: siempre se confirma aparte.
+            candidata = jarvis_camaras.detectar(texto)
+            if candidata is not None and candidata[0] != "camera_siren":
+                orden = candidata
         if orden is not None:
             return orden
         if (porcentaje := detectar_comando_volumen(texto)) is not None:

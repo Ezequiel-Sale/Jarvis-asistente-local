@@ -771,6 +771,30 @@ _DIAGNOSTIC_PATTERNS = (
 )
 
 
+def unir_continuacion(anterior: str, texto: str) -> str:
+    """Une una frase cortada con lo que siguió. Si lo nuevo repite lo anterior (la dijiste de nuevo
+    porque Jarvis no respondía), o lo anterior ya contiene lo nuevo, queda una sola."""
+    a, b = _normalizar_consulta(anterior).strip(" .,"), _normalizar_consulta(texto).strip(" .,")
+    if not a:
+        return texto
+    if not b or b in a:
+        return anterior
+    if a in b:
+        return texto
+    # «X X» dentro de lo anterior (Whisper ya juntó las dos veces): la mitad
+    unido = f"{anterior} {texto}"
+    return quitar_repeticion(unido)
+
+
+def quitar_repeticion(texto: str) -> str:
+    """«Prendé la luz Prendé la luz» → «Prendé la luz»: la misma frase dos veces seguidas."""
+    palabras = texto.split()
+    mitad = len(palabras) // 2
+    if mitad >= 3 and len(palabras) % 2 == 0 and             _normalizar_consulta(" ".join(palabras[:mitad])).strip(" .,") ==             _normalizar_consulta(" ".join(palabras[mitad:])).strip(" .,"):
+        return " ".join(palabras[:mitad])
+    return texto
+
+
 def _normalizar_consulta(texto: str) -> str:
     descompuesto = unicodedata.normalize("NFKD", texto.casefold())
     sin_tildes = "".join(c for c in descompuesto if not unicodedata.combining(c))
