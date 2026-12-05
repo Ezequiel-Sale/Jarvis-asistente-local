@@ -34,7 +34,7 @@ STT_MODEL = "Systran/faster-whisper-small"
 STT_PROMPT = (
     "Órdenes para Jarvis: pausa, reanuda, silencia, mutea, desmutea la pestaña de YouTube "
     "en Brave, monitor 1, monitor 2, haz clic, volumen, Spotify. Maximiza, agranda, minimiza, restaura, "
-    "recarga la página."
+    "recarga la página. Claude Code."
 )
 # 2026-11-20: tres hilos cargaban librerías nativas a la vez al arrancar (openwakeword/scipy en el hilo
 # principal, MediaPipe/matplotlib en el de gestos y .NET para los sensores) y a veces se trababan para

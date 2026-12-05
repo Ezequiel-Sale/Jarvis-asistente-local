@@ -732,6 +732,17 @@ def crear_registro_herramientas(
         exposed=False,  # solo como orden directa («reiniciá Claude»): no cambia lo que se le ofrece al modelo
     )
     registry.register(
+        "update_jarvis",
+        "Corre los tests, compila Jarvis y lo reinstala con la versión nueva (después de que Claude Code "
+        "cambió el código). Jarvis se cierra y vuelve a abrirse solo.",
+        {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        lambda: host._tool_update_jarvis(),
+        risk=ToolRisk.MEDIUM,
+        label="Compilar e instalar Jarvis",
+        timeout_seconds=2400,
+        exposed=False,  # solo como orden directa («compilá e instalá Jarvis») o con el botón de la sección Claude
+    )
+    registry.register(
         "show_cameras",
         "Muestra las cámaras de seguridad en vivo en Jarvis (sección Cámaras); con camera, esa cámara "
         "ampliada en HD con el control para moverla.",

@@ -454,7 +454,7 @@ El `.exe` usa siempre el `init_db.sql` empaquetado (`_MEIPASS`), no el que haya 
 
 **Tests** (177, todos pasan a 2026-11-05):
 ```bash
-.venv313/Scripts/python.exe -m unittest discover -s tests
+.venv313/Scripts/python.exe tests/correr.py   # = unittest discover, con las ventanas en el monitor secundario
 ```
 `tests/` no tiene `__init__.py`, por eso `-s tests` sin `-t .`. Los tests mockean Ollama/TTS y usan BD temporales (`tempfile` + `patch` de `core.DB_PATH`).
 
@@ -576,6 +576,13 @@ El `.exe` usa siempre el `init_db.sql` empaquetado (`_MEIPASS`), no el que haya 
     - el video corre solo con la sección a la vista y la ventana visible.
   - **Herramientas:** `show_cameras`, `camera_light` (MEDIUM), `camera_siren` (HIGH, con confirmación) y `camera_snapshot`. Se ofrecen al modelo solo con el tema «camaras» de `jarvis_temas`.
   - **Órdenes directas:** `jarvis_camaras.detectar`.
+  - **Alarmas y caídas [2026-12-05]** (`jarvis_cam_alarmas.VigilanteAlarmas`, un hilo por cámara, arranca con Jarvis):
+    - se conecta por DVRIP, pide las alarmas (`GUARD` 1500; las GEOTEK responden 1501 con Ret 100) y manda `KeepAlive` (1006) cada 20 s. Sin nada de vuelta en 75 s, reconecta;
+    - `AlarmInfo` (1504) con `Status` «Start» → `camera_alarm` si el `Event` es de persona, movimiento o auto (`tipo_de_evento`); otros se anotan en el registro. Como mucho un aviso cada 2 min por cámara;
+    - el aviso (`_on_camera_alarm`) saca la foto por DVRIP sin guardarla en disco y la manda con `_announce(..., imagen=)`: chat, Windows, voz y el celular. Los avisos se apagan con la preferencia `camaras_avisos` = "0";
+    - una cámara que no se puede usar durante 3 min seguidos avisa una vez (con alarma) y otra al volver (`camera_status`);
+    - nombres para los avisos: `jarvis_camaras.LUGARES` («la cámara del frente»).
+    - **Celular:** `ServidorMovil.mensaje(..., imagen=)` guarda las últimas 20 fotos en memoria y el evento `assistant` lleva `image`; la app la pide con `GET /api/image/<id>` y la muestra en el chat y en la notificación (BigPictureStyle). Tocar la foto (o la captura de una confirmación) la abre a pantalla completa con `ZoomImageView` (`MainActivity.showPhoto`: pellizcar, arrastrar, doble toque; un toque, ✕ o atrás la cierran).
 - **«Reiniciá Claude» [2026-12-04, pedido del usuario]** — `jarvis_reiniciar_claude`: la orden directa `restart_claude` (MEDIUM, `exposed=False`) usa la opción «Reiniciar Claude» del menú del ícono de la app de escritorio de Claude en la bandeja, que el usuario prefiere a cerrarla y volver a abrirla. Lo hace con UI Automation, sin mover el mouse:
   1. Abre «Mostrar iconos ocultos» si hace falta.
   2. Pone el foco en el ícono « Claude» (`NotifyItemIcon`).
@@ -583,6 +590,13 @@ El `.exe` usa siempre el `init_db.sql` empaquetado (`_MEIPASS`), no el que haya 
   4. Deja la bandeja como estaba.
 
   Mandarle a `Electron_NotifyIconHostWindow` el mensaje del clic derecho no abre el menú (se probó). Si Claude no está abierto, lo abre.
+- **«Compilá e instalá Jarvis» [2026-12-04, pedido del usuario]** — `jarvis_actualizar`: la orden directa `update_jarvis` (MEDIUM, `exposed=False`), el botón «Instalar cambios» de la sección Claude o la frase escrita ahí (no se le manda a Claude). Claude Code no puede instalar (no tiene PowerShell ni acceso a la carpeta instalada) y ya no tiene permiso para PyInstaller; sus instrucciones le dicen que lo recuerde al terminar un cambio.
+  1. Corre los tests y compila en el proyecto (`.venv313`, sin las variables del Jarvis empaquetado). Si algo falla, no instala nada.
+  2. Lanza aparte un PowerShell (`SCRIPT`) que espera 8 s (para que termine de hablar), cierra Jarvis con `cerrar.solicitud`, copia `dist\Jarvis` y lo reabre con la tarea «Jarvis». Registro: `logs\actualizacion.log` de la carpeta instalada.
+  3. No se hace con Claude trabajando ni desde el código (solo el Jarvis instalado). Con un juego abierto queda pendiente (`_actualizar_al_cerrar_juego`) y arranca sola en `_on_game_stopped`.
+  4. «Actualizá Jarvis» se revisa antes que `jarvis_winget` (que lo tomaba como actualizar un programa).
+- **Tests en el monitor secundario [2026-12-04, pedido del usuario]** — `tests/correr.py` corre `unittest discover` con las ventanas de Tk de los tests en el monitor que no es el principal (antes tapaban lo que el usuario miraba). Lo usan `jarvis_actualizar` y Claude Code; CI sigue con `unittest discover`.
+- **Sección Claude a media pantalla [2026-12-04]:** si los botones de la cabecera no entran, bajan a un segundo renglón; Dictar y Enviar se empaquetan antes que el cuadro; burbujas, títulos, código y la nota se parten al ancho (`ajustar_al_ancho`). `TextoAjustado` cuenta las líneas hasta `end` con `update` (con `end-1c` faltaba la última línea).
 - **Inicio «Puente de mando» [2026-12-04, diseño elegido y ajustado por el usuario en el lienzo]** — `jarvis_ui_inicio.Inicio` reemplaza el panel de inicio.
   - **Sin marco:** en Inicio no se ven la barra lateral ni la cabecera de la sección; `_mostrar_marco` las saca en `_show_page` y las vuelve a poner en las demás secciones.
   - **Arriba:** cabecera propia con la pastilla de estado (`home_status`, que `_set_status` también actualiza), COMANDOS y COMPACTO. Debajo, la fecha, el saludo, el clima en dos renglones y la hora.
@@ -626,6 +640,7 @@ El `.exe` usa siempre el `init_db.sql` empaquetado (`_MEIPASS`), no el que haya 
     - listas numeradas «N. **Título**: detalle» como tarjetas de a dos;
     - viñetas y bloques de código.
   - **Dibujado:** solo se agregan los mensajes nuevos, y se rehace todo si la conversación se acorta (nueva conversación).
+  - **Dictar [2026-12-04]:** el botón «🎤 Dictar» del cuadro graba (`ClaudeMixin._claude_dictar`, su propio `GrabadorAudio`; no arranca si F9 está grabando); al tocarlo otra vez («■ Terminar») transcribe en un hilo con `core.procesar_stt` y publica `("claude_dictado", texto)`. El texto se suma al cuadro (`VistaClaude.insertar`) **sin enviarse**: lo revisás y tocás Enviar.
   - **Abajo:** sugerencias rápidas y el cuadro de texto con texto de ayuda (Ctrl+Enter o «Enviar»).
   - **Modo angosto del inicio [2026-12-04, pedido del usuario: Jarvis a media pantalla con Claude al lado]:** `Inicio._al_ancho` lo activa cuando el cuerpo mide menos de 1250 px (a escala 1).
     - **Sistema:** los anillos llevan el texto debajo y sin el segundo renglón; las fichas van en una fila con nombres cortos (VRAM, PICO GPU, ENCENDIDA, IA) y valores compactos; el texto de los discos se acorta.
@@ -634,3 +649,11 @@ El `.exe` usa siempre el `init_db.sql` empaquetado (`_MEIPASS`), no el que haya 
     - **Servicios:** «App del celular» se muestra como «Celular».
     - **Dock:** botones más angostos.
     - **Al cambiar de modo:** se vuelve a calcular el alto del contenido; si no, quedaba el del modo anterior.
+    - **Buenos días a media pantalla [2026-12-04]:** se oculta el título y el pronóstico va en corto (`pronostico_corto`: «Mín 16 °C · Máx 23 °C · Lluvia 25 %»), así entran el clima y el botón.
+- **Voz [2026-12-04, el usuario tenía que repetir las órdenes y las confirmaciones]:**
+  - **«Reiniciá Claude»:** la orden acepta cómo lo transcribe Whisper («Cloud Decode», «Kode», «Klaut Kodi», «reinisia», «reynísia», «Claudia» [2026-12-05]). Además, «Claude Code» está en la pista fija de Whisper (`STT_PROMPT`, que debe medir menos de 220 caracteres).
+  - **«Mostrame la cama del frente» [2026-12-05]:** `jarvis_camaras._MOSTRAR_CAMA` acepta «cama» por «cámara» solo con un verbo de mostrar y diciendo cuál («del frente»); «mostrame la cama» sola no es una orden.
+  - **Confirmaciones:** un «sí» o un «no» con la voz en la franja dudosa (parecido ≥ `PARECIDO_DUDOSO`) se transcribe y vale si la respuesta es clara. Antes se descartaba sin aviso: con unos 0,4 s de voz la huella se parece poco (0,16–0,21).
+  - **Umbral de voz adaptable [2026-12-04]:** con el micrófono de los G533 la voz llega muy baja (picos de unos 350 sobre 32767 y ruido de 20). Con el umbral fijo de 300, una frase entera daba 0,2 s de voz: la calibración no servía y las órdenes se grababan a medias.
+    - **Escucha:** `jarvis_wakeword.umbral_voz` usa el ruido × 3 con un piso de 80 (`MINIMO_UMBRAL_VOZ`; también `SegmentadorVoz.minimo_umbral`).
+    - **Huella de voz:** `jarvis_hablante.solo_voz` calcula su umbral con `umbral_de_voz` (percentil 20 de la grabación × 3, entre 80 y 300). Con un micrófono fuerte no cambia nada.

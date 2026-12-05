@@ -9,7 +9,9 @@ import jarvis_reiniciar_claude as r
 class FrasesTests(unittest.TestCase):
     def test_phrases(self) -> None:
         for frase in ("Reiniciá Claude", "reinicia claude code", "Jarvis, reiniciá a Claude por favor",
-                      "Claude se colgó", "resetea claude"):
+                      "Claude se colgó", "resetea claude",
+                      # Como las transcribió Whisper el 2026-12-04:
+                      "Reiniciar Cloud Decode", "Reinisia Claude Kode", "Reynísia Klaut Kodi.", "Reinicia Claudia"):
             self.assertEqual(r.detectar(frase), ("restart_claude", {}), frase)
         for frase in ("reiniciá la pc", "Claude, reiniciá el servidor", "reiniciá chrome"):
             self.assertIsNone(r.detectar(frase), frase)

@@ -29,16 +29,18 @@ PREFERENCIA_PROYECTO = "claude_proyecto"
 TIEMPO_MAXIMO = 45 * 60  # una tarea larga (editar, probar, compilar) puede tardar
 PERMITIDAS = (
     "Read", "Glob", "Grep", "Edit", "Write", "NotebookEdit", "TodoWrite", "WebSearch", "WebFetch",
-    "Bash(.venv313/Scripts/python.exe -m unittest:*)", "Bash(.venv313/Scripts/python.exe -m py_compile:*)",
-    "Bash(.venv313/Scripts/pyinstaller.exe:*)", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)",
-    "Bash(git show:*)",
+    "Bash(.venv313/Scripts/python.exe -m unittest:*)", "Bash(.venv313/Scripts/python.exe tests/correr.py:*)",
+    "Bash(.venv313/Scripts/python.exe -m py_compile:*)", "Bash(git status:*)", "Bash(git diff:*)",
+    "Bash(git log:*)", "Bash(git show:*)",
 )
 PROHIBIDAS = ("Bash(git push:*)", "Bash(git commit:*)", "Bash(git reset:*)", "Bash(git checkout:*)",
               "Bash(rm:*)", "Bash(del:*)")
 INSTRUCCIONES = (
     "Te escribe el usuario a través de Jarvis, su asistente de escritorio, que solo te pasa los mensajes. "
     "No puede aprobar permisos mientras trabajás: no hagas commit ni push (te lo pedirá aparte) y, si "
-    "necesitás algo que no te dejan, decilo en tu respuesta. Respondé en español, conciso, y empezá con una "
+    "necesitás algo que no te dejan, decilo en tu respuesta. No compiles ni instales Jarvis: lo hace Jarvis "
+    "cuando el usuario toca «Instalar cambios» o dice «compilá e instalá Jarvis»; al terminar un cambio, "
+    "recordáselo en una línea. Respondé en español, conciso, y empezá con una "
     "oración que resuma lo que hiciste o lo que encontraste: Jarvis la lee en voz alta."
 )
 

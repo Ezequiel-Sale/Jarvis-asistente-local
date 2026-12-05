@@ -128,15 +128,31 @@ class TextoAjustado(tk.Text):
         if not self.winfo_exists():
             return
         try:
-            cuenta = self.count("1.0", "end-1c", "displaylines")
+            # Hasta «end» (con el salto final): «end-1c» cuenta los cortes, una línea menos que las que se
+            # ven, y la última quedaba oculta. «update»: con el ancho actual, no el de antes.
+            cuenta = self.count("1.0", "end", "update", "displaylines")
         except tk.TclError:
             return
         lineas = cuenta[0] if isinstance(cuenta, tuple) else (cuenta or 0)
-        lineas = max(1, int(lineas) + (1 if self.get("end-2c") != "\n" and lineas == 0 else 0))
+        lineas = max(1, int(lineas))
         if int(self.cget("height")) != lineas:
             self.configure(height=lineas)
             if callable(TextoAjustado.al_cambiar):
                 TextoAjustado.al_cambiar()
+
+
+def ajustar_al_ancho(etiqueta: tk.Label, padre: tk.Misc, resta: int = 0, maximo: int | None = None) -> None:
+    """Parte el texto de ``etiqueta`` al ancho de ``padre`` (menos ``resta``) cada vez que cambia: con
+    Jarvis a media pantalla, un ``wraplength`` fijo dejaba el texto cortado."""
+    def acomodar(_evento=None) -> None:
+        if not etiqueta.winfo_exists():
+            return
+        ancho = padre.winfo_width() - resta
+        if ancho > 40:
+            etiqueta.configure(wraplength=min(ancho, maximo) if maximo else ancho)
+
+    padre.bind("<Configure>", acomodar, add="+")
+    acomodar()
 
 
 class VistaClaude:
@@ -167,9 +183,11 @@ class VistaClaude:
 
         self._sugerencias(marco)
         self._entrada(marco)
-        tk.Label(marco, text="Claude recuerda la conversación hasta que toques «Nueva conversación». También por voz: "
-                 "«Claude, …».", bg=t.BG, fg=t.MUTED, font=_F("texto", 9), anchor="w").grid(
-            row=4, column=0, sticky="ew", pady=(round(6 * e), 0))
+        nota = tk.Label(marco, text="Claude recuerda la conversación hasta que toques «Nueva conversación». «Dictar» "
+                        "escribe lo que decís en el cuadro; también por voz: «Claude, …».", bg=t.BG, fg=t.MUTED,
+                        font=_F("texto", 9), anchor="w", justify="left")
+        nota.grid(row=4, column=0, sticky="ew", pady=(round(6 * e), 0))
+        ajustar_al_ancho(nota, marco, round(80 * e))
 
         TextoAjustado.al_cambiar = lambda: kit.postergar(self.lienzo, self._acomodar, 40, clave="lista")
         app._claude_pintar = self.pintar
@@ -194,29 +212,53 @@ class VistaClaude:
         return caja
 
     def _cabecera(self, marco: tk.Frame) -> None:
+        """Ícono, título y botones. Si no entran a lo ancho (Jarvis a media pantalla), los botones bajan a
+        un segundo renglón y la descripción se parte en líneas (antes los botones quedaban afuera)."""
         app, e = self.app, self.e
         fila = tk.Frame(marco, bg=t.BG)
         fila.grid(row=0, column=0, sticky="ew")
-        self._icono(fila, round(44 * e), round(22 * e)).pack(side="left")
+        fila.grid_columnconfigure(1, weight=1)
+        self._icono(fila, round(44 * e), round(22 * e)).grid(row=0, column=0, sticky="nw")
         textos = tk.Frame(fila, bg=t.BG)
-        textos.pack(side="left", fill="x", expand=True, padx=(round(14 * e), round(14 * e)))
+        textos.grid(row=0, column=1, sticky="ew", padx=(round(14 * e), round(14 * e)))
         tk.Label(textos, text="Claude Code", bg=t.BG, fg=t.TEXT, font=_F("titulo_m", 19), anchor="w").pack(anchor="w")
-        tk.Label(textos, text="Trabaja en el código de Jarvis: lee, edita, corre los tests y compila. No hace commit "
-                 "ni push.", bg=t.BG, fg=t.MUTED, font=_F("texto", 10), anchor="w").pack(anchor="w")
-        app.claude_stop_button = tk.Button(fila, text="■  Detener", command=app._claude_stop, bg=t.PANEL, fg=t.ERROR,
-                                           disabledforeground=t.MUTED, activebackground=t.HOVER,
-                                           activeforeground=t.TEXT, relief="flat", bd=0, cursor="hand2",
-                                           font=_F("texto_m", 10), padx=round(16 * e), pady=round(9 * e),
-                                           highlightthickness=1, highlightbackground=t.BORDER)
-        app.claude_stop_button.pack(side="right", padx=(round(8 * e), 0))
-        tk.Button(fila, text="＋  Nueva conversación", command=app._claude_new, bg=t.PANEL, fg=t.TEXT,
-                  activebackground=t.HOVER, activeforeground=t.TEXT, relief="flat", bd=0, cursor="hand2",
-                  font=_F("texto_m", 10), padx=round(16 * e), pady=round(9 * e), highlightthickness=1,
-                  highlightbackground=t.BORDER_STRONG).pack(side="right", padx=(round(8 * e), 0))
-        app.claude_state = tk.Label(fila, text="●  LISTO", bg=t.BG, fg=t.CYAN, font=_F("mono", 9, "bold"),
+        descripcion = tk.Label(textos, text="Trabaja en el código de Jarvis: lee, edita y corre los tests. "
+                               "«Instalar cambios» compila y reinstala Jarvis.", bg=t.BG, fg=t.MUTED,
+                               font=_F("texto", 10), anchor="w", justify="left")
+        descripcion.pack(anchor="w", fill="x")
+        botones = tk.Frame(fila, bg=t.BG)
+        estilo = dict(bg=t.PANEL, activebackground=t.HOVER, activeforeground=t.TEXT, relief="flat", bd=0,
+                      cursor="hand2", font=_F("texto_m", 10), padx=round(16 * e), pady=round(9 * e),
+                      highlightthickness=1)
+        app.claude_state = tk.Label(botones, text="●  LISTO", bg=t.BG, fg=t.CYAN, font=_F("mono", 9, "bold"),
                                     padx=round(14 * e), pady=round(7 * e), highlightthickness=1,
                                     highlightbackground=t.BORDER_STRONG)
-        app.claude_state.pack(side="right", padx=(round(8 * e), 0))
+        app.claude_state.pack(side="left")
+        tk.Button(botones, text="＋  Nueva conversación", command=app._claude_new, fg=t.TEXT,
+                  highlightbackground=t.BORDER_STRONG, **estilo).pack(side="left", padx=(round(8 * e), 0))
+        tk.Button(botones, text="⟳  Instalar cambios", command=app._claude_install, fg=t.CYAN,
+                  highlightbackground=t.BORDER_STRONG, **estilo).pack(side="left", padx=(round(8 * e), 0))
+        app.claude_stop_button = tk.Button(botones, text="■  Detener", command=app._claude_stop, fg=t.ERROR,
+                                           disabledforeground=t.MUTED, highlightbackground=t.BORDER, **estilo)
+        app.claude_stop_button.pack(side="left", padx=(round(8 * e), 0))
+        self._botones_abajo: bool | None = None
+
+        def acomodar(_evento=None) -> None:
+            ancho = fila.winfo_width()
+            if ancho <= 1:
+                return
+            abajo = botones.winfo_reqwidth() + round(320 * e) > ancho
+            if abajo != self._botones_abajo:
+                self._botones_abajo = abajo
+                if abajo:
+                    botones.grid(row=1, column=0, columnspan=2, sticky="w", pady=(round(12 * e), 0))
+                else:
+                    botones.grid(row=0, column=2, sticky="e")
+            libre = ancho - round(58 * e) - (0 if abajo else botones.winfo_reqwidth())
+            descripcion.configure(wraplength=max(round(160 * e), libre))
+
+        botones.grid(row=0, column=2, sticky="e")
+        fila.bind("<Configure>", acomodar, add="+")
 
     def _sugerencias(self, marco: tk.Frame) -> None:
         e = self.e
@@ -236,7 +278,6 @@ class VistaClaude:
         caja.grid(row=3, column=0, sticky="ew")
         entrada = tk.Text(caja, height=2, bg=t.PANEL, fg=t.TEXT, insertbackground=t.TEXT, relief="flat", bd=0,
                           wrap="word", font=_F("texto", 11), highlightthickness=0, pady=round(6 * e))
-        entrada.pack(side="left", fill="both", expand=True)
         app.claude_input = entrada
         self._placeholder(entrada)
         app.claude_send_button = tk.Button(caja, text="Enviar  ➤", command=self._enviar, bg=t.VIOLET, fg=t.BG,
@@ -244,7 +285,42 @@ class VistaClaude:
                                            cursor="hand2", font=_F("texto_m", 10), padx=round(20 * e),
                                            pady=round(10 * e))
         app.claude_send_button.pack(side="right", anchor="s", padx=(round(12 * e), 0))
+        self.mic = tk.Button(caja, text="🎤  Dictar", command=app._claude_dictar, bg=t.PANEL_LIGHT, fg=t.VIOLET,
+                             activebackground=t.HOVER, activeforeground=t.TEXT, relief="flat", bd=0, cursor="hand2",
+                             font=_F("texto_m", 10), padx=round(14 * e), pady=round(10 * e), highlightthickness=1,
+                             highlightbackground=t.BORDER_STRONG)
+        self.mic.pack(side="right", anchor="s", padx=(round(12 * e), 0))
+        entrada.pack(side="left", fill="both", expand=True)  # después de los botones: si falta ancho, se achica él
         entrada.bind("<Control-Return>", self._enviar)
+        app._claude_pintar_mic = self.pintar_mic
+        app._claude_insertar = self.insertar
+        self.pintar_mic(app.__dict__.get("_claude_mic", ""))
+
+    def pintar_mic(self, estado: str) -> None:
+        """«grabando» (rojo, tocar para terminar), «transcribiendo» (deshabilitado) o "" (listo)."""
+        if not self.mic.winfo_exists():
+            return
+        if estado == "grabando":
+            self.mic.configure(text="■  Terminar", fg=t.ERROR, state="normal", highlightbackground=t.ERROR)
+        elif estado == "transcribiendo":
+            self.mic.configure(text="…  Transcribiendo", state="disabled", disabledforeground=t.MUTED,
+                               highlightbackground=t.BORDER_STRONG)
+        else:
+            self.mic.configure(text="🎤  Dictar", fg=t.VIOLET, state="normal", highlightbackground=t.BORDER_STRONG)
+
+    def insertar(self, texto: str) -> None:
+        """El dictado se suma al final del cuadro, sin enviar: lo revisás y tocás Enviar."""
+        entrada = self.app.claude_input
+        if getattr(entrada, "_jarvis_vacio", False):
+            entrada.delete("1.0", "end")
+            entrada.configure(fg=t.TEXT)
+            entrada._jarvis_vacio = False
+        previo = entrada.get("1.0", "end-1c")
+        if previo and not previo.endswith((" ", "\n")):
+            texto = " " + texto
+        entrada.insert("end", texto)
+        entrada.see("end")
+        entrada.focus_set()
 
     def _placeholder(self, entrada: tk.Text) -> None:
         texto = "Pedile un cambio a Claude… (Ctrl+Enter envía)"
@@ -345,13 +421,15 @@ class VistaClaude:
         fila = tk.Frame(self.lista, bg=t.BG)
         fila.pack(fill="x", pady=(round(8 * e), round(8 * e)))
         columna = tk.Frame(fila, bg=t.BG)
-        columna.pack(side="right", padx=(round(220 * e), round(4 * e)))
+        columna.pack(side="right", padx=(round(60 * e), round(4 * e)))
         tk.Label(columna, text=f"TÚ  ·  {hora}", bg=t.BG, fg=t.MUTED, font=_F("mono", 8)).pack(anchor="e")
         burbuja = tk.Frame(columna, bg=t.CYAN_DARK, padx=round(16 * e), pady=round(12 * e), highlightthickness=1,
                            highlightbackground=t.BORDER_STRONG)
         burbuja.pack(anchor="e", pady=(round(4 * e), 0))
-        tk.Label(burbuja, text=mensaje.strip(), bg=t.CYAN_DARK, fg=t.TEXT, font=_F("texto", 11), justify="left",
-                 wraplength=round(560 * e), anchor="w").pack(anchor="w")
+        texto = tk.Label(burbuja, text=mensaje.strip(), bg=t.CYAN_DARK, fg=t.TEXT, font=_F("texto", 11),
+                         justify="left", wraplength=round(560 * e), anchor="w")
+        texto.pack(anchor="w")
+        ajustar_al_ancho(texto, self.lista, round(110 * e), round(560 * e))
 
     def _respuesta(self, rol: str, mensaje: str, hora: str) -> None:
         e = self.e
@@ -389,14 +467,18 @@ class VistaClaude:
         if tipo == "parrafo":
             TextoAjustado(padre, fondo, t.TEXT).poner(valor).pack(fill="x", pady=(round(6 * e), 0))
         elif tipo == "titulo":
-            tk.Label(padre, text=valor, bg=fondo, fg=t.TEXT, font=_F("titulo_m", 12), anchor="w").pack(
-                anchor="w", pady=(round(12 * e), round(2 * e)))
+            titulo = tk.Label(padre, text=valor, bg=fondo, fg=t.TEXT, font=_F("titulo_m", 12), anchor="w",
+                              justify="left")
+            titulo.pack(anchor="w", pady=(round(12 * e), round(2 * e)))
+            ajustar_al_ancho(titulo, padre)
         elif tipo == "codigo":
             caja = tk.Frame(padre, bg=t.PANEL_LIGHT, padx=round(12 * e), pady=round(8 * e), highlightthickness=1,
                             highlightbackground=t.BORDER)
             caja.pack(fill="x", pady=(round(6 * e), 0))
-            tk.Label(caja, text=valor, bg=t.PANEL_LIGHT, fg=t.ORB_BRIGHT, font=_F("mono", 9), justify="left",
-                     anchor="w").pack(anchor="w")
+            codigo = tk.Label(caja, text=valor, bg=t.PANEL_LIGHT, fg=t.ORB_BRIGHT, font=_F("mono", 9),
+                              justify="left", anchor="w")
+            codigo.pack(anchor="w")
+            ajustar_al_ancho(codigo, caja, round(26 * e))
         elif tipo == "lista":
             for item in valor:
                 fila = tk.Frame(padre, bg=fondo)

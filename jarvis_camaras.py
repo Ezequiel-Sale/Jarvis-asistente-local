@@ -30,6 +30,17 @@ ORIGENES = (
     Path.home() / "Documents" / "PROYECTOS" / "security-camera" / "config_cameras.json",
 )
 CAMPOS = ("label", "ip", "user", "url")
+# Otros nombres de cada cámara («mostrame la cámara del frente» = la 77), sin tildes.
+ALIAS = {"frente": "77", "salon": "91"}
+LUGARES = {"77": "del frente", "91": "del salón"}  # para los avisos: «la cámara del frente»
+
+
+def como_se_llama(camara: dict) -> str:
+    """«la cámara del frente» o, si no tiene lugar, «la cámara GEOTEK 77»."""
+    for numero, lugar in LUGARES.items():
+        if numero in camara.get("nombre", ""):
+            return f"la cámara {lugar}"
+    return f"la cámara {camara.get('nombre', '')}".strip()
 
 
 def ruta_config() -> Path:
@@ -143,10 +154,13 @@ def _normal(texto: str) -> str:
 
 
 def buscar(camaras: list[dict], texto: str | None) -> list[dict]:
-    """Las cámaras que nombra ``texto`` («la 91», «geotek 77», «la primera»); todas si no nombra ninguna."""
+    """Las cámaras que nombra ``texto`` («la 91», «geotek 77», «la del frente», «la primera»); todas si no
+    nombra ninguna."""
     if not texto:
         return list(camaras)
     t = _normal(texto)
+    for alias, numero in ALIAS.items():
+        t = re.sub(rf"\b{alias}\b", numero, t)
     ordinales = {"primera": 0, "uno": 0, "1": 0, "segunda": 1, "dos": 1, "2": 1, "tercera": 2, "3": 2}
     encontradas = [c for c in camaras if _normal(c["nombre"]) in t or _normal(c["label"]) in t]
     if not encontradas:
@@ -413,6 +427,10 @@ _CAMARA = r"(?:la\s+|las\s+)?(?:camaras?|camara\s+de\s+seguridad|camaras\s+de\s+
 _MOSTRAR = re.compile(
     r"^(?:muestrame|muestra|abre|abreme|ver|quiero\s+ver|pon|ponme|pasame|ensename|que\s+se\s+ve\s+en)\s+"
     + _CAMARA + _CUAL + r"$")
+# «Mostrame la cama del frente» (2026-12-04, fue a la IA): Whisper corta «cámara» en «cama». Solo con
+# el verbo de mostrar y diciendo cuál («del frente», «de la entrada»), para no confundirla con una cama.
+_MOSTRAR_CAMA = re.compile(
+    r"^(?:muestrame|muestra|ver|quiero\s+ver|pasame|ensename)\s+la\s+cama\s+(?:del|de\s+la|de)\s+(?P<cual>.+)$")
 _LUZ = re.compile(
     r"^(?P<acc>prende|prendeme|enciende|encende|apaga|apagame)\s+(?:la\s+)?luz\s+(?:de\s+|en\s+)" + _CAMARA
     + _CUAL + r"$")
@@ -433,7 +451,7 @@ def detectar(texto: str) -> tuple[str, dict] | None:
     from jarvis_commands import _normalizar_consulta
 
     consulta = _normalizar_consulta(texto)
-    if (m := _MOSTRAR.fullmatch(consulta)) is not None:
+    if (m := _MOSTRAR.fullmatch(consulta) or _MOSTRAR_CAMA.fullmatch(consulta)) is not None:
         return "show_cameras", _cual(m)
     if (m := _LUZ.fullmatch(consulta)) is not None:
         return "camera_light", {"on": not m.group("acc").startswith("apaga"), **_cual(m)}

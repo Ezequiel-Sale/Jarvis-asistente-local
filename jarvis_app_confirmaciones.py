@@ -80,12 +80,23 @@ class ConfirmacionesMixin:
 
     def _free_approval_worker(self, audio_path: str, kind: str, reply) -> None:
         try:
+            dudosa = False
             if kind not in ConfirmacionesMixin.SIN_FILTRO_DE_VOZ and self._speaker_rejected(audio_path, corta_pasa=True):
-                # «Solo mi voz»: otra persona no confirma
-                self.events.put(("free_approval_result", None, "", reply))
-                return
+                # «Solo mi voz»: otra persona no confirma. 2026-12-04 (el usuario tenía que repetir los «sí»):
+                # un «sí» dura ~0,4 s y con tan poco audio tu huella se parece poco; en la franja dudosa se
+                # transcribe igual y vale solo si es un sí o un no claro.
+                if not self._voice_unsure():
+                    self.events.put(("free_approval_result", None, "", reply))
+                    return
+                dudosa = True
             transcript = limpiar_transcripcion_voz(core.procesar_stt(audio_path))
             decision = self._approval_decision(kind, transcript) if transcript else None
+            if dudosa:
+                logging.info("Confirmación con voz dudosa (parecido %.2f): %s.", self._last_speaker_check.similitud,
+                             "se acepta la respuesta" if decision is not None else "no es un sí o un no; se ignora")
+                if decision is None:
+                    self.events.put(("free_approval_result", None, "", reply))
+                    return
             # No se registra lo dicho: puede ser una conversación de fondo.
             logging.info("Respuesta sin «Hey Jarvis» a la confirmación %s: %r.", kind, decision)
             self.events.put(("free_approval_result", decision, transcript, reply))

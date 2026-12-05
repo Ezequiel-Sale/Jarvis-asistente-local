@@ -8,8 +8,13 @@ lo que toca la ventana pasa por ``_request_tool_ui_action``.
 from __future__ import annotations
 
 import logging
+import threading
 
+import jarvis_cam_alarmas
 import jarvis_camaras
+import jarvis_core as core
+
+PREF_AVISOS = "camaras_avisos"  # "0" = sin avisos de detección (las caídas se avisan igual)
 
 
 class CamarasMixin:
@@ -55,7 +60,59 @@ class CamarasMixin:
         elif anterior == "camaras":
             vista.salir()
 
+    # --- Alarmas y caídas (jarvis_cam_alarmas, 2026-12-05) -------------------------------------------
+
+    def _iniciar_alarmas_camaras(self) -> None:
+        """En un hilo del arranque: lee las cámaras y se suscribe a sus alarmas."""
+        try:
+            camaras = self._camaras().camaras
+        except Exception:
+            logging.exception("No se pudieron leer las cámaras para las alarmas.")
+            return
+        if not camaras:
+            return
+        vigilante = jarvis_cam_alarmas.VigilanteAlarmas(camaras, self.events.put)
+        self._alarmas_camaras = vigilante
+        vigilante.iniciar()
+        logging.info("Alarmas de cámaras: escuchando %d cámara(s).", len(camaras))
+
+    def _avisos_camaras_activos(self) -> bool:
+        try:
+            return core.obtener_preferencia(PREF_AVISOS) != "0"
+        except Exception:
+            return True
+
+    def _on_camera_alarm(self, camara: dict, tipo: str) -> None:
+        """Hilo de Tk: saca la foto en otro hilo y avisa en la PC y en el celular."""
+        if not self._avisos_camaras_activos():
+            return
+
+        def avisar() -> None:
+            import jarvis_cam_archivos
+
+            foto = None
+            try:
+                with jarvis_cam_archivos.DvripClient(camara["ip"], camara["user"], camara["pass"]) as cliente:
+                    foto = cliente.snapshot()
+            except Exception as error:
+                logging.warning("Cámara %s: no pude sacar la foto del aviso (%s).", camara["nombre"], error)
+            texto = f"{jarvis_cam_alarmas.TEXTOS.get(tipo, 'Detecté algo')} en {jarvis_camaras.como_se_llama(camara)}."
+            self.events.put(("camera_alarm_ready", texto, foto))
+
+        threading.Thread(target=avisar, name="JarvisAvisoCamara", daemon=True).start()
+
+    def _on_camera_status(self, camara: dict, responde: bool) -> None:
+        nombre = jarvis_camaras.como_se_llama(camara)
+        if responde:
+            self._announce(f"{nombre[0].upper()}{nombre[1:]} volvió a funcionar.")
+        else:
+            self._announce(f"{nombre[0].upper()}{nombre[1:]} dejó de responder hace unos minutos: puede estar "
+                           "sin luz o sin wifi.", alarm=True)
+
     def _cerrar_camaras(self) -> None:
+        alarmas = self.__dict__.get("_alarmas_camaras")
+        if alarmas is not None:
+            alarmas.detener()
         central = self.__dict__.get("_central_camaras")
         if central is not None:
             try:

@@ -54,6 +54,15 @@ class FeatureTests(unittest.TestCase):
         self.assertAlmostEqual(segundos, 1.0, delta=0.05)
         self.assertEqual(h.solo_voz(np.zeros(32000))[1], 0.0)
 
+    def test_quiet_microphone_still_counts_the_voice(self) -> None:
+        """2026-12-04: voz de ~150 y ruido de ~20 (G533): con el umbral fijo de 300 daba 0 s."""
+        rng = np.random.default_rng(1)
+        ruido = rng.normal(0, 20, 32000)
+        voz = rng.normal(0, 150, 16000)
+        senal = np.concatenate([ruido[:16000], voz, ruido[16000:]])
+        self.assertAlmostEqual(h.solo_voz(senal)[1], 1.0, delta=0.1)
+        self.assertEqual(h.solo_voz(senal, umbral=300.0)[1], 0.0)
+
     def test_similarity_threshold_and_average(self) -> None:
         a, b = np.array([1.0, 0, 0]), np.array([0, 1.0, 0])
         self.assertAlmostEqual(h.similitud(a, a * 5), 1.0)
@@ -236,6 +245,22 @@ class AppFilterTests(unittest.TestCase):
         host._speaker_rejected.assert_called_once_with("si.wav", corta_pasa=True)
 
     @patch("audio_capture.limpiar_audio")
+    def test_doubtful_voice_still_confirms_a_clear_yes_or_no(self, _limpiar: Mock) -> None:
+        """2026-12-04: había que repetir los «sí» (0,4 s de voz, parecido 0,16–0,21)."""
+        from types import SimpleNamespace
+
+        for parecido, dicho, decision, esperado in ((0.20, "Sí", True, True), (0.20, "hola qué tal", None, None),
+                                                     (0.10, "Sí", True, None)):
+            with self.subTest(parecido=parecido, dicho=dicho), patch("jarvis_core.procesar_stt", return_value=dicho):
+                host = _host()
+                host._speaker_rejected = Mock(return_value=True)
+                host._last_speaker_check = SimpleNamespace(aceptada=False, similitud=parecido, segundos_voz=0.4)
+                host._voice_unsure = lambda h=host: JarvisApp._voice_unsure(h)
+                host._approval_decision = Mock(return_value=decision)
+                JarvisApp._free_approval_worker(host, "si.wav", "plan", "r")
+                self.assertEqual(host.events.get_nowait()[1], esperado)
+
+    @patch("audio_capture.limpiar_audio")
     def test_long_clip_transcribes_only_your_segment(self, limpiar: Mock) -> None:
         carpeta = Path(tempfile.mkdtemp())
         ruta = _wav(carpeta, "largo.wav", np.concatenate([_voz(5.0, 5000), _voz(2.0, 200), _voz(4.0, 5000)]))
@@ -275,6 +300,7 @@ class AppFilterTests(unittest.TestCase):
     def test_other_voice_cannot_confirm(self, stt: Mock, _limpiar: Mock) -> None:
         host = _host()
         host._speaker_rejected = lambda _ruta, **_k: True
+        host._voice_unsure = lambda: False  # claramente otra voz (no la franja dudosa)
         reply = object()
         JarvisApp._free_approval_worker(host, "si.wav", "power", reply)
         stt.assert_not_called()

@@ -26,11 +26,16 @@ def _normal(texto: str) -> str:
     return " ".join("".join(c for c in texto if not unicodedata.combining(c)).split())
 
 
+# 2026-12-04: Whisper no conoce «Claude Code» y lo escribe como le suena: «Reiniciar Cloud Decode»,
+# «Reinisia Claude Kode», «Reynísia Klaut Kodi» (las tres fueron a la IA, que cerró un programa).
+_REINICIA = r"(?:re[iy]ni[cs]i\w*|reset\w*|refresc\w*)"
+# «Reinicia Claudia» (2026-12-04, la IA cerró y abrió Claude en 25 s).
+_CLAUDE = r"(?:claude?|claud[eioy]?|cloud[iy]?|clod|klau[dt]\w*|clau|claudio|claudia)"
+_CODE = r"(?:\s*(?:de\s*)?(?:code|kode|kodi|codi|cod|coud|cood))?"
 _FRASE = re.compile(
-    r"^(?:(?:jarvis|oye jarvis|por favor)\s+)?"
-    r"(?:reinicia|reiniciá|reiniciar|reinicie|resetea|reseteá|resetear|refresca|refrescá)\s+(?:a\s+)?"
-    r"(?:la\s+app\s+de\s+)?(?:claude|claud|cloud|clod)(?:\s+code)?(?:\s+por\s+favor)?$"
-    r"|^(?:claude|claud|cloud)(?:\s+code)?\s+se\s+(?:colgo|trabo|tildo|congelo)(?:\s+reinicialo)?$")
+    r"^(?:(?:jarvis|oye jarvis|por favor)\s+)?" + _REINICIA + r"\s+(?:a\s+)?(?:la\s+app\s+de\s+)?" + _CLAUDE + _CODE
+    + r"(?:\s+por\s+favor)?$"
+    r"|^" + _CLAUDE + _CODE + r"\s+se\s+(?:colgo|trabo|tildo|congelo)(?:\s+reinicialo)?$")
 
 
 def detectar(texto: str) -> tuple[str, dict] | None:

@@ -19,6 +19,11 @@ class LogicaTests(unittest.TestCase):
                          ("19 °C (sensación 20 °C), nublado, humedad 73 %, viento 4 km/h.",
                           "Rosario · Hoy: mínima 16 °C y máxima 23 °C, probabilidad de lluvia 31 %"))
 
+    def test_short_forecast_for_a_narrow_window(self) -> None:
+        self.assertEqual(inicio.pronostico_corto("Rosario · Hoy: mínima 16 °C y máxima 23 °C, probabilidad de lluvia 25 %"),
+                         "Mín 16 °C · Máx 23 °C · Lluvia 25 %")
+        self.assertEqual(inicio.pronostico_corto("otra cosa"), "otra cosa")
+
     def test_name_for_the_greeting(self) -> None:
         from unittest.mock import patch
 

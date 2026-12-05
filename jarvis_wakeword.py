@@ -71,7 +71,7 @@ class SegmentadorVoz:
     silencio_final: float = 1.3
     maximo: float = 25.0
     factor: float = 3.0
-    minimo_umbral: float = 300.0
+    minimo_umbral: float = 80.0  # = MINIMO_UMBRAL_VOZ (más abajo)
     # El pitido de aviso suena justo al empezar: si el micrófono lo capta no
     # debe contar como que el usuario ya habló.
     ignorar_inicio: float = 0.3
@@ -138,9 +138,15 @@ MAXIMO_FRASE = 25.0
 MINIMO_VOZ_FRASE = 0.35  # menos es un golpe, una tos o un clic
 
 
+# 2026-12-04: el mínimo era 300 y con el micrófono de los G533 la voz llega muy baja (picos de ~350,
+# ruido de 20): solo los picos de cada frase contaban como voz, las órdenes se grababan a medias y la
+# calibración medía 0,2 s de voz en frases enteras. El umbral sale del ruido (×3) con un piso bajo.
+MINIMO_UMBRAL_VOZ = 80.0
+
+
 def umbral_voz(ruido: float) -> float:
     """Energía a partir de la cual un bloque cuenta como voz."""
-    return max(ruido * 3.0, 300.0)
+    return max(ruido * 3.0, MINIMO_UMBRAL_VOZ)
 
 
 def guardar_wav(bloques: list[bytes]) -> str:

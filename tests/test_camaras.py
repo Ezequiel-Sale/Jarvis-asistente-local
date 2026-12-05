@@ -56,6 +56,8 @@ class BuscarTests(unittest.TestCase):
         self.assertEqual([c["nombre"] for c in buscar(self.camaras, "91")], ["GEOTEK 91"])
         self.assertEqual([c["nombre"] for c in buscar(self.camaras, "geotek 77")], ["GEOTEK 77"])
         self.assertEqual([c["nombre"] for c in buscar(self.camaras, "la segunda")], ["GEOTEK 91"])
+        self.assertEqual([c["nombre"] for c in buscar(self.camaras, "frente")], ["GEOTEK 77"])
+        self.assertEqual([c["nombre"] for c in buscar(self.camaras, "salón")], ["GEOTEK 91"])
         self.assertEqual(len(buscar(self.camaras, None)), 2)
         self.assertEqual(buscar(self.camaras, "patio"), [])
 
@@ -72,10 +74,15 @@ class OrdenesTests(unittest.TestCase):
         self.assertEqual(d("Mostrame las cámaras"), ("show_cameras", {}))
         self.assertEqual(d("mostrame las cámaras de seguridad"), ("show_cameras", {}))
         self.assertEqual(d("Jarvis, mostrame la cámara 91"), ("show_cameras", {"camera": "91"}))
+        self.assertEqual(d("Muéstrame la cámara del frente"), ("show_cameras", {"camera": "frente"}))
+        self.assertEqual(d("muestrame la camara del salon"), ("show_cameras", {"camera": "salon"}))
         self.assertEqual(d("prendé la luz de la cámara 77"), ("camera_light", {"on": True, "camera": "77"}))
         self.assertEqual(d("apagá la luz de las cámaras"), ("camera_light", {"on": False}))
         self.assertEqual(d("sacale una foto a la cámara 91"), ("camera_snapshot", {"camera": "91"}))
         self.assertEqual(d("activá la sirena de la cámara 77"), ("camera_siren", {"camera": "77"}))
+        # Whisper cortó «cámara» en «cama» (2026-12-04); sin decir cuál, es una cama.
+        self.assertEqual(d("Mostrame la cama del frente"), ("show_cameras", {"camera": "frente"}))
+        self.assertIsNone(d("mostrame la cama"))
         self.assertIsNone(d("mostrame el clima"))
         self.assertIsNone(d("prendé la luz del living"))
 

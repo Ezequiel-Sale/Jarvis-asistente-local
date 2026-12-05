@@ -114,14 +114,31 @@ def leer_wav(ruta: str) -> np.ndarray:
     return datos.astype(np.float64)
 
 
-def solo_voz(muestras: np.ndarray, umbral: float = 300.0) -> tuple[np.ndarray, float]:
+UMBRAL_VOZ_MAXIMO = 300.0  # el de siempre: con un micrófono fuerte, nada cambia
+UMBRAL_VOZ_MINIMO = 80.0
+
+
+def umbral_de_voz(energias) -> float:
+    """El nivel desde el que un bloque es voz, según el ruido de la grabación (percentil 20 × 3), entre 80
+    y 300. 2026-12-04: era 300 fijo y con un micrófono bajo (voz de ~100–350, ruido de 20) una frase entera
+    daba 0,2 s de voz: la calibración no servía y la huella de las frases cortas se parecía poco."""
+    if len(energias) == 0:
+        return UMBRAL_VOZ_MAXIMO
+    ruido = float(np.percentile(energias, 20))
+    return min(UMBRAL_VOZ_MAXIMO, max(UMBRAL_VOZ_MINIMO, ruido * 3.0))
+
+
+def solo_voz(muestras: np.ndarray, umbral: float | None = None) -> tuple[np.ndarray, float]:
     """Quita los silencios (bloques de 30 ms con energía baja): la huella es de la voz.
 
-    Devuelve (muestras con voz, segundos de voz).
+    Devuelve (muestras con voz, segundos de voz). Sin ``umbral``, se calcula del ruido de la grabación.
     """
     bloque = 480
     partes = [muestras[i:i + bloque] for i in range(0, len(muestras) - bloque + 1, bloque)]
-    con_voz = [p for p in partes if np.sqrt(np.mean(p * p)) >= umbral]
+    energias = np.array([np.sqrt(np.mean(p * p)) for p in partes]) if partes else np.zeros(0)
+    if umbral is None:
+        umbral = umbral_de_voz(energias)
+    con_voz = [p for p, energia in zip(partes, energias) if energia >= umbral]
     if not con_voz:
         return np.zeros(0), 0.0
     voz = np.concatenate(con_voz)

@@ -156,6 +156,41 @@ class MixinTests(unittest.TestCase):
         self.assertEqual(host._claude_historial()[-1][0], "error")
         host._announce.assert_not_called()
 
+    def test_dictation_writes_the_transcript_in_the_box_without_sending(self):
+        import jarvis_app_claude
+        from jarvis_app import JarvisApp
+
+        host = self.host()
+        for nombre in ("_claude_dictar", "_claude_transcribir", "_on_claude_dictado", "_claude_estado_mic"):
+            setattr(host, nombre, getattr(JarvisApp, nombre).__get__(host))
+        host.recorder = None
+        host._claude_pintar_mic = Mock()
+        host._claude_insertar = Mock()
+        grabador = Mock(**{"detener.return_value": "dictado.wav"})
+
+        class HiloInmediato:
+            def __init__(self, target, args, **_kw):
+                self.target, self.args = target, args
+
+            def start(self):
+                self.target(*self.args)
+
+        with patch.object(jarvis_app_claude.audio_capture, "GrabadorAudio", return_value=grabador), \
+                patch.object(jarvis_app_claude.audio_capture, "limpiar_audio") as limpiar, \
+                patch.object(jarvis_app_claude.core, "procesar_stt", return_value=" Agregá un botón "), \
+                patch.object(jarvis_app_claude.threading, "Thread", HiloInmediato):
+            host._claude_dictar()
+            grabador.iniciar.assert_called_once()
+            host._claude_pintar_mic.assert_called_with("grabando")
+            host._claude_dictar()
+        limpiar.assert_called_once_with("dictado.wav")
+        evento = host.events.get_nowait()
+        self.assertEqual(evento, ("claude_dictado", "Agregá un botón"))
+        host._on_claude_dictado(evento[1])
+        host._claude_insertar.assert_called_once_with("Agregá un botón")
+        host._claude_pintar_mic.assert_called_with("")
+        host._claude_puente.enviar.assert_not_called()
+
 
 
 class ErrorSesionTests(unittest.TestCase):

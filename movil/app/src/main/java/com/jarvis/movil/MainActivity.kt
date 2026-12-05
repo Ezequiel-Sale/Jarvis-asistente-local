@@ -330,7 +330,9 @@ class MainActivity : Activity() {
                 "live" -> showLive(text, ts)
                 "assistant" -> {
                     showLive("")
-                    addBubble(text, false, ts)
+                    val bubble = addBubble(text, false, ts)
+                    val photo = event.optString("image")
+                    if (photo.isNotEmpty()) addPhoto(bubble, photo)
                     if (!initial) speak(text)
                 }
                 "notice" -> addNotice(text)
@@ -408,6 +410,52 @@ class MainActivity : Activity() {
         return java.text.SimpleDateFormat(pattern, java.util.Locale.ROOT).format(moment)
     }
 
+    /**
+     * La foto a pantalla completa, sobre fondo negro: pellizcar para acercar, arrastrar para moverla y
+     * doble toque para acercar o volver a encajar. Un toque, ✕ o «atrás» la cierran.
+     */
+    private fun showPhoto(bitmap: android.graphics.Bitmap) {
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val stage = android.widget.FrameLayout(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+        val view = ZoomImageView(this)
+        view.zoom.onTap = { dialog.dismiss() }
+        stage.addView(view, android.widget.FrameLayout.LayoutParams(-1, -1))
+        stage.addView(TextView(this).apply {
+            text = "✕"
+            textSize = 22f
+            setTextColor(getColor(R.color.text))
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+            contentDescription = "Cerrar"
+            setOnClickListener { dialog.dismiss() }
+        }, android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+        dialog.setContentView(stage)
+        dialog.show()
+        view.post { view.setFrame(bitmap) }
+    }
+
+    /** La foto de un aviso (la cámara que detectó a alguien), debajo del texto. Tocarla la agranda. */
+    private fun addPhoto(bubble: LinearLayout, id: String) {
+        val image = ImageView(this).apply {
+            adjustViewBounds = true
+            setPadding(0, dp(8), 0, 0)
+        }
+        bubble.addView(image)
+        val client = api() ?: return
+        thread {
+            try {
+                val bytes = client.getBytes("/api/image/$id")
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@thread
+                ui.post {
+                    image.setImageBitmap(bitmap)
+                    image.setOnClickListener { showPhoto(bitmap) }
+                    scroll.post { scroll.smoothScrollTo(0, messages.height) }
+                }
+            } catch (e: Exception) {
+                ui.post { bubble.removeView(image) }  // la foto ya no está en la PC
+            }
+        }
+    }
+
     private fun addBubble(text: String, user: Boolean, ts: Long = 0L): LinearLayout {
         val bubble = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -482,6 +530,7 @@ class MainActivity : Activity() {
                     val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@thread
                     ui.post {
                         image.setImageBitmap(bitmap)
+                        image.setOnClickListener { showPhoto(bitmap) }
                         scroll.post { scroll.smoothScrollTo(0, messages.height) }
                     }
                 } catch (e: Exception) {

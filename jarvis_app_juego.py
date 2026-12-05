@@ -97,6 +97,9 @@ class JuegoMixin:
         self._restore_gpu_after_game()
         self._pause_gestures_for_game(False)
         self._game_quiet = False
+        if self.__dict__.pop("_actualizar_al_cerrar_juego", False):  # «compilá e instalá» durante el juego
+            logging.info("Juego cerrado: arranco la actualización pendiente.")
+            self._start_direct_tool_action("update_jarvis", {}, "compilá e instalá Jarvis (pendiente)")
         pendientes = list(getattr(self, "_quiet_backlog", []))
         self._quiet_backlog = []
         cerrados = list(getattr(self, "_closed_for_game", []) or [])

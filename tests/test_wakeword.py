@@ -29,8 +29,10 @@ class SegmenterTests(unittest.TestCase):
         return -1
 
     def test_threshold_adapts_to_background_noise(self) -> None:
-        self.assertEqual(ww.SegmentadorVoz(50).umbral, 300)
+        self.assertEqual(ww.SegmentadorVoz(50).umbral, 150)
         self.assertEqual(ww.SegmentadorVoz(200).umbral, 600)
+        self.assertEqual(ww.SegmentadorVoz(10).umbral, 80)  # micrófono silencioso: el piso
+        self.assertEqual(ww.umbral_voz(20), 80)
 
     def test_stops_after_silence_following_speech(self) -> None:
         seg = ww.SegmentadorVoz(50, silencio_final=0.5)

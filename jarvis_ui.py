@@ -1878,7 +1878,7 @@ class JarvisUIMixin:
 
         # --- App del celular (jarvis_mobile) ---------------------------------------
 
-        def _notify_mobile(self, role: str, text: str, aviso: str | None = None) -> None:
+        def _notify_mobile(self, role: str, text: str, aviso: str | None = None, imagen: bytes | None = None) -> None:
             movil = getattr(self, "mobile", None)
             if movil is None or not movil.activo():
                 return
@@ -1886,7 +1886,10 @@ class JarvisUIMixin:
                 import jarvis_markdown
 
                 text = jarvis_markdown.texto_plano(text)
-            movil.mensaje(role, text, aviso)
+            if imagen:
+                movil.mensaje(role, text, aviso, imagen=imagen)
+            else:
+                movil.mensaje(role, text, aviso)
 
         def _notify_mobile_live(self, text: str | None) -> None:
             """Respuesta en vivo para el celular; ``None`` = se descartó."""
@@ -2038,8 +2041,10 @@ class JarvisUIMixin:
             audio_path: str | None = None,
             aviso: str | None = None,
             momento=None,
+            imagen: bytes | None = None,
         ) -> None:
-            """``aviso`` ("alarm"/"info"): recordatorio o alerta; el celular lo notifica.
+            """``aviso`` ("alarm"/"info"): recordatorio o alerta; el celular lo notifica. ``imagen``: JPEG que
+            el celular muestra con el mensaje (la foto de una cámara).
             ``momento``: hora del mensaje (los del historial); por defecto, ahora."""
             import jarvis_cards
 
@@ -2096,7 +2101,10 @@ class JarvisUIMixin:
 
             self._fade_in(row)
             self._notify_floating(role, text)
-            self._notify_mobile(role, text, aviso)
+            if imagen:
+                self._notify_mobile(role, text, aviso, imagen)
+            else:
+                self._notify_mobile(role, text, aviso)
             if should_follow:
                 self.chat_canvas.after_idle(self._scroll_chat_to_bottom)
 

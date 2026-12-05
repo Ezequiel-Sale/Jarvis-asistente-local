@@ -22,6 +22,7 @@ API (JSON, ``Authorization: Bearer <token>`` salvo /api/pair):
 - ``POST /api/answer`` {qid, approve}
 - ``POST /api/cancel``
 - ``GET  /api/question/<qid>/image`` → JPEG de la captura de una confirmación
+- ``GET  /api/image/<id>`` → JPEG de un aviso con foto (evento ``assistant`` con ``image``)
 - ``GET  /api/screens`` → {allowed, screens: [{number, width, height, primary}]}
 - ``GET  /api/screen?n=0&w=1280&q=60`` → JPEG de la pantalla en vivo (n=0: todas
   juntas). Solo para ver: no se puede controlar la PC. Se desactiva en Ajustes, y
@@ -105,6 +106,7 @@ MAX_AUDIO = 6 * 1024 * 1024  # ~3 min a 16 kHz mono
 MAX_ESPERA = 25
 PREFERENCIA_PANTALLA = "movil_pantalla"
 PREFERENCIA_CONTROL = "movil_control"  # "1": se puede pedir el control (desactivado por defecto)
+FOTOS = 20  # fotos de avisos que se guardan en memoria para el celular
 MIRANDO_SEGUNDOS = 4.0  # sin capturas en este tiempo = el celular dejó de mirar
 ANCHO_PANTALLA = (480, 2560, 1280)  # mínimo, máximo y por defecto
 CALIDAD_PANTALLA = (25, 85, 60)
@@ -299,6 +301,8 @@ class ServidorMovil:
         self.ocupado = ocupado
         self.nombre = nombre
         self._imagenes: dict[str, bytes] = {}
+        self._fotos: dict[str, bytes] = {}  # fotos de los avisos (cámaras), en orden de llegada
+        self._foto_numero = 0
         self._pendiente: str | None = None
         self._http: ThreadingHTTPServer | None = None
         self.direccion: str | None = None
@@ -339,13 +343,21 @@ class ServidorMovil:
 
     # --- Lo que publica la app (hilo de Tk) -------------------------------------
 
-    def mensaje(self, rol: str, texto: str, aviso: str | None = None) -> None:
-        """``aviso`` ("alarm" o "info"): no responde a una orden (recordatorio, alerta)."""
+    def mensaje(self, rol: str, texto: str, aviso: str | None = None, imagen: bytes | None = None) -> None:
+        """``aviso`` ("alarm" o "info"): no responde a una orden (recordatorio, alerta). ``imagen``: JPEG que
+        la app pide con ``GET /api/image/<id>`` (la foto de una cámara; se guardan las últimas ``FOTOS``)."""
         if rol == "user":
             self.registro.publicar("user", text=texto)
             return
         self._vivo_abierto = False
         extra = {"alert": aviso} if aviso else {}
+        if imagen:
+            self._foto_numero += 1
+            clave = f"f{self._foto_numero}"
+            self._fotos[clave] = imagen
+            while len(self._fotos) > FOTOS:
+                self._fotos.pop(next(iter(self._fotos)))
+            extra["image"] = clave
         self.registro.publicar("assistant", reemplaza=("live",), text=texto, **extra)
 
     def en_vivo(self, texto: str, *, reloj: Callable[[], float] = time.monotonic) -> bool:
@@ -690,6 +702,11 @@ class ServidorMovil:
             eventos = self.registro.desde(desde, espera)
             return self._json({"events": eventos, "last": self.registro.ultimo,
                                "busy": bool(self.ocupado()), "pending": self._pendiente})
+        if metodo == "GET" and ruta.startswith("/api/image/"):
+            imagen = self._fotos.get(ruta.rsplit("/", 1)[1])
+            if imagen is None:
+                raise _Error(404, "Esa foto ya no está.")
+            return 200, "image/jpeg", imagen
         if metodo == "GET" and ruta.startswith("/api/question/") and ruta.endswith("/image"):
             imagen = self._imagenes.get(ruta.split("/")[3])
             if imagen is None:

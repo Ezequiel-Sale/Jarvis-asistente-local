@@ -9,8 +9,11 @@ también allá.
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import datetime
 
+import audio_capture
+import jarvis_actualizar
 import jarvis_claude
 import jarvis_core as core
 from jarvis_theme import CYAN, ERROR, VIOLET
@@ -43,6 +46,9 @@ class ClaudeMixin:
         texto = texto.strip()
         if not texto:
             return
+        if not desde_celular and jarvis_actualizar.detectar(texto):  # lo hace Jarvis, no Claude
+            self._claude_install()
+            return
         self._claude_desde_celular = desde_celular
         error = self._claude().enviar(texto)
         if error is not None:
@@ -61,6 +67,25 @@ class ClaudeMixin:
         if self._claude().detener():
             self._set_status("DETENIENDO A CLAUDE…", ERROR)
 
+    def _claude_install(self) -> None:
+        """Botón «Instalar cambios» o «compilá e instalá Jarvis» escrito en la sección (hilo de Tk)."""
+        if self._claude().ocupado():
+            self._set_status("ESPERÁ A QUE CLAUDE TERMINE", ERROR)
+            return
+        self._start_direct_tool_action("update_jarvis", {}, "compilá e instalá Jarvis")
+
+    def _tool_update_jarvis(self) -> str:
+        """Tests, compilación y reinstalación (``jarvis_actualizar``); en el hilo de la herramienta."""
+        if self._claude().ocupado():
+            return "Claude todavía está cambiando el código: instalo cuando termine."
+        import jarvis_games_watch
+
+        if jarvis_games_watch.juegos_abiertos(jarvis_games_watch.carpetas_de_juegos()):
+            self._actualizar_al_cerrar_juego = True  # _on_game_stopped la arranca
+            logging.info("Actualización pendiente: hay un juego abierto.")
+            return "Hay un juego abierto: compilo e instalo Jarvis apenas lo cierres."
+        return jarvis_actualizar.actualizar()
+
     def _claude_new(self) -> None:
         if self._claude().ocupado():
             self._set_status("ESPERÁ A QUE CLAUDE TERMINE", ERROR)
@@ -73,6 +98,72 @@ class ClaudeMixin:
         pintar = self.__dict__.get("_claude_pintar_estado")
         if pintar is not None:
             pintar(self._claude().ocupado(), self.__dict__.get("_claude_progreso", ""))
+
+    # --- Dictado (2026-12-04): el micrófono de la sección escribe en el cuadro, no envía --------------
+
+    def _claude_dictar(self) -> None:
+        """Botón del micrófono (hilo de Tk): graba; al tocarlo otra vez transcribe con el Whisper de Jarvis."""
+        grabador = self.__dict__.get("_claude_grabador")
+        if grabador is not None:
+            self._claude_grabador = None
+            try:
+                ruta = grabador.detener()
+            except Exception:
+                logging.exception("Falló la captura del dictado para Claude.")
+                ruta = None
+            if not ruta:
+                self._claude_estado_mic("")
+                self._set_status("NO SE CAPTURÓ AUDIO", ERROR)
+                return
+            self._claude_estado_mic("transcribiendo")
+            self._set_status("TRANSCRIBIENDO EL DICTADO…", VIOLET)
+            threading.Thread(target=self._claude_transcribir, args=(ruta,), daemon=True,
+                             name="dictado-claude").start()
+            return
+        if self.__dict__.get("_claude_mic") == "transcribiendo":
+            return
+        if getattr(self, "recorder", None) is not None:
+            self._set_status("EL MICRÓFONO ESTÁ GRABANDO PARA JARVIS", ERROR)
+            return
+        grabador = audio_capture.GrabadorAudio()
+        try:
+            grabador.iniciar()
+        except Exception:
+            logging.exception("No se pudo iniciar el micrófono para el dictado.")
+            grabador.cancelar()
+            self._set_status("MICRÓFONO NO DISPONIBLE", ERROR)
+            return
+        self._claude_grabador = grabador
+        self._claude_estado_mic("grabando")
+        self._set_status("DICTANDO PARA CLAUDE… TOCÁ EL MICRÓFONO PARA TERMINAR", VIOLET)
+
+    def _claude_transcribir(self, ruta: str) -> None:
+        """Hilo aparte: la transcripción vuelve a Tk como ``("claude_dictado", texto)``."""
+        texto = ""
+        try:
+            texto = core.procesar_stt(ruta) or ""
+        except Exception:
+            logging.exception("Falló la transcripción del dictado para Claude.")
+        finally:
+            audio_capture.limpiar_audio(ruta)
+        self.events.put(("claude_dictado", texto.strip()))
+
+    def _on_claude_dictado(self, texto: str) -> None:
+        self._claude_estado_mic("")
+        if not texto:
+            self._set_status("NO ENTENDÍ EL DICTADO", ERROR)
+            return
+        insertar = self.__dict__.get("_claude_insertar")
+        if insertar is not None:
+            insertar(texto)
+        self._set_status("DICTADO LISTO: REVISALO Y ENVIALO", CYAN)
+
+    def _claude_estado_mic(self, estado: str) -> None:
+        """«grabando», «transcribiendo» o "" (listo): lo dibuja la vista si está armada."""
+        self._claude_mic = estado
+        pintar = self.__dict__.get("_claude_pintar_mic")
+        if pintar is not None:
+            pintar(estado)
 
     def _on_claude_progress(self, texto: str) -> None:
         self._claude_progreso = texto

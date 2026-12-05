@@ -396,6 +396,7 @@ class JarvisApp(
         self.health_watcher.start()
         self.games_watcher = jarvis_games_watch.VigilanteJuegos(self.events)
         self.games_watcher.start()
+        threading.Thread(target=self._iniciar_alarmas_camaras, name="JarvisAlarmasInicio", daemon=True).start()
         reiniciar_docker = lambda: core.iniciar_servicios_docker(espera=120)  # noqa: E731
         self.services_watcher = jarvis_servicios.VigilanteServicios(self.events, [
             jarvis_servicios.Servicio(
@@ -586,7 +587,7 @@ class JarvisApp(
         self.root.lift()
         self.root.focus_force()
 
-    def _announce(self, text: str, *, alarm: bool = False) -> None:
+    def _announce(self, text: str, *, alarm: bool = False, imagen: bytes | None = None) -> None:
         """Aviso que no responde a una orden: chat, notificación de Windows,
         sonido opcional y voz. No cambia el estado ocupado/libre de la app.
 
@@ -596,7 +597,10 @@ class JarvisApp(
             self._quiet_message(text)
             self._quiet_backlog = [*getattr(self, "_quiet_backlog", []), text]
             return
-        self._add_message("assistant", text, aviso="alarm" if alarm else "info")
+        if imagen:
+            self._add_message("assistant", text, aviso="alarm" if alarm else "info", imagen=imagen)
+        else:
+            self._add_message("assistant", text, aviso="alarm" if alarm else "info")
         self._set_status("⏰ " + text[:60].upper() if alarm else text[:60].upper(), CYAN)
         try:
             self.tray_icon.notify(text, "J.A.R.V.I.S.")
@@ -993,6 +997,12 @@ class JarvisApp(
                         self._quiet_message(event[1])
                     elif event[0] == "show_commands_help":
                         self._open_commands_help(event[1])
+                    elif event[0] == "camera_alarm":
+                        self._on_camera_alarm(event[1], event[2])
+                    elif event[0] == "camera_alarm_ready":
+                        self._announce(event[1], imagen=event[2])
+                    elif event[0] == "camera_status":
+                        self._on_camera_status(event[1], event[2])
                     elif event[0] in ("game_started", "game_stopped"):
                         if event[0] == "game_started":
                             self._on_game_started(event[1])
@@ -1257,6 +1267,8 @@ class JarvisApp(
                         self._on_claude_progress(event[1])
                     elif event[0] == "claude_reply":
                         self._on_claude_reply(event[1], event[2])
+                    elif event[0] == "claude_dictado":
+                        self._on_claude_dictado(event[1])
                     elif event[0] == "claude_send":
                         self._claude_send(event[1])
                     elif event[0] in ("listening_pause_changed", "mic_paused_by"):
@@ -1532,6 +1544,9 @@ class JarvisApp(
         if movil is not None:
             movil.detener()
         self._cerrar_camaras()
+        dictado = self.__dict__.pop("_claude_grabador", None)
+        if dictado is not None:
+            dictado.cancelar()
         self._set_status("DETENIENDO SERVICIOS DOCKER…", CYAN)
         self.global_hotkey_listener.stop()
         self.global_hotkey_listener.join(timeout=1)

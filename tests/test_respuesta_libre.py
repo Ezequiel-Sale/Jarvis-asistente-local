@@ -41,7 +41,7 @@ class ShortAnswerRecordingTests(unittest.TestCase):
         self.assertIsNone(detector._grabar_respuesta(_Microfono([10] * 15), 50, []))
 
     def test_voice_threshold(self) -> None:
-        self.assertEqual(ww.umbral_voz(50), 300)
+        self.assertEqual(ww.umbral_voz(50), 150)  # 2026-12-04: piso 80 (antes 300)
         self.assertEqual(ww.umbral_voz(200), 600)
 
 

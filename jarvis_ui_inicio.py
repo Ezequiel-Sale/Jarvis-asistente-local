@@ -67,6 +67,20 @@ def clima_para_tarjeta(clima: str | None) -> tuple[str, str]:
     return principal.rstrip(".") + ".", detalle
 
 
+def pronostico_corto(detalle: str) -> str:
+    """«Rosario · Hoy: mínima 16 °C y máxima 23 °C, probabilidad de lluvia 25 %» → «Mín 16 °C · Máx 23 °C ·
+    Lluvia 25 %» (sin el lugar). Si no tiene esa forma, el texto tal cual."""
+    import re
+
+    minima = re.search(r"m[ií]nima\s+(-?\d+\s*°\s*[CF])", detalle)
+    maxima = re.search(r"m[aá]xima\s+(-?\d+\s*°\s*[CF])", detalle)
+    lluvia = re.search(r"lluvia\s+(\d+\s*%)", detalle)
+    partes = [f"Mín {minima.group(1)}" if minima else "", f"Máx {maxima.group(1)}" if maxima else "",
+              f"Lluvia {lluvia.group(1)}" if lluvia else ""]
+    corto = " · ".join(p for p in partes if p)
+    return corto or detalle
+
+
 def nombre_usuario() -> str:
     """El nombre de pila para el saludo: preferencia «nombre_usuario» o el de la cuenta de Windows."""
     try:
@@ -612,11 +626,12 @@ class Inicio:
             valor.configure(font=F("titulo_m", 10 if angosto else 12))
         # Buenos días: el arco más chico.
         self.sol.configure(width=round((130 if angosto else 190) * e), height=round((104 if angosto else 120) * e))
-        # Buenos días: sin el renglón del pronóstico (no entraba en el alto de la tarjeta).
+        # Buenos días: sin el título (en dos renglones no dejaba lugar al clima y al botón).
         if angosto:
-            self.clima2.pack_forget()
-        elif not self.clima2.winfo_ismapped():
-            self.clima2.pack(anchor="w", fill="x", pady=(round(2 * e), 0), after=self.clima1)
+            self.bd_titulo.pack_forget()
+        elif not self.bd_titulo.winfo_ismapped():
+            self.bd_titulo.pack(anchor="w", fill="x", pady=(round(10 * e), 0), before=self.clima1)
+        self.clima1.pack_configure(pady=(round((12 if angosto else 6) * e), 0))
         # Dock: botones más angostos.
         for _clave, boton in self.dock:
             boton.configure(width=round((60 if angosto else 76) * e))
@@ -672,7 +687,8 @@ class Inicio:
         self._dibujar_sol(datetime.now())
         uno, dos = clima_para_tarjeta(datos.clima)
         self.clima1.configure(text=uno)
-        self.clima2.configure(text=dos)
+        # A media pantalla, el pronóstico en corto (2026-12-04: entero no entraba y se cortaba).
+        self.clima2.configure(text=pronostico_corto(dos) if self._angosto else dos)
         s = datos.salud
         self.sistema_hora.configure(text="ACTUALIZADO " + datetime.now().strftime("%H:%M:%S"))
 

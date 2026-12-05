@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.media.session.MediaSession
@@ -216,7 +218,8 @@ class JarvisService : Service() {
             "assistant" -> {
                 val alert = event.optString("alert")
                 if (!visible) {
-                    if (alert.isNotEmpty()) notifyAlert(text, alert == "alarm") else notifyReply(text)
+                    if (alert.isNotEmpty()) notifyAlert(text, alert == "alarm", photo(client, event))
+                    else notifyReply(text)
                     val fromHeadset = SystemClock.elapsedRealtime() - headsetAt < HEADSET_WINDOW_MS
                     if (prefs.getBoolean("leer", false) || fromHeadset) Speaker.say(this, client, text)
                 }
@@ -275,12 +278,26 @@ class JarvisService : Service() {
             .build())
     }
 
-    private fun notifyAlert(text: String, alarm: Boolean) {
+    /** La foto de un aviso de cámara, o null (sin foto, o ya no está en la PC). */
+    private fun photo(client: Api, event: JSONObject): Bitmap? {
+        val id = event.optString("image")
+        if (id.isEmpty()) return null
+        return try {
+            val bytes = client.getBytes("/api/image/$id")
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun notifyAlert(text: String, alarm: Boolean, picture: Bitmap? = null) {
         manager.notify(nextAlertId++, Notification.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle(if (alarm) "⏰ Jarvis" else "Jarvis: aviso del equipo")
+            .setContentTitle(if (alarm) "⏰ Jarvis" else if (picture != null) "Jarvis: cámaras" else "Jarvis: aviso del equipo")
             .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setStyle(if (picture != null) Notification.BigPictureStyle().bigPicture(picture).setSummaryText(text)
+                      else Notification.BigTextStyle().bigText(text))
+            .apply { if (picture != null) setLargeIcon(picture) }
             .setCategory(if (alarm) Notification.CATEGORY_REMINDER else Notification.CATEGORY_STATUS)
             .setContentIntent(openApp())
             .setAutoCancel(true)
