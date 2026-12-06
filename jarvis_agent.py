@@ -377,13 +377,28 @@ def _precargar(modelo: str, num_ctx: int, que: str, timeout: float) -> bool:
     return True
 
 
+def modelos_cargados() -> list[str]:
+    """Todos los modelos que Ollama tiene en memoria (``/api/ps``); ante un error, ninguno."""
+    try:
+        respuesta = requests.get(_url_ollama("/api/ps"), timeout=2)
+        respuesta.raise_for_status()
+        return [m.get("name") or m.get("model") for m in respuesta.json().get("models", [])
+                if m.get("name") or m.get("model")]
+    except (requests.RequestException, ValueError, AttributeError):
+        return []
+
+
 def descargar_modelo(modelos: Sequence[str] | None = None) -> list[str]:
-    """Saca de la GPU los modelos cargados (al abrir un juego). Devuelve los que descargó."""
-    modelos = list(modelos or (core.MODEL_LLM, core.MODEL_VISION))
+    """Saca de la GPU los modelos cargados (al abrir un juego). Devuelve los que descargó.
+
+    Sin ``modelos``, todos los que Ollama tenga cargados (2026-12-06: el de la memoria, embeddinggemma, y el de
+    visión que usa Frigate para describir quedaban en la placa: 0,7 GB durante el juego)."""
+    if modelos is None:
+        modelos = modelos_cargados()
+    else:
+        modelos = [m for m in modelos if modelo_cargado(m)]
     descargados = []
     for modelo in modelos:
-        if not modelo_cargado(modelo):
-            continue
         try:
             requests.post(_url_ollama("/api/generate"), json={"model": modelo, "keep_alive": 0},
                           timeout=(3, 15)).raise_for_status()

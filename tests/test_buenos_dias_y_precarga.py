@@ -130,6 +130,15 @@ class PreloadTests(unittest.TestCase):
         self.assertEqual(agent.descargar_modelo(["llm", "vision"]), ["llm"])
         self.assertEqual(post.call_args.kwargs["json"], {"model": "llm", "keep_alive": 0})
 
+    @patch("jarvis_agent.requests.post")
+    @patch("jarvis_agent.requests.get")
+    def test_game_unloads_every_loaded_model(self, get, post) -> None:
+        """2026-12-06: el de la memoria (embeddinggemma) quedaba en la placa durante el juego."""
+        get.return_value.json.return_value = {"models": [{"name": "bonsai-2:27b"}, {"name": "embeddinggemma:latest"}]}
+        self.assertEqual(agent.descargar_modelo(), ["bonsai-2:27b", "embeddinggemma:latest"])
+        self.assertEqual([c.kwargs["json"]["model"] for c in post.call_args_list],
+                         ["bonsai-2:27b", "embeddinggemma:latest"])
+
     @patch("jarvis_agent.requests.get")
     def test_loaded_model_check(self, get) -> None:
         get.return_value.json.return_value = {"models": [{"name": "qwen2.5-coder:14b"}]}
