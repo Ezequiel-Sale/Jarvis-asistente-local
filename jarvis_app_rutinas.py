@@ -303,6 +303,13 @@ class RutinasMixin:
                 pasos = [{"tool": orden[0], "arguments": dict(orden[1])}]
         if not pasos or any(p["tool"] not in jarvis_routines._ROUTINE_ALLOWED_TOOLS for p in pasos):
             return None
+        if trigger == jarvis_routines.DISPARADOR_CAMARA:
+            # Al detectar a alguien, la luz se apaga sola (2026-12-05: quedaba prendida toda la noche).
+            for paso in pasos:
+                argumentos = paso["arguments"]
+                if paso["tool"] == "camera_light" and argumentos.get("on") and not (
+                        argumentos.get("minutes") or argumentos.get("seconds")):
+                    paso["arguments"]["minutes"] = 3
         return jarvis_routines.solicitud_de_evento(trigger, programa, pasos, automatica)
 
     def _find_undo_routine(self, texto: str) -> "jarvis_routines.Routine | None":

@@ -113,6 +113,9 @@ class PendienteTests(unittest.TestCase):
             def _pause_gestures_for_game(self, pausar):
                 pass
 
+            def _frigate_por_juego(self, jugando):
+                pass
+
         app = Falso()
         with (mock.patch("jarvis_games_watch.juegos_abiertos", return_value={"GTA"}),
               mock.patch("jarvis_games_watch.carpetas_de_juegos", return_value=[]),

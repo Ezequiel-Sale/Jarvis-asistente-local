@@ -265,6 +265,7 @@ class VistaCamaras:
         self.b_modo.pack(side="right", padx=(16, 0))
         self.b_avisos = app._ui_button(cabecera, "🔔  AVISOS", app._alternar_avisos_camaras)
         self.b_avisos.pack(side="right", padx=(16, 0))
+        app._ui_button(cabecera, "🛡  FRIGATE", app._abrir_frigate).pack(side="right", padx=(16, 0))
         self.pintar_avisos(app._avisos_camaras_activos())
         self.cuerpo = tk.Frame(marco, bg=t.BG)
         self.cuerpo.pack(fill="both", expand=True, pady=(12, 0))

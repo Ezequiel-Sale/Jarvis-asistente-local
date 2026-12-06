@@ -73,6 +73,7 @@ class JuegoMixin:
         """Hilo de Tk. Libera la GPU, silencia a Jarvis y cierra los programas elegidos."""
         self._free_gpu_for_game()
         self._pause_gestures_for_game(True)  # la cámara se cierra mientras jugás
+        self._frigate_por_juego(True)  # Frigate se congela: el procesador queda para el juego
         self._game_quiet = self._game_quiet_enabled()
         self._quiet_backlog: list[str] = []
         try:
@@ -96,6 +97,7 @@ class JuegoMixin:
         """Hilo de Tk. Recarga la GPU, reabre lo cerrado y cuenta lo que pasó mientras jugabas."""
         self._restore_gpu_after_game()
         self._pause_gestures_for_game(False)
+        self._frigate_por_juego(False)
         self._game_quiet = False
         if self.__dict__.pop("_actualizar_al_cerrar_juego", False):  # «compilá e instalá» durante el juego
             logging.info("Juego cerrado: arranco la actualización pendiente.")

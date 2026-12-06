@@ -20,8 +20,14 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 import os
 
 
+RESTREAM_PORT = 8554  # el retransmisor de Frigate (jarvis_frigate): «/frente» y «/frente_sub»
+
+
 def _rtsp_quality_urls(url):
     parts = urlsplit(url)
+    if parts.hostname in ("127.0.0.1", "localhost") and parts.port == RESTREAM_PORT:
+        base = parts.path.strip("/").removesuffix("_sub")
+        return [urlunsplit(parts._replace(path=f"/{base}_sub")), urlunsplit(parts._replace(path=f"/{base}"))]
     if parts.path.rstrip("/").lower() != "/cam/realmonitor":
         return [url]
 
@@ -107,6 +113,8 @@ class PtzState:
 def quality_of(url):
     """'sub' / 'main' según el parámetro subtype de las URLs ICSee, o None."""
     lowered = url.lower()
+    if f":{RESTREAM_PORT}/" in lowered:
+        return "sub" if lowered.rstrip("/").endswith("_sub") else "main"
     if "subtype=1" in lowered:
         return "sub"
     if "subtype=0" in lowered:

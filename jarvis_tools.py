@@ -764,9 +764,11 @@ def crear_registro_herramientas(
     registry.register(
         "camera_light",
         "Prende (on=true) o apaga la luz blanca de una cámara de seguridad (o de todas si no dice cuál). "
-        "Al apagarla vuelve al modo de luz que tenía.",
-        {"type": "object", "properties": {"on": {"type": "boolean"}, **camara}, "required": ["on"],
-         "additionalProperties": False},
+        "Al apagarla vuelve al modo de luz que tenía. Con on=true y seconds o minutes, la apaga sola después.",
+        {"type": "object", "properties": {"on": {"type": "boolean"}, **camara,
+                                          "seconds": {"type": "integer", "minimum": 5, "maximum": 7200},
+                                          "minutes": {"type": "integer", "minimum": 1, "maximum": 120}},
+         "required": ["on"], "additionalProperties": False},
         host._tool_camera_light,
         risk=ToolRisk.LOW,  # 2026-12-05: una luz; así va en rutinas automáticas
         label="Luz de la cámara",

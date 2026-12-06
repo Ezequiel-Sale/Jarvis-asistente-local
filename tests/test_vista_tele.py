@@ -106,12 +106,18 @@ class PaginaTests(unittest.TestCase):
 
         # El CI de GitHub tiene una pantalla de 1024×768 y Tk limita la ventana a la pantalla.
         self.root.maxsize(4000, 4000)
+
+        def esperar_columnas(esperadas):
+            # El reacomodo va postergado: con 0,4 s fijos a veces no llegaba (2026-12-05).
+            fin = time.monotonic() + 3.0
+            while columnas_de_la_derecha() != esperadas and time.monotonic() < fin:
+                self.esperar(0.1)
+            return columnas_de_la_derecha()
+
         self.root.geometry("1500x900")
-        self.esperar()
-        self.assertEqual(columnas_de_la_derecha(), "dos")
+        self.assertEqual(esperar_columnas("dos"), "dos")
         self.root.geometry("950x900")
-        self.esperar()
-        self.assertEqual(columnas_de_la_derecha(), "una")
+        self.assertEqual(esperar_columnas("una"), "una")
 
 
 if __name__ == "__main__":

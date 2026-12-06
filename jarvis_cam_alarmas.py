@@ -61,7 +61,8 @@ EVENTOS = {
     "cardetect": "auto",
     "vehicledetect": "auto",
 }
-TEXTOS = {"persona": "Detecté una persona", "movimiento": "Detecté movimiento", "auto": "Detecté un auto"}
+TEXTOS = {"persona": "Detecté una persona", "movimiento": "Detecté movimiento", "auto": "Detecté un auto",
+          "perro": "Detecté un perro", "gato": "Detecté un gato"}
 
 
 def tipo_de_evento(evento: str) -> str | None:

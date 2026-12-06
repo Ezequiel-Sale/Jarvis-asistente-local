@@ -1008,6 +1008,8 @@ class JarvisApp(
                         self._avisar_camara(event[1], event[2])
                     elif event[0] == "camera_status":
                         self._on_camera_status(event[1], event[2])
+                    elif event[0] == "frigate_event":
+                        self._on_frigate_event(event[1], event[2], event[3])
                     elif event[0] == "camera_stuck":
                         self._on_camera_stuck(event[1], event[2])
                     elif event[0] in ("game_started", "game_stopped"):

@@ -17,6 +17,7 @@ import os
 import re
 import threading
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -220,6 +221,9 @@ class Central:
         self._luces: dict[str, object] = {}
         self._voz = None  # (ip, sesión): una sola cámara transmite a la vez (voz o sirena)
         self._lock = threading.Lock()
+        # De dónde se lee el video y el audio: la cámara, o el retransmisor de Frigate si está andando (la
+        # cámara acepta pocas conexiones). Lo pone la app.
+        self.url_de: Callable[[dict], str] = lambda camara: camara["url"]
 
     def estado(self, camara: dict) -> EstadoCamara:
         return self.estados[camara["ip"]]
@@ -229,9 +233,14 @@ class Central:
         import jarvis_cam_video
 
         ip = camara["ip"]
+        url = self.url_de(camara)
         worker = self._videos.get(ip)
+        if worker is not None and getattr(worker, "jarvis_url", url) != url:
+            worker.stop()  # Frigate arrancó o se cayó: se vuelve a abrir desde el otro lado
+            worker = None
         if worker is None or worker.phase == jarvis_cam_video.StreamPhase.STOPPED:
-            worker = jarvis_cam_video.CaptureWorker(camara["url"], camara["nombre"], prefer=calidad)
+            worker = jarvis_cam_video.CaptureWorker(url, camara["nombre"], prefer=calidad)
+            worker.jarvis_url = url
             worker.lens = self.estado(camara).lente
             self._videos[ip] = worker
             worker.start()
@@ -270,7 +279,7 @@ class Central:
                     self.escuchar(otra, False)
             if reproductor is None:
                 reproductor = jarvis_cam_audio.CameraAudioPlayer(
-                    camara["url"], lambda texto, e=estado: setattr(e, "audio", texto))
+                    self.url_de(camara), lambda texto, e=estado: setattr(e, "audio", texto))
                 self._audios[camara["ip"]] = reproductor
             reproductor.start()
         elif reproductor is not None:
@@ -433,7 +442,9 @@ _MOSTRAR_CAMA = re.compile(
     r"^(?:muestrame|muestra|ver|quiero\s+ver|pasame|ensename)\s+la\s+cama\s+(?:del|de\s+la|de)\s+(?P<cual>.+)$")
 _LUZ = re.compile(
     r"^(?P<acc>prende|prendeme|enciende|encende|apaga|apagame)\s+(?:la\s+)?luz\s+(?:de\s+|en\s+)" + _CAMARA
-    + _CUAL + r"$")
+    + _CUAL + r"(?:\s+(?:por|durante)\s+(?P<min>\d+|un|una|dos|tres|cinco|diez|veinte|treinta)\s+"
+    r"(?P<unidad>minutos?|segundos?))?$")
+_MINUTOS = {"un": 1, "una": 1, "dos": 2, "tres": 3, "cinco": 5, "diez": 10, "veinte": 20, "treinta": 30}
 _FOTO = re.compile(
     r"^(?:saca|sacale|sacame|toma|tomale|haceme|hace|hazme)\s+(?:una\s+)?(?:foto|captura)\s+(?:a\s+|de\s+|en\s+)"
     + _CAMARA + _CUAL + r"$")
@@ -461,7 +472,11 @@ def detectar(texto: str) -> tuple[str, dict] | None:
     if (m := _MOSTRAR.fullmatch(consulta) or _MOSTRAR_CAMA.fullmatch(consulta)) is not None:
         return "show_cameras", _cual(m)
     if (m := _LUZ.fullmatch(consulta)) is not None:
-        return "camera_light", {"on": not m.group("acc").startswith("apaga"), **_cual(m)}
+        args = {"on": not m.group("acc").startswith("apaga"), **_cual(m)}
+        if m.group("min") and args["on"]:
+            cantidad = int(m.group("min")) if m.group("min").isdigit() else _MINUTOS[m.group("min")]
+            args["seconds" if m.group("unidad").startswith("segundo") else "minutes"] = cantidad
+        return "camera_light", args
     if (m := _FOTO.fullmatch(consulta)) is not None:
         return "camera_snapshot", _cual(m)
     if (m := _SIRENA.fullmatch(consulta)) is not None:
