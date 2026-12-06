@@ -70,7 +70,7 @@ from jarvis_theme import BG, CYAN, ERROR, MUTED
 from jarvis_ui import JarvisUIMixin
 from jarvis_ui_vistas import VistasMixin
 from jarvis_app_claude import ClaudeMixin
-from jarvis_app_camaras import CamarasMixin
+from jarvis_app_camaras import CamarasMixin, CamarasMovil
 from jarvis_app_ordenes import OrdenesMixin
 from jarvis_app_voz import VozMixin
 from jarvis_app_confirmaciones import ConfirmacionesMixin
@@ -259,6 +259,7 @@ class JarvisApp(
             atajos=self._shortcuts_for_mobile,
             atajo_accion=self._shortcut_from_mobile,
             comandos=self._commands_for_mobile,
+            camaras=CamarasMovil(self),
         )
         self.fps_meter = jarvis_fps.MedidorFPS()
         self._stt_vocabulary_cache: tuple[float, list[str]] = (0.0, [])

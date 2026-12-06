@@ -76,7 +76,7 @@ class Api(private val base: String, private val token: String?) {
     fun getJson(path: String, readTimeoutMs: Int = 15000): JSONObject =
         JSONObject(String(read(open(path, "GET", readTimeoutMs)), Charsets.UTF_8))
 
-    fun getBytes(path: String): ByteArray = read(open(path, "GET", 20000))
+    fun getBytes(path: String, readTimeoutMs: Int = 20000): ByteArray = read(open(path, "GET", readTimeoutMs))
 
     /** Cuadro JPEG de /api/screen y la cabecera X-Cursor ("x,y" o "none"). */
     fun getFrame(path: String): Pair<ByteArray, String?> {

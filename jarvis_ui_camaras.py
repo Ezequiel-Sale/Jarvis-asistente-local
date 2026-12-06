@@ -408,7 +408,11 @@ class VistaCamaras:
 
 class Grabaciones:
     """Las grabaciones de la SD por cámara y día, con un reproductor en streaming (2026-12-03, pedido del
-    usuario): al elegir una se baja a memoria y se reproduce mientras llega; solo «DESCARGAR» la guarda."""
+    usuario): al elegir una se baja a memoria y se reproduce mientras llega; solo «DESCARGAR» la guarda.
+
+    Con «🛡 DETECCIONES» (2026-12-06, pedido del usuario) la lista son los eventos de Frigate de ese día
+    (hora, qué y su descripción) y el reproductor es ``ReproductorClip``: mismos controles; «DESCARGAR» guarda
+    el clip original en alta."""
 
     def __init__(self, vista: VistaCamaras, padre: tk.Misc) -> None:
         self.vista = vista
@@ -419,6 +423,7 @@ class Grabaciones:
         self.reproductor = None
         self._foto = None
         self._ultimo = -1
+        self.modo = "sd"  # "sd": grabaciones de la tarjeta; "frigate": detecciones de Frigate
         e = kit.escala(padre)
 
         self.marco = tk.Frame(padre, bg=t.BG)
@@ -434,6 +439,8 @@ class Grabaciones:
         app._ui_button(dias, "▶", lambda: self._mover_dia(1), fg=t.MUTED).pack(side="left")
         app._ui_button(dias, "HOY", self._hoy, fg=t.MUTED).pack(side="left", padx=(8, 0))
         app._ui_button(dias, "↻", self.cargar, fg=t.MUTED).pack(side="left", padx=(8, 0))
+        self.b_fuente = app._ui_button(barra, "🛡  DETECCIONES", self._alternar_fuente)
+        self.b_fuente.pack(side="right", padx=(0, 16))
 
         cuerpo = tk.Frame(self.marco, bg=t.BG)
         cuerpo.pack(fill="both", expand=True, pady=(12, 0))
@@ -490,6 +497,15 @@ class Grabaciones:
                       fondo="BG").pack(side="left", padx=(0, 6))
         self.cargar()
 
+    def _alternar_fuente(self) -> None:
+        self.cerrar_reproductor()
+        self.modo = "frigate" if self.modo == "sd" else "sd"
+        self.b_fuente.configure(text="💾  GRABACIONES DE LA SD" if self.modo == "frigate" else "🛡  DETECCIONES")
+        self.titulo.configure(text="Elegí una detección: se reproduce sin guardarse." if self.modo == "frigate"
+                              else "Elegí una grabación de la lista: se reproduce sin guardarse.", fg=t.MUTED)
+        self.video.configure(image="", text="")
+        self.cargar()
+
     def _elegir(self, camara: dict) -> None:
         self.cerrar_reproductor()
         self.camara = camara
@@ -514,6 +530,9 @@ class Grabaciones:
         camara = self.camara
         if camara is None:
             return
+        if self.modo == "frigate":
+            self._cargar_detecciones(camara)
+            return
         self.estado.configure(text=f"Buscando grabaciones de {camara['nombre']}…")
         dia = self.dia
 
@@ -534,6 +553,36 @@ class Grabaciones:
 
         self.vista.en_hilo(trabajo, hecho)
 
+    def _cargar_detecciones(self, camara: dict) -> None:
+        import jarvis_frigate
+
+        if self.vista.app.__dict__.get("_frigate") is None:
+            self.estado.configure(text="Frigate no está andando: no hay detecciones para ver.")
+            return
+        self.estado.configure(text=f"Buscando detecciones de {camara['nombre']}…")
+        dia = self.dia
+        nombre = jarvis_frigate.nombre_frigate(camara)
+
+        def trabajo():
+            desde = dt.datetime.combine(dia, dt.time())
+            eventos = jarvis_frigate.eventos_entre(desde.timestamp(), (desde + dt.timedelta(days=1)).timestamp(),
+                                                   [nombre])
+            return [e for e in eventos if e.get("has_clip") and e.get("label") in jarvis_frigate.ETIQUETAS]
+
+        def hecho(resultado):
+            if camara is not self.camara or dia != self.dia or self.modo != "frigate":
+                return
+            if isinstance(resultado, Exception):
+                self.estado.configure(text=f"No se pudo leer Frigate: {resultado}")
+                return
+            self.lista_grabaciones = list(reversed(resultado))  # las más recientes primero
+            for evento in self.lista_grabaciones:
+                self.lista.insert("end", describir_deteccion(evento))
+            self.estado.configure(text=f"{len(resultado)} detecciones con clip." if resultado
+                                  else "No hay detecciones ese día.")
+
+        self.vista.en_hilo(trabajo, hecho)
+
     # --- Reproductor ------------------------------------------------------------------------------
 
     def cerrar_reproductor(self) -> None:
@@ -551,6 +600,9 @@ class Grabaciones:
         if self.reproductor is not None and self.reproductor.grabacion == grabacion:
             return
         self.cerrar_reproductor()
+        if self.modo == "frigate":
+            self._reproducir_deteccion(grabacion)
+            return
         self.reproductor = jarvis_cam_reproductor.Reproductor(self.camara, grabacion)
         self.reproductor.lente = self.vista.app._camaras().estado(self.camara).lente
         self.reproductor.iniciar()
@@ -559,6 +611,21 @@ class Grabaciones:
         self.video.configure(image="", text="Cargando…")
         self.titulo.configure(text=f"{self.camara['nombre']}  ·  {grabacion.begin:%d/%m %H:%M:%S}  ·  "
                                    f"{grabacion.kind}", fg=t.TEXT)
+
+    def _reproducir_deteccion(self, evento: dict) -> None:
+        import jarvis_cam_reproductor
+        import jarvis_frigate
+
+        self.reproductor = jarvis_cam_reproductor.ReproductorClip(self.camara, evento)
+        self.reproductor.lente = self.vista.app._camaras().estado(self.camara).lente
+        self.reproductor.iniciar()
+        self._ultimo = -1
+        self._foto = None
+        self.video.configure(image="", text="Cargando…")
+        cuando = dt.datetime.fromtimestamp(evento["start_time"])
+        que = jarvis_frigate.ETIQUETAS.get(evento.get("label", ""), "algo").capitalize()
+        self.titulo.configure(text=f"{self.camara['nombre']}  ·  {cuando:%d/%m %H:%M:%S}  ·  {que} (Frigate)",
+                              fg=t.TEXT)
 
     def _pausa(self) -> None:
         if self.reproductor is not None:
@@ -579,7 +646,9 @@ class Grabaciones:
             self.estado.configure(text="Elegí una grabación de la lista.")
             return
         r = self.reproductor
-        ruta = jarvis_camaras.carpeta_videos() / jarvis_camaras.nombre_archivo(self.camara, r.grabacion.begin, "mp4")
+        evento = getattr(r, "evento", None)
+        cuando = dt.datetime.fromtimestamp(evento["start_time"]) if evento else r.grabacion.begin
+        ruta = jarvis_camaras.carpeta_videos() / jarvis_camaras.nombre_archivo(self.camara, cuando, "mp4")
         r.aviso = r.guardar(ruta)
 
     def actualizar(self) -> None:
@@ -629,6 +698,17 @@ class Grabaciones:
         x = max(2, ancho * clave[2])
         c.create_line(2, medio, x, medio, fill=t.CYAN, width=grosor, capstyle="round")
         c.create_oval(x - alto / 2 + 1, 1, x + alto / 2 - 1, alto - 1, fill=t.CYAN, outline="")
+
+
+def describir_deteccion(evento: dict) -> str:
+    """«21:24:05  Persona  · Un hombre se sienta en la mesa…» para la lista de detecciones."""
+    import jarvis_frigate
+
+    cuando = dt.datetime.fromtimestamp(evento["start_time"])
+    que = jarvis_frigate.ETIQUETAS.get(evento.get("label", ""), "algo").capitalize()
+    texto = jarvis_frigate.descripcion(evento)
+    linea = f"{cuando:%H:%M:%S}  {que}"
+    return f"{linea}  · {texto[:70]}{'…' if len(texto) > 70 else ''}" if texto else linea
 
 
 def construir(app, page: tk.Frame) -> None:

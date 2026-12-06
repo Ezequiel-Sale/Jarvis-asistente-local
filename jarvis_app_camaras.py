@@ -24,6 +24,84 @@ ESPERA_FRIGATE_MS = 8000
 PREF_AVISOS = "camaras_avisos"  # "0" = sin avisos de detección (las caídas se avisan igual)
 
 
+class CamarasMovil:
+    """Lo que la pestaña Cámaras de la app del celular le pide a Jarvis (en los hilos del servidor HTTP).
+
+    El video sale de Frigate (su última imagen, ~5 por segundo; o un cuadro en alta por go2rtc): las cámaras
+    aceptan pocas conexiones y la del frente ya no tiene lugar para otra (2026-12-05)."""
+
+    PERIODOS = {"today": "hoy", "yesterday": "ayer", "last_night": "anoche", "last_hours": "en la última hora"}
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    def _camara(self, ident: str) -> dict:
+        for camara in self.app._camaras().camaras:
+            if jarvis_frigate.nombre_frigate(camara) == ident:
+                return camara
+        raise LookupError(f"No existe la cámara «{ident}».")
+
+    def _frigate(self) -> bool:
+        return self.app._frigate_activo()
+
+    def lista(self) -> dict:
+        camaras = []
+        for camara in self.app._camaras().camaras:
+            nombre = jarvis_camaras.como_se_llama(camara).removeprefix("la cámara ")
+            camaras.append({"id": jarvis_frigate.nombre_frigate(camara), "name": nombre[:1].upper() + nombre[1:],
+                            "label": camara.get("nombre", "")})
+        return {"frigate": self._frigate(), "cameras": camaras}
+
+    def cuadro(self, ident: str, hd: bool = False) -> bytes:
+        camara = self._camara(ident)
+        if self._frigate():
+            return jarvis_frigate.foto_hd(ident) if hd else jarvis_frigate.cuadro(ident)
+        import jarvis_cam_archivos  # sin Frigate: la foto de la cámara (más lenta, ~1 s)
+
+        with jarvis_cam_archivos.DvripClient(camara["ip"], camara["user"], camara["pass"]) as cliente:
+            return cliente.snapshot()
+
+    def eventos(self, periodo: str = "today") -> list[dict]:
+        import datetime as dt
+
+        if not self._frigate():
+            return []
+        nombres = {jarvis_frigate.nombre_frigate(c): jarvis_camaras.como_se_llama(c)
+                   for c in self.app._camaras().camaras}
+        desde, hasta = jarvis_frigate.rango(periodo, dt.datetime.now(), 1)
+        salida = []
+        for evento in reversed(jarvis_frigate.eventos_entre(desde.timestamp(), hasta.timestamp(), list(nombres))):
+            etiqueta = jarvis_frigate.ETIQUETAS.get(evento.get("label", ""))
+            if etiqueta is None or evento.get("false_positive"):
+                continue
+            salida.append({
+                "id": evento["id"], "camera": evento["camera"],
+                "name": nombres.get(evento["camera"], evento["camera"]).removeprefix("la cámara "),
+                "label": etiqueta, "time": evento["start_time"],
+                "end": evento.get("end_time"), "description": jarvis_frigate.descripcion(evento),
+                "clip": bool(evento.get("has_clip")), "snapshot": bool(evento.get("has_snapshot")),
+            })
+        return salida
+
+    def foto_evento(self, evento: str) -> bytes:
+        return jarvis_frigate.foto_evento(evento)
+
+    def clip(self, evento: str) -> bytes:
+        return jarvis_frigate.clip_para_celular(evento)  # achicado: el original no lo reproducen muchos celulares
+
+    def vivo(self, ident: str, hd: bool = False):
+        """La respuesta abierta del MJPEG de Frigate: el secundario (~13–16 cuadros por segundo) o, con ``hd``
+        (pantalla completa), el principal reducido a 1080 de ancho (~11 por segundo, ~1 MB/s)."""
+        self._camara(ident)
+        if not self._frigate():
+            raise RuntimeError("El video en vivo necesita Frigate andando.")
+        return jarvis_frigate.vivo(ident, hd)
+
+    def luz(self, ident: str, prender: bool, segundos: int | None = None) -> str:
+        self._camara(ident)
+        return self.app._tool_camera_light(prender, camera=ident, seconds=segundos)
+
+
 class CamarasMixin:
     def _camaras(self) -> jarvis_camaras.Central:
         central = self.__dict__.get("_central_camaras")
@@ -179,19 +257,33 @@ class CamarasMixin:
                 logging.info("Alarma de %s: Frigate ya avisó.", camara["nombre"])
                 return
 
+            # La foto, ya (2026-12-06: sacada 8 s después, a las 00:17 salió vacía), de Frigate y con lo que se
+            # movió marcado: la cámara no dice dónde vio a alguien.
+            foto: dict = {}
+
+            def sacar_foto() -> None:
+                try:
+                    foto["jpg"] = jarvis_frigate.cuadro(nombre, movimiento=True)
+                except Exception as error:
+                    logging.debug("No pude sacar la foto de Frigate para la alarma (%s).", error)
+
+            threading.Thread(target=sacar_foto, name="JarvisFotoAlarma", daemon=True).start()
+
             def sin_frigate() -> None:
                 if ultimos.get(nombre, -1e9) >= momento:
                     logging.info("Alarma de %s: avisó Frigate.", camara["nombre"])
                     return
                 logging.info("Alarma de %s: Frigate no la vio; aviso con la alarma de la cámara.", camara["nombre"])
                 ultimos[nombre] = time.monotonic()  # un evento tardío de Frigate no repite el aviso
-                self._avisar_alarma_camara(camara, tipo)
+                self._avisar_alarma_camara(camara, tipo, foto=foto.get("jpg"), sin_confirmar=True)
 
             self.root.after(ESPERA_FRIGATE_MS, sin_frigate)
             return
         self._avisar_alarma_camara(camara, tipo)
 
-    def _avisar_alarma_camara(self, camara: dict, tipo: str) -> None:
+    def _avisar_alarma_camara(self, camara: dict, tipo: str, *, foto: bytes | None = None,
+                              sin_confirmar: bool = False) -> None:
+        """``foto``: la ya sacada al llegar la alarma. ``sin_confirmar``: Frigate andaba y no reconoció a nadie."""
         if tipo in ("persona", "movimiento"):
             lugar = jarvis_camaras.como_se_llama(camara).removeprefix("la cámara ")
             self._handle_device_event(jarvis_routines.DISPARADOR_CAMARA,
@@ -202,14 +294,21 @@ class CamarasMixin:
         def avisar() -> None:
             import jarvis_cam_archivos
 
-            foto = None
-            try:
-                with jarvis_cam_archivos.DvripClient(camara["ip"], camara["user"], camara["pass"]) as cliente:
-                    foto = cliente.snapshot()
-            except Exception as error:
-                logging.warning("Cámara %s: no pude sacar la foto del aviso (%s).", camara["nombre"], error)
-            texto = f"{jarvis_cam_alarmas.TEXTOS.get(tipo, 'Detecté algo')} en {jarvis_camaras.como_se_llama(camara)}."
-            self.events.put(("camera_alarm_ready", texto, foto))
+            imagen = foto
+            if imagen is None:
+                try:
+                    with jarvis_cam_archivos.DvripClient(camara["ip"], camara["user"], camara["pass"]) as cliente:
+                        imagen = cliente.snapshot()
+                except Exception as error:
+                    logging.warning("Cámara %s: no pude sacar la foto del aviso (%s).", camara["nombre"], error)
+            nombre = jarvis_camaras.como_se_llama(camara)
+            if sin_confirmar:
+                que = {"persona": "de persona", "movimiento": "de movimiento"}.get(tipo, "")
+                texto = (f"{nombre[:1].upper()}{nombre[1:]} dio alarma {que}, pero Frigate no reconoció a nadie. "
+                         "En la foto, en rojo, lo que se movió.").replace("alarma  ,", "alarma,")
+            else:
+                texto = f"{jarvis_cam_alarmas.TEXTOS.get(tipo, 'Detecté algo')} en {nombre}."
+            self.events.put(("camera_alarm_ready", texto, imagen))
 
         threading.Thread(target=avisar, name="JarvisAvisoCamara", daemon=True).start()
 

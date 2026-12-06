@@ -33,6 +33,7 @@ PUERTO = 5000  # la API interna de Frigate, sin contraseña: solo en 127.0.0.1
 # Cámaras de Jarvis no podía abrir el video. El retransmisor de Frigate (go2rtc) se conecta una vez a cada
 # video de la cámara y lo reparte: Frigate y Jarvis leen de acá (``url_retransmision``).
 PUERTO_RTSP = 8554
+PUERTO_GO2RTC = 1984  # su API (foto en alta del video principal), también solo en 127.0.0.1
 API = f"http://127.0.0.1:{PUERTO}/api"
 CARPETA = Path.home() / "Jarvis-frigate"
 DIAS = 7
@@ -119,6 +120,11 @@ def generar_config(camaras: list[dict]) -> str:
         nombre = nombre_frigate(camara)
         config["go2rtc"]["streams"][nombre] = [_ruta_sdp(camara, "0")]
         config["go2rtc"]["streams"][f"{nombre}_sub"] = [_ruta_sdp(camara, "1")]
+        # Para el celular (2026-12-05): el secundario en MJPEG, cuadro a cuadro (go2rtc lo convierte con
+        # ffmpeg solo mientras alguien lo mira). Con fotos sueltas eran 2–3 por segundo.
+        config["go2rtc"]["streams"][f"{nombre}_vivo"] = [f"ffmpeg:{nombre}_sub#video=mjpeg"]
+        # A pantalla completa (pedido del usuario): el principal (2304×2592) reducido a 1080 de ancho.
+        config["go2rtc"]["streams"][f"{nombre}_vivo_hd"] = [f"ffmpeg:{nombre}#video=mjpeg#width=1080"]
         local = f"rtsp://127.0.0.1:{PUERTO_RTSP}/{nombre}"
         config["cameras"][nombre] = {
             "ffmpeg": {
@@ -158,6 +164,7 @@ def comando_run(camaras: list[dict], carpeta: Path = CARPETA) -> list[str]:
     """Los argumentos de ``docker run`` (sin «docker»)."""
     argumentos = ["run", "-d", "--name", CONTENEDOR, "--restart", "no", "--shm-size", "256m",
                   "-p", f"127.0.0.1:{PUERTO}:5000", "-p", f"127.0.0.1:{PUERTO_RTSP}:8554",
+                  "-p", f"127.0.0.1:{PUERTO_GO2RTC}:1984",
                   "-v", f"{carpeta / 'config'}:/config", "-v", f"{carpeta / 'media'}:/media/frigate",
                   "--tmpfs", "/tmp/cache:size=1g", "-e", "TZ=America/Argentina/Buenos_Aires"]
     for clave in variables(camaras):
@@ -225,6 +232,72 @@ def eventos_desde(despues: float, limite: int = 20) -> list[dict]:
 def foto_evento(evento_id: str) -> bytes:
     """La foto del evento con el recuadro del objeto."""
     return _get(f"/events/{urllib.parse.quote(evento_id, safe='')}/snapshot.jpg?bbox=1&quality=85", 10)
+
+
+def cuadro(camara_frigate: str, alto: int = 720, movimiento: bool = False) -> bytes:
+    """La última imagen que analizó Frigate (video secundario, unas 5 por segundo). Con ``movimiento``, lo que se
+    movió en rojo y los objetos que reconoció con su recuadro (la foto del aviso de una alarma de la cámara)."""
+    marcas = "&motion=1&bbox=1" if movimiento else ""
+    return _get(f"/{urllib.parse.quote(camara_frigate)}/latest.jpg?h={int(alto)}&quality=75{marcas}", 5)
+
+
+def foto_hd(camara_frigate: str) -> bytes:
+    """Un cuadro del video principal (2592×2304) por go2rtc; tarda un par de segundos."""
+    url = f"http://127.0.0.1:{PUERTO_GO2RTC}/api/frame.jpeg?src={urllib.parse.quote(camara_frigate)}"
+    with urllib.request.urlopen(url, timeout=15) as respuesta:  # noqa: S310 (127.0.0.1)
+        return respuesta.read()
+
+
+def vivo(camara_frigate: str, hd: bool = False):
+    """El video en MJPEG (``multipart/x-mixed-replace``) para el celular: el secundario (640×720) o, con ``hd``,
+    el principal reducido a 1080 de ancho. Devuelve la respuesta HTTP abierta: se lee hasta cerrarla."""
+    sufijo = "_vivo_hd" if hd else "_vivo"
+    url = f"http://127.0.0.1:{PUERTO_GO2RTC}/api/stream.mjpeg?src={urllib.parse.quote(camara_frigate)}{sufijo}"
+    return urllib.request.urlopen(url, timeout=15)  # noqa: S310 (127.0.0.1)
+
+
+# Los clips de Frigate son el video principal tal cual (2304×2592, H.264 nivel 5.1): muchos celulares no
+# los decodifican (2026-12-05: «no se reproducen bien y algunos dan error»). Se achican a 720 de ancho con el
+# ffmpeg del contenedor y se guardan (``CARPETA_CLIPS``) para no repetirlo.
+CARPETA_CLIPS = CARPETA / "clips-celular"
+MAX_CLIPS = 40
+_ID_EVENTO = re.compile(r"[A-Za-z0-9._-]{4,80}")
+
+
+def clip_para_celular(evento_id: str, carpeta: Path | None = None) -> bytes:
+    carpeta = carpeta or CARPETA_CLIPS
+    if not _ID_EVENTO.fullmatch(evento_id):
+        raise ValueError("Evento no válido.")
+    destino = carpeta / f"{evento_id}.mp4"
+    if destino.is_file() and destino.stat().st_size > 0:
+        return destino.read_bytes()
+    temporal = f"/tmp/jarvis-clip-{evento_id}"
+    script = (
+        f"set -e; FF=$(ls -d /usr/lib/ffmpeg/*/bin | tail -1); "
+        f"curl -sf http://127.0.0.1:5000/api/events/{evento_id}/clip.mp4 -o {temporal}.in.mp4; "
+        f"$FF/ffmpeg -y -v error -i {temporal}.in.mp4 -vf scale=720:-2 -c:v libx264 -preset veryfast "
+        f"-profile:v main -pix_fmt yuv420p -crf 26 -c:a aac -b:a 64k -movflags +faststart {temporal}.mp4; "
+        f"cat {temporal}.mp4; rm -f {temporal}.in.mp4 {temporal}.mp4"
+    )
+    docker = shutil.which("docker")
+    if docker is None:
+        raise FileNotFoundError("No encuentro Docker.")
+    resultado = subprocess.run([docker, "exec", CONTENEDOR, "sh", "-c", script], capture_output=True,
+                               timeout=120, creationflags=SIN_VENTANA, check=False)
+    if resultado.returncode != 0 or not resultado.stdout:
+        error = resultado.stderr.decode("utf-8", "replace").strip()[-200:]
+        raise RuntimeError(f"No pude preparar el clip: {error or 'sin salida'}")
+    carpeta.mkdir(parents=True, exist_ok=True)
+    destino.write_bytes(resultado.stdout)
+    viejos = sorted(carpeta.glob("*.mp4"), key=lambda p: p.stat().st_mtime)
+    for viejo in viejos[:-MAX_CLIPS]:
+        viejo.unlink(missing_ok=True)
+    return resultado.stdout
+
+
+def clip_evento(evento_id: str) -> bytes:
+    """El clip MP4 del evento (unos segundos antes y después)."""
+    return _get(f"/events/{urllib.parse.quote(evento_id, safe='')}/clip.mp4", 60)
 
 
 def estadisticas() -> dict:

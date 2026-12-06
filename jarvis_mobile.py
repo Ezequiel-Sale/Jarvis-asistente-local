@@ -23,6 +23,10 @@ API (JSON, ``Authorization: Bearer <token>`` salvo /api/pair):
 - ``POST /api/cancel``
 - ``GET  /api/question/<qid>/image`` → JPEG de la captura de una confirmación
 - ``GET  /api/image/<id>`` → JPEG de un aviso con foto (evento ``assistant`` con ``image``)
+- ``GET  /api/cameras`` → {frigate, cameras: [{id, name}]}; ``GET /api/cameras/frame?id=frente&hd=0|1`` → JPEG;
+  ``GET /api/cameras/events?period=today`` → {events: [...]}; ``GET /api/cameras/event/snapshot?id=`` → JPEG;
+  ``GET /api/cameras/event/clip?id=`` → MP4 (achicado para el celular); ``GET /api/cameras/live?id=&hd=0|1`` → MJPEG
+  continuo (hd=1: el principal a 1080 de ancho, para pantalla completa); ``POST /api/cameras/light`` {id, on, seconds?}
 - ``GET  /api/screens`` → {allowed, screens: [{number, width, height, primary}]}
 - ``GET  /api/screen?n=0&w=1280&q=60`` → JPEG de la pantalla en vivo (n=0: todas
   juntas). Solo para ver: no se puede controlar la PC. Se desactiva en Ajustes, y
@@ -294,6 +298,7 @@ class ServidorMovil:
         atajos: Callable[[], dict] | None = None,
         atajo_accion: Callable[[dict], str] | None = None,
         comandos: Callable[[], dict] | None = None,
+        camaras: object | None = None,
     ) -> None:
         self.eventos_app = eventos_app  # cola de la app: todo lo que toca Tk pasa por ahí
         self.vinculacion = vinculacion
@@ -340,6 +345,9 @@ class ServidorMovil:
         self.atajos = atajos  # rutinas y juegos para la pestaña «Atajos»
         self.atajo_accion = atajo_accion  # ejecutar/pausar una rutina o abrir un juego → texto
         self.comandos = comandos  # guía de comandos de voz
+        # Cámaras de seguridad (2026-12-05, SENTINEL): un objeto con lista(), cuadro(id, hd), eventos(periodo),
+        # foto_evento(id), clip(id), vivo(id) y luz(id, prender, segundos). Ver jarvis_app_camaras.CamarasMovil.
+        self.camaras = camaras
 
     # --- Lo que publica la app (hilo de Tk) -------------------------------------
 
@@ -661,6 +669,66 @@ class ServidorMovil:
             logging.exception("Error al atender una petición del celular.")
             return 500, "application/json", b'{"error": "Error interno de Jarvis."}'
 
+    def _camaras(self, metodo: str, ruta: str, consulta: dict, cuerpo: bytes) -> tuple[int, str, bytes]:
+        """``/api/cameras…``: la pestaña Cámaras de la app (el video sale de Frigate, no de las cámaras)."""
+        if self.camaras is None:
+            raise _Error(501, "Las cámaras no están disponibles.")
+
+        def parametro(nombre: str, patron: str) -> str:
+            valor = (consulta.get(nombre) or [""])[0]
+            if not re.fullmatch(patron, valor):
+                raise _Error(400, f"Falta o no es válido «{nombre}».")
+            return valor
+
+        try:
+            if metodo == "GET" and ruta == "/api/cameras":
+                return self._json(self.camaras.lista())
+            if metodo == "GET" and ruta == "/api/cameras/frame":
+                hd = (consulta.get("hd") or ["0"])[0] == "1"
+                return 200, "image/jpeg", self.camaras.cuadro(parametro("id", r"[a-z0-9_]{1,30}"), hd)
+            if metodo == "GET" and ruta == "/api/cameras/live":
+                hd = (consulta.get("hd") or ["0"])[0] == "1"
+                fuente = self.camaras.vivo(parametro("id", r"[a-z0-9_]{1,30}"), hd)
+                tipo = fuente.headers.get("Content-Type") or "multipart/x-mixed-replace; boundary=frame"
+
+                def reenviar(salida) -> None:
+                    try:
+                        while self.activo():
+                            bloque = fuente.read(32768)
+                            if not bloque:
+                                break
+                            salida.write(bloque)
+                    except OSError:
+                        pass  # el celular cerró la vista
+                    finally:
+                        fuente.close()
+
+                return 200, tipo, reenviar
+            if metodo == "GET" and ruta == "/api/cameras/events":
+                periodo = (consulta.get("period") or ["today"])[0]
+                if periodo not in ("today", "yesterday", "last_night", "last_hours"):
+                    raise _Error(400, "Período no válido.")
+                return self._json({"events": self.camaras.eventos(periodo)})
+            if metodo == "GET" and ruta == "/api/cameras/event/snapshot":
+                return 200, "image/jpeg", self.camaras.foto_evento(parametro("id", r"[A-Za-z0-9._-]{4,80}"))
+            if metodo == "GET" and ruta == "/api/cameras/event/clip":
+                return 200, "video/mp4", self.camaras.clip(parametro("id", r"[A-Za-z0-9._-]{4,80}"))
+            if metodo == "POST" and ruta == "/api/cameras/light":
+                datos = self._cuerpo_json(cuerpo)
+                ident, prender = str(datos.get("id", "")), bool(datos.get("on"))
+                segundos = datos.get("seconds")
+                if not re.fullmatch(r"[a-z0-9_]{1,30}", ident) or (
+                        segundos is not None and not (isinstance(segundos, int) and 5 <= segundos <= 7200)):
+                    raise _Error(400, "Pedido de luz no válido.")
+                return self._json({"ok": True, "text": self.camaras.luz(ident, prender, segundos)})
+        except _Error:
+            raise
+        except LookupError as error:
+            raise _Error(404, str(error) or "No encontré eso.") from error
+        except Exception as error:  # Frigate apagado, la cámara no responde…
+            raise _Error(503, str(error) or "Las cámaras no respondieron.") from error
+        raise _Error(404, "No existe esa ruta de cámaras.")
+
     def _json(self, datos: dict, estado: int = 200) -> tuple[int, str, bytes]:
         return estado, "application/json", json.dumps(datos, ensure_ascii=False).encode("utf-8")
 
@@ -880,6 +948,8 @@ class ServidorMovil:
             except Exception as error:  # la acción explica qué falló
                 raise _Error(409, str(error) or "No se pudo completar.") from error
             return self._json({"ok": True, "text": texto, "shortcuts": self.atajos()})
+        if ruta.startswith("/api/cameras"):
+            return self._camaras(metodo, ruta, consulta, cuerpo)
         if metodo == "GET" and ruta == "/api/commands":
             if self.comandos is None:
                 raise _Error(501, "La guía de comandos no está disponible.")

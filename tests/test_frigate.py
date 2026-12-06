@@ -99,23 +99,31 @@ class AppTests(unittest.TestCase):
     def test_con_frigate_la_alarma_espera_y_avisa_si_frigate_no_vio_nada(self):
         host, App = self._host()
         host._frigate_activo.return_value = True
-        App._on_camera_alarm(host, CAMARAS[0], "persona")
+        with patch.object(F, "cuadro", return_value=b"FOTO") as cuadro:
+            App._on_camera_alarm(host, CAMARAS[0], "persona")
+            import time
+            time.sleep(0.2)  # la foto se saca en un hilo, enseguida
+        cuadro.assert_called_once_with("frente", movimiento=True)
         host._avisar_alarma_camara.assert_not_called()  # primero espera a Frigate
         demora, revisar = host.root.after.call_args.args
         revisar()
-        host._avisar_alarma_camara.assert_called_once_with(CAMARAS[0], "persona")
+        args, kwargs = host._avisar_alarma_camara.call_args
+        self.assertEqual(args, (CAMARAS[0], "persona"))
+        self.assertTrue(kwargs["sin_confirmar"])
 
     def test_con_frigate_la_alarma_no_repite_si_frigate_ya_aviso(self):
         host, App = self._host()
         host._frigate_activo.return_value = True
-        App._on_camera_alarm(host, CAMARAS[0], "persona")
+        with patch("threading.Thread"):
+            App._on_camera_alarm(host, CAMARAS[0], "persona")
         _demora, revisar = host.root.after.call_args.args
         with patch("threading.Thread"):
             App._on_frigate_event(host, "frente", "persona", "ev1")  # Frigate avisó mientras esperaba
         revisar()
         host._avisar_alarma_camara.assert_not_called()
         host.root.after.reset_mock()
-        App._on_camera_alarm(host, CAMARAS[0], "persona")  # otra alarma enseguida: Frigate ya avisó
+        with patch("threading.Thread"):
+            App._on_camera_alarm(host, CAMARAS[0], "persona")  # otra alarma enseguida: Frigate ya avisó
         host.root.after.assert_not_called()
 
     def test_jugando_frigate_se_congela(self):
@@ -219,6 +227,185 @@ class QuePasoTests(unittest.TestCase):
         host = Mock()
         host.__dict__.pop("_frigate", None)
         self.assertIn("Frigate no está andando", JarvisApp._tool_camera_events(host, "today"))
+
+
+class CelularTests(unittest.TestCase):
+    """La pestaña Cámaras de la app: /api/cameras… con el token del celular."""
+
+    def setUp(self):
+        import queue
+
+        import jarvis_mobile as m
+        from test_movil import _pedir, _vincular
+
+        self.servicio = Mock()
+        self.servicio.lista.return_value = {"frigate": True, "cameras": [{"id": "frente", "name": "Del frente"}]}
+        self.servicio.cuadro.return_value = b"JPEG-FRENTE"
+        self.servicio.eventos.return_value = [{"id": "1.5-abc", "camera": "frente"}]
+        self.servicio.luz.return_value = "Luz prendida por 60 segundos en GEOTEK 77."
+        guardado = {}
+        self.servidor = m.ServidorMovil(queue.Queue(), m.Vinculacion(guardado.get, guardado.__setitem__),
+                                        camaras=self.servicio)
+        token = _vincular(self.servidor)
+        self.pedir = lambda metodo, ruta, cuerpo=None, token=token: _pedir(self.servidor, metodo, ruta, cuerpo, token)
+
+    def test_rutas(self):
+        self.assertEqual(self.pedir("GET", "/api/cameras")[1]["cameras"][0]["id"], "frente")
+        self.assertEqual(self.pedir("GET", "/api/cameras/frame?id=frente&hd=1"), (200, b"JPEG-FRENTE"))
+        self.servicio.cuadro.assert_called_with("frente", True)
+        self.assertEqual(self.pedir("GET", "/api/cameras/events?period=yesterday")[1]["events"][0]["id"], "1.5-abc")
+        estado, datos = self.pedir("POST", "/api/cameras/light", {"id": "frente", "on": True, "seconds": 60})
+        self.assertEqual((estado, datos["text"]), (200, "Luz prendida por 60 segundos en GEOTEK 77."))
+        self.servicio.luz.assert_called_with("frente", True, 60)
+
+    def test_valida_y_pide_token(self):
+        self.assertEqual(self.pedir("GET", "/api/cameras/frame?id=../etc")[0], 400)
+        self.assertEqual(self.pedir("GET", "/api/cameras/events?period=siempre")[0], 400)
+        self.assertEqual(self.pedir("POST", "/api/cameras/light", {"id": "frente", "on": True, "seconds": 99999})[0], 400)
+        self.assertEqual(self.pedir("GET", "/api/cameras", token=None)[0], 401)
+
+    def test_errores(self):
+        self.servicio.cuadro.side_effect = LookupError("No existe la cámara «patio».")
+        estado, datos = self.pedir("GET", "/api/cameras/frame?id=patio")
+        self.assertEqual((estado, datos["error"]), (404, "No existe la cámara «patio»."))
+        self.servicio.cuadro.side_effect = OSError("Frigate no responde")
+        self.assertEqual(self.pedir("GET", "/api/cameras/frame?id=frente")[0], 503)
+
+    def test_video_en_vivo_se_reenvia_hasta_que_se_corta(self):
+        import io
+
+        fuente = Mock()
+        fuente.headers = {"Content-Type": "multipart/x-mixed-replace; boundary=frame"}
+        fuente.read.side_effect = [b"--frame|", b"JPEG1", b""]
+        self.servicio.vivo.return_value = fuente
+        self.servidor.activo = lambda: True
+        estado, tipo, cuerpo = self.servidor.manejar("GET", "/api/cameras/live?id=frente",
+                                                     {"Authorization": f"Bearer {self._token()}"}, b"",
+                                                     "100.120.145.38")[:3]
+        self.assertEqual((estado, tipo), (200, "multipart/x-mixed-replace; boundary=frame"))
+        salida = io.BytesIO()
+        cuerpo(salida)
+        self.assertEqual(salida.getvalue(), b"--frame|JPEG1")
+        fuente.close.assert_called_once()
+        self.servicio.vivo.assert_called_with("frente", False)
+
+    def _token(self):
+        from test_movil import _vincular
+
+        return _vincular(self.servidor)
+
+    def test_servicio_usa_frigate_y_no_la_camara(self):
+        from jarvis_app_camaras import CamarasMovil
+
+        app = Mock()
+        app._camaras.return_value.camaras = CAMARAS
+        app._frigate_activo.return_value = True
+        servicio = CamarasMovil(app)
+        with patch.object(F, "cuadro", return_value=b"JPEG-FRENTE") as cuadro, patch.object(F, "foto_hd", return_value=b"hd"):
+            self.assertEqual(servicio.cuadro("frente"), b"JPEG-FRENTE")
+            self.assertEqual(servicio.cuadro("frente", hd=True), b"hd")
+        cuadro.assert_called_once_with("frente")
+        self.assertEqual(servicio.lista()["cameras"][0], {"id": "frente", "name": "Del frente", "label": "GEOTEK 77"})
+        with self.assertRaises(LookupError):
+            servicio.cuadro("patio")
+
+
+class ClipCelularTests(unittest.TestCase):
+    """Los clips originales (2304×2592) no los reproducían muchos celulares: se achican una vez y se guardan."""
+
+    def test_achica_una_vez_y_despues_usa_la_cache(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        carpeta = Path(tempfile.mkdtemp())
+        with patch("shutil.which", return_value="docker"),                 patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, b"MP4", b"")) as correr:
+            self.assertEqual(F.clip_para_celular("1796519349.6-abc", carpeta), b"MP4")
+            self.assertEqual(F.clip_para_celular("1796519349.6-abc", carpeta), b"MP4")
+        self.assertEqual(correr.call_count, 1)
+        script = correr.call_args.args[0][-1]
+        self.assertIn("scale=720:-2", script)
+        self.assertIn("+faststart", script)
+
+    def test_rechaza_ids_raros(self):
+        with self.assertRaises(ValueError):
+            F.clip_para_celular("x; rm -rf /")
+
+
+
+def _mp4_de_prueba(segundos: float = 1.0) -> bytes:
+    """Un MP4 chico (64×64, 10 cuadros por segundo) hecho con PyAV, sin red ni archivos."""
+    import io
+
+    import av
+    import numpy as np
+
+    salida = io.BytesIO()
+    with av.open(salida, "w", format="mp4") as contenedor:
+        video = contenedor.add_stream("mpeg4", rate=10)
+        video.width = video.height = 64
+        video.pix_fmt = "yuv420p"
+        for i in range(int(segundos * 10)):
+            cuadro = av.VideoFrame.from_ndarray(np.full((64, 64, 3), i * 20 % 255, dtype=np.uint8), format="rgb24")
+            for paquete in video.encode(cuadro):
+                contenedor.mux(paquete)
+        for paquete in video.encode():
+            contenedor.mux(paquete)
+    return salida.getvalue()
+
+
+class ReproductorClipTests(unittest.TestCase):
+    """Los clips de Frigate en la sección Cámaras de la PC (2026-12-06)."""
+
+    def setUp(self):
+        import jarvis_cam_reproductor as R
+
+        parche = patch.object(R.Reproductor, "_abrir_audio", return_value=None)  # sin placa de sonido
+        parche.start()
+        self.addCleanup(parche.stop)
+        self.datos = _mp4_de_prueba(1.0)
+        self.r = R.ReproductorClip({"nombre": "frente"}, {"id": "ev1", "start_time": 0},
+                                   bajar=lambda _id: self.datos)
+        self.r.tamano = (64, 64)
+        self.addCleanup(self.r.cerrar)
+
+    def _esperar(self, condicion, segundos=5.0):
+        import time
+
+        fin = time.monotonic() + segundos
+        while not condicion() and time.monotonic() < fin:
+            time.sleep(0.05)
+        return condicion()
+
+    def test_reproduce_termina_y_vuelve_a_empezar(self):
+        self.r.iniciar()
+        self.assertTrue(self._esperar(lambda: self.r.ultimo_cuadro()[1] > 0))
+        self.assertAlmostEqual(self.r.duracion, 1.0, delta=0.2)
+        self.assertTrue(self._esperar(lambda: self.r.terminado))
+        self.assertEqual(self.r.tiempos(), "00:01 / 00:01")
+        self.r.alternar_pausa()  # «ver de nuevo»
+        self.assertTrue(self._esperar(lambda: not self.r.terminado and self.r.segundo < 0.6))
+
+    def test_descargar_guarda_el_mp4_original(self):
+        import tempfile
+        from pathlib import Path
+
+        self.r.iniciar()
+        self.assertTrue(self._esperar(lambda: self.r.bajada_completa))
+        destino = Path(tempfile.mkdtemp()) / "clip.mp4"
+        self.assertIn("Descargado", self.r.guardar(destino))
+        self.assertEqual(destino.read_bytes(), self.datos)
+
+    def test_linea_de_la_lista(self):
+        import datetime as dt
+
+        from jarvis_ui_camaras import describir_deteccion
+
+        momento = dt.datetime(2026, 12, 6, 21, 24, 5).timestamp()
+        self.assertEqual(describir_deteccion({"start_time": momento, "label": "person",
+                                              "data": {"description": "Un hombre se sienta."}}),
+                         "21:24:05  Persona  · Un hombre se sienta.")
+
 
 if __name__ == "__main__":
     unittest.main()

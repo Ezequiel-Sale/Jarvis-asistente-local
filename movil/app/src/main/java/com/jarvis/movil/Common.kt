@@ -289,7 +289,7 @@ abstract class JarvisActivity : Activity() {
     }
 }
 
-/** Pestañas de abajo: Chat · Pantalla · Música · Tele · Atajos · Equipo · Ajustes, con íconos de trazo. */
+/** Pestañas de abajo: Chat · Pantalla · Música · Tele · Cámaras · Atajos · Equipo · Ajustes, con íconos de trazo. */
 object Tabs {
     private data class Tab(val key: String, val label: String, val icon: Int, val target: Class<*>)
 
@@ -298,6 +298,7 @@ object Tabs {
         Tab("screen", "Pantalla", R.drawable.ic_tab_screen, ScreenActivity::class.java),
         Tab("music", "Música", R.drawable.ic_tab_music, MusicActivity::class.java),
         Tab("tv", "Tele", R.drawable.ic_tab_tv, TvActivity::class.java),
+        Tab("cameras", "Cámaras", R.drawable.ic_tab_cameras, CamerasActivity::class.java),
         Tab("shortcuts", "Atajos", R.drawable.ic_tab_shortcuts, ShortcutsActivity::class.java),
         Tab("status", "Equipo", R.drawable.ic_tab_status, StatusActivity::class.java),
         Tab("settings", "Ajustes", R.drawable.ic_tab_settings, SettingsActivity::class.java),
@@ -432,3 +433,35 @@ class ChartView(context: Context) : View(context) {
         canvas.drawPath(path, line)
     }
 }
+
+/**
+ * Una imagen a pantalla completa, sobre fondo negro: pellizcar para acercar, arrastrar para moverla y doble toque
+ * para acercar o volver a encajar. Un toque, ✕ o «atrás» la cierran. ``extra``: un botón más abajo (p. ej. «▶ Clip»).
+ * Devuelve la vista, para cambiarle la imagen después (la cámara en alta llega a los segundos).
+ */
+fun Activity.showPhoto(bitmap: android.graphics.Bitmap, extra: View? = null,
+                       onClose: (() -> Unit)? = null): ZoomImageView {
+    val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+    val stage = android.widget.FrameLayout(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+    val view = ZoomImageView(this)
+    view.zoom.onTap = { dialog.dismiss() }
+    stage.addView(view, android.widget.FrameLayout.LayoutParams(-1, -1))
+    stage.addView(TextView(this).apply {
+        text = "✕"
+        textSize = 22f
+        setTextColor(getColor(R.color.text))
+        setPadding(dp(18), dp(14), dp(18), dp(14))
+        contentDescription = "Cerrar"
+        setOnClickListener { dialog.dismiss() }
+    }, android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END))
+    if (extra != null) {
+        stage.addView(extra, android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            .apply { bottomMargin = dp(28) })
+    }
+    dialog.setOnDismissListener { onClose?.invoke() }
+    dialog.setContentView(stage)
+    dialog.show()
+    view.post { view.setFrame(bitmap) }
+    return view
+}
+
