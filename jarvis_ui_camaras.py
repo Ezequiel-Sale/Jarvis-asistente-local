@@ -457,6 +457,23 @@ class Grabaciones:
         barra_scroll.pack(side="right", fill="y")
         self.lista.pack(side="left", fill="both", expand=True, padx=8, pady=8)
         self.lista.bind("<<ListboxSelect>>", lambda _e: self.reproducir())
+        self._lista_sd = (self.lista, barra_scroll)
+        # Detecciones (2026-12-06): tarjetas con la descripción entera en varias líneas (en la caja de una línea
+        # de las grabaciones se cortaba).
+        self.caja_det = tk.Frame(caja, bg=t.PANEL)
+        self.lienzo_det = tk.Canvas(self.caja_det, bg=t.PANEL, highlightthickness=0, bd=0)
+        barra_det = tk.Scrollbar(self.caja_det, orient="vertical", command=self.lienzo_det.yview)
+        self.lienzo_det.configure(yscrollcommand=barra_det.set)
+        barra_det.pack(side="right", fill="y")
+        self.lienzo_det.pack(side="left", fill="both", expand=True)
+        self.lista_det = tk.Frame(self.lienzo_det, bg=t.PANEL)
+        self.lista_det.jarvis_scroll = self.lienzo_det
+        self._item_det = self.lienzo_det.create_window((0, 0), window=self.lista_det, anchor="nw")
+        self.lienzo_det.bind("<Configure>", lambda ev: self.lienzo_det.itemconfigure(self._item_det, width=ev.width))
+        self.lista_det.bind("<Configure>", lambda _e: self.lienzo_det.configure(
+            scrollregion=self.lienzo_det.bbox("all")))
+        self._filas_det: list[tk.Frame] = []
+        self._elegida_det: int | None = None
 
         reproductor = tk.Frame(cuerpo, bg=t.PANEL, highlightthickness=1, highlightbackground=t.BORDER)
         reproductor.pack(side="left", fill="both", expand=True, padx=(12, 0))
@@ -501,10 +518,65 @@ class Grabaciones:
         self.cerrar_reproductor()
         self.modo = "frigate" if self.modo == "sd" else "sd"
         self.b_fuente.configure(text="💾  GRABACIONES DE LA SD" if self.modo == "frigate" else "🛡  DETECCIONES")
+        self._mostrar_lista()
         self.titulo.configure(text="Elegí una detección: se reproduce sin guardarse." if self.modo == "frigate"
                               else "Elegí una grabación de la lista: se reproduce sin guardarse.", fg=t.MUTED)
         self.video.configure(image="", text="")
         self.cargar()
+
+    def _mostrar_lista(self) -> None:
+        """La caja de una línea para las grabaciones de la SD; las tarjetas para las detecciones."""
+        lista, barra = self._lista_sd
+        if self.modo == "frigate":
+            lista.pack_forget()
+            barra.pack_forget()
+            self.caja_det.pack(fill="both", expand=True, padx=(8, 0), pady=8)
+        else:
+            self.caja_det.pack_forget()
+            barra.pack(side="right", fill="y")
+            lista.pack(side="left", fill="both", expand=True, padx=8, pady=8)
+
+    def _llenar_detecciones(self, eventos: list[dict]) -> None:
+        import jarvis_frigate
+
+        for fila in self._filas_det:
+            fila.destroy()
+        self._filas_det, self._elegida_det = [], None
+        ancho = max(200, self.lienzo_det.winfo_width() - 24)
+        for indice, evento in enumerate(eventos):
+            fila = tk.Frame(self.lista_det, bg=t.PANEL_LIGHT, padx=10, pady=8, cursor="hand2", highlightthickness=1,
+                            highlightbackground=t.BORDER)
+            fila.pack(fill="x", pady=(0, 6), padx=(0, 6))
+            cuando = dt.datetime.fromtimestamp(evento["start_time"])
+            que = jarvis_frigate.ETIQUETAS.get(evento.get("label", ""), "algo").capitalize()
+            arriba = tk.Label(fila, text=f"{cuando:%H:%M:%S}  ·  {que.upper()}", bg=t.PANEL_LIGHT, fg=t.CYAN,
+                              font=("Consolas", 9, "bold"), anchor="w")
+            arriba.pack(fill="x")
+            texto = jarvis_frigate.descripcion(evento) or "Sin descripción todavía."
+            abajo = tk.Label(fila, text=texto, bg=t.PANEL_LIGHT, fg=t.TEXT if jarvis_frigate.descripcion(evento) else t.MUTED,
+                             font=("Segoe UI", 9), anchor="w", justify="left", wraplength=ancho)
+            abajo.pack(fill="x", pady=(2, 0))
+            abajo.bind("<Configure>", lambda e, etiqueta=abajo: e.width > 50 and kit.postergar(
+                etiqueta, lambda: etiqueta.configure(wraplength=e.width - 4), clave="ancho"))
+            for widget in (fila, arriba, abajo):
+                widget.bind("<Button-1>", lambda _e, i=indice: self._elegir_deteccion(i))
+            self._filas_det.append(fila)
+        self.lienzo_det.yview_moveto(0)
+
+    def _elegir_deteccion(self, indice: int) -> None:
+        if not 0 <= indice < len(self.lista_grabaciones):
+            return
+        for i, fila in enumerate(self._filas_det):
+            color = t.CYAN_DARK if i == indice else t.PANEL_LIGHT
+            fila.configure(bg=color, highlightbackground=t.CYAN if i == indice else t.BORDER)
+            for hijo in fila.winfo_children():
+                hijo.configure(bg=color)
+        self._elegida_det = indice
+        evento = self.lista_grabaciones[indice]
+        if self.reproductor is not None and self.reproductor.grabacion == evento:
+            return
+        self.cerrar_reproductor()
+        self._reproducir_deteccion(evento)
 
     def _elegir(self, camara: dict) -> None:
         self.cerrar_reproductor()
@@ -527,6 +599,7 @@ class Grabaciones:
         self.etiqueta_dia.configure(text="HOY" if self.dia == dt.date.today() else f"{self.dia:%d/%m/%Y}")
         self.lista.delete(0, "end")
         self.lista_grabaciones = []
+        self._llenar_detecciones([])
         camara = self.camara
         if camara is None:
             return
@@ -576,8 +649,7 @@ class Grabaciones:
                 self.estado.configure(text=f"No se pudo leer Frigate: {resultado}")
                 return
             self.lista_grabaciones = list(reversed(resultado))  # las más recientes primero
-            for evento in self.lista_grabaciones:
-                self.lista.insert("end", describir_deteccion(evento))
+            self._llenar_detecciones(self.lista_grabaciones)
             self.estado.configure(text=f"{len(resultado)} detecciones con clip." if resultado
                                   else "No hay detecciones ese día.")
 

@@ -20,12 +20,13 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from jarvis_theme import BG, BORDER, CYAN, ERROR, MUTED, PANEL, PANEL_LIGHT, TEXT
+from jarvis_theme import BG, BORDER, CYAN, ERROR, MUTED, PANEL, PANEL_LIGHT, TEXT, VIOLET
 
 VISTAS = ("sistema", "programas", "mensajeria", "tareas")
 TITULOS = {"sistema": "SISTEMA", "programas": "PROGRAMAS", "mensajeria": "MENSAJES", "tareas": "TAREAS"}
 SUBTITULOS = {
-    "sistema": "Ajustes de Windows al instante, la red y la salud de la PC. Todo también por voz y con «deshacé».",
+    "sistema": "Ajustes de Windows al instante, la red, la salud de la PC y los servicios de Docker. Todo también "
+               "por voz y con «deshacé».",
     "programas": "Actualizaciones con winget y programas que arrancan con Windows.",
     "mensajeria": "Correos sin leer, tu agenda de la semana y WhatsApp. También: «¿tengo correos?», «leé el segundo».",
     "tareas": "Lo que le enseñaste con «mirá cómo lo hago» y lo último que copiaste.",
@@ -44,7 +45,7 @@ def datos_sistema() -> dict:
     import jarvis_encendido
     import jarvis_red
 
-    datos: dict = {"ajustes": {}, "red": [], "encendido": [], "errores": []}
+    datos: dict = {"ajustes": {}, "red": [], "encendido": [], "errores": [], "docker": None}
     for ajuste in jarvis_ajustes.AJUSTES:
         try:
             datos["ajustes"][ajuste] = jarvis_ajustes.estado(ajuste)
@@ -59,6 +60,12 @@ def datos_sistema() -> dict:
         datos["encendido"] = list(jarvis_encendido.diagnostico().get("tips") or [])
     except Exception:
         logging.debug("No se pudo leer el encendido remoto para la vista.", exc_info=True)
+    try:  # NEXUS (2026-12-06): los contenedores de Docker
+        import jarvis_docker
+
+        datos["docker"] = jarvis_docker.listar()
+    except Exception as error:
+        datos["docker"] = str(error)
     return datos
 
 
@@ -135,6 +142,41 @@ def datos_tareas(portapapeles=None) -> dict:
 
 
 # --- Mixin de la interfaz ------------------------------------------------------------------------
+
+def dibujar_grafico(lienzo: tk.Canvas, puntos: list[dict], series, maximo: float | None = None) -> None:
+    """Líneas de ``series`` ((campo, nombre, color)) sobre ``puntos`` (los de ``Historial.consultar``), con 4
+    guías. ``maximo``: tope fijo (100 para porcentajes); si no, el mayor valor redondeado hacia arriba."""
+    lienzo.delete("all")
+    ancho, alto = lienzo.winfo_width(), lienzo.winfo_height()
+    if ancho < 20 or alto < 20:
+        return
+    margen = 28
+    valores = [p[c] for p in puntos for c, _n, _col in series if p.get(c) is not None]
+    tope = maximo or max(40.0, (int(max(valores, default=40) / 10) + 1) * 10)
+    for k in range(5):
+        y = 6 + (alto - 12) * k / 4
+        lienzo.create_line(margen, y, ancho - 6, y, fill=BORDER)
+        lienzo.create_text(margen - 4, y, text=f"{round(tope * (1 - k / 4))}", anchor="e", fill=MUTED,
+                           font=("Consolas", 7))
+    if len(puntos) < 2:
+        return
+    inicio, fin = puntos[0]["t"], puntos[-1]["t"]
+    span = max(1.0, fin - inicio)
+    for campo, _nombre, color in series:
+        linea: list[float] = []
+        for p in puntos:
+            valor = p.get(campo)
+            if valor is None:
+                if len(linea) >= 4:
+                    lienzo.create_line(*linea, fill=color, width=2, smooth=True)
+                linea = []
+                continue
+            x = margen + (ancho - margen - 6) * (p["t"] - inicio) / span
+            y = 6 + (alto - 12) * (1 - min(valor, tope) / tope)
+            linea += [x, y]
+        if len(linea) >= 4:
+            lienzo.create_line(*linea, fill=color, width=2, smooth=True)
+
 
 class VistasMixin:
     # Construcción ------------------------------------------------------------------------------
@@ -342,6 +384,105 @@ class VistasMixin:
         resultado.pack(fill="both", expand=True, pady=(10, 0))
         for error in datos["errores"]:
             self._texto(marco, error, ERROR)
+        self._render_historial(cuerpo)
+        self._render_docker(cuerpo, datos.get("docker"))
+
+    # Historial del equipo (NEXUS, 2026-12-06) ----------------------------------------------------
+    RANGOS_HISTORIAL = (("1h", "1 H"), ("6h", "6 H"), ("24h", "24 H"), ("7d", "7 DÍAS"), ("30d", "30 DÍAS"))
+
+    def _render_historial(self, cuerpo: tk.Frame) -> None:
+        import jarvis_ui_kit as kit
+
+        marco = self._seccion(cuerpo, "HISTORIAL DEL EQUIPO",
+                              "Un promedio por minuto (las temperaturas, la máxima de cada tramo). Se guardan 30 días.")
+        botones = tk.Frame(marco, bg=PANEL)
+        botones.pack(fill="x", pady=(0, 10))
+        self._historial_botones = {}
+        for clave, texto in self.RANGOS_HISTORIAL:
+            boton = kit.boton(botones, texto, lambda c=clave: self._cargar_historial(c), fondo="PANEL")
+            boton.pack(side="left", padx=(0, 6))
+            self._historial_botones[clave] = boton
+        self._historial_graficos = {}
+        for clave, titulo, series in (
+                ("carga", "CARGA (%)", (("cpu_carga", "CPU", CYAN), ("gpu_carga", "GPU", VIOLET), ("ram", "RAM", MUTED))),
+                ("temperatura", "TEMPERATURA (°C, máxima)", (("cpu", "CPU", CYAN), ("gpu", "GPU", VIOLET),
+                                                             ("gpu_caliente", "GPU punto caliente", ERROR)))):
+            arriba = tk.Frame(marco, bg=PANEL)
+            arriba.pack(fill="x", pady=(6, 2))
+            tk.Label(arriba, text=titulo, bg=PANEL, fg=MUTED, font=("Consolas", 9, "bold"), anchor="w").pack(side="left")
+            for _campo, nombre, color in reversed(series):
+                tk.Label(arriba, text=f"━ {nombre}", bg=PANEL, fg=color, font=("Segoe UI", 9)).pack(side="right",
+                                                                                                    padx=(10, 0))
+            lienzo = tk.Canvas(marco, bg=PANEL_LIGHT, height=150, highlightthickness=1, highlightbackground=BORDER)
+            lienzo.pack(fill="x")
+            lienzo.bind("<Configure>", lambda _e: self._redibujar_historial())
+            self._historial_graficos[clave] = (lienzo, series)
+        self._historial_nota = tk.Label(marco, text="", bg=PANEL, fg=MUTED, font=("Segoe UI", 9), anchor="w")
+        self._historial_nota.pack(fill="x", pady=(6, 0))
+        self._cargar_historial(self.__dict__.get("_historial_rango", "24h"))
+
+    def _cargar_historial(self, rango: str) -> None:
+        self._historial_rango = rango
+        for clave, boton in self.__dict__.get("_historial_botones", {}).items():
+            if boton.winfo_exists():
+                boton.configure(fg=CYAN if clave == rango else MUTED)
+        historial = self.__dict__.get("metricas")
+        if historial is None:
+            return
+
+        def trabajar() -> None:
+            try:
+                puntos = historial.consultar(rango, puntos=180)
+            except Exception:
+                logging.exception("No se pudo leer el historial del equipo.")
+                puntos = []
+            self.events.put(("historial_equipo", rango, puntos))
+
+        threading.Thread(target=trabajar, name="JarvisHistorial", daemon=True).start()
+
+    def _pintar_historial(self, rango: str, puntos: list[dict]) -> None:
+        if rango != self.__dict__.get("_historial_rango"):
+            return
+        self._historial_puntos = puntos
+        self._redibujar_historial()
+
+    def _redibujar_historial(self) -> None:
+        puntos = self.__dict__.get("_historial_puntos") or []
+        nota = self.__dict__.get("_historial_nota")
+        if nota is not None and nota.winfo_exists():
+            nota.configure(text="Todavía no hay datos de este rango: se guarda uno por minuto desde ahora."
+                           if not puntos else f"{len(puntos)} tramos · de {time.strftime('%d/%m %H:%M', time.localtime(puntos[0]['t']))} "
+                                              f"a {time.strftime('%d/%m %H:%M', time.localtime(puntos[-1]['t']))}.")
+        for clave, (lienzo, series) in self.__dict__.get("_historial_graficos", {}).items():
+            if not lienzo.winfo_exists():
+                continue
+            dibujar_grafico(lienzo, puntos, series, maximo=100.0 if clave == "carga" else None)
+
+    def _render_docker(self, cuerpo: tk.Frame, contenedores) -> None:
+        """NEXUS (2026-12-06): los contenedores de Docker, con su estado y botones. Por voz: «reiniciá Frigate»."""
+        marco = self._seccion(cuerpo, "SERVICIOS DE DOCKER",
+                              "Los servicios de Jarvis que corren en Docker. Por voz: «reiniciá Frigate», «¿qué "
+                              "contenedores están andando?».")
+        if contenedores is None:
+            return
+        if isinstance(contenedores, str):
+            self._texto(marco, contenedores, ERROR)
+            return
+        if not contenedores:
+            self._texto(marco, "No hay contenedores.", MUTED)
+            return
+        for c in contenedores:
+            color = ERROR if c.salud == "unhealthy" else (CYAN if c.andando else MUTED)
+            if c.andando:
+                botones = (("REINICIAR", lambda n=c.nombre: self._accion_vista(
+                    "docker_control", {"action": "restart", "container": n}, f"Reiniciar {n}"), None),
+                           ("DETENER", lambda n=c.nombre: self._accion_vista(
+                               "docker_control", {"action": "stop", "container": n}, f"Detener {n}"), ERROR))
+            else:
+                botones = (("INICIAR", lambda n=c.nombre: self._accion_vista(
+                    "docker_control", {"action": "start", "container": n}, f"Iniciar {n}"), None),)
+            self._fila(marco, f"●  {c.titulo}", detalle=f"{c.estado_texto} · {c.nombre} · {c.detalle}",
+                       color=color, botones=botones)
 
     def _revisar_salud(self, pregunta: str, etiqueta: tk.Label) -> None:
         etiqueta.configure(text="Revisando…", fg=MUTED)

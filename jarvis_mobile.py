@@ -23,6 +23,9 @@ API (JSON, ``Authorization: Bearer <token>`` salvo /api/pair):
 - ``POST /api/cancel``
 - ``GET  /api/question/<qid>/image`` → JPEG de la captura de una confirmación
 - ``GET  /api/image/<id>`` → JPEG de un aviso con foto (evento ``assistant`` con ``image``)
+- ``GET  /api/history?range=1h|6h|24h|7d|30d`` → {range, points: [{t, cpuLoad, gpuLoad, ram, cpu, gpu, …}]}
+- ``GET  /api/docker`` → {containers: [{name, title, state, stateText, health, detail}]};
+  ``POST /api/docker`` {name, action: start|stop|restart} → {ok, text, containers}
 - ``GET  /api/cameras`` → {frigate, cameras: [{id, name}]}; ``GET /api/cameras/frame?id=frente&hd=0|1`` → JPEG;
   ``GET /api/cameras/events?period=today`` → {events: [...]}; ``GET /api/cameras/event/snapshot?id=`` → JPEG;
   ``GET /api/cameras/event/clip?id=`` → MP4 (achicado para el celular); ``GET /api/cameras/live?id=&hd=0|1`` → MJPEG
@@ -299,6 +302,8 @@ class ServidorMovil:
         atajo_accion: Callable[[dict], str] | None = None,
         comandos: Callable[[], dict] | None = None,
         camaras: object | None = None,
+        docker: tuple[Callable[[], list], Callable[[str, str], str]] | None = None,
+        historial: Callable[[str], list] | None = None,
     ) -> None:
         self.eventos_app = eventos_app  # cola de la app: todo lo que toca Tk pasa por ahí
         self.vinculacion = vinculacion
@@ -348,6 +353,9 @@ class ServidorMovil:
         # Cámaras de seguridad (2026-12-05, SENTINEL): un objeto con lista(), cuadro(id, hd), eventos(periodo),
         # foto_evento(id), clip(id), vivo(id) y luz(id, prender, segundos). Ver jarvis_app_camaras.CamarasMovil.
         self.camaras = camaras
+        # NEXUS (2026-12-06): (lista de contenedores como dicts, acción(nombre, start|stop|restart) → texto).
+        self.docker = docker
+        self.historial = historial  # NEXUS (2026-12-06): rango ("1h"…"30d") → puntos del historial del equipo
 
     # --- Lo que publica la app (hilo de Tk) -------------------------------------
 
@@ -948,6 +956,32 @@ class ServidorMovil:
             except Exception as error:  # la acción explica qué falló
                 raise _Error(409, str(error) or "No se pudo completar.") from error
             return self._json({"ok": True, "text": texto, "shortcuts": self.atajos()})
+        if metodo == "GET" and ruta == "/api/history":
+            if self.historial is None:
+                raise _Error(501, "El historial del equipo no está disponible.")
+            rango = (consulta.get("range") or ["24h"])[0]
+            if rango not in ("1h", "6h", "24h", "7d", "30d"):
+                raise _Error(400, "Rango no válido.")
+            return self._json({"range": rango, "points": self.historial(rango)})
+        if ruta == "/api/docker" and metodo in ("GET", "POST"):
+            if self.docker is None:
+                raise _Error(501, "Docker no está disponible.")
+            listar, actuar = self.docker
+            if metodo == "POST":
+                datos = self._cuerpo_json(cuerpo)
+                nombre, accion = str(datos.get("name", "")), str(datos.get("action", ""))
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", nombre) or \
+                        accion not in ("start", "stop", "restart"):
+                    raise _Error(400, "Pedido de Docker no válido.")
+                try:
+                    texto = actuar(nombre, accion)
+                except Exception as error:  # Docker cerrado, contenedor que no existe…
+                    raise _Error(409, str(error) or "Docker no respondió.") from error
+                return self._json({"ok": True, "text": texto, "containers": listar()})
+            try:
+                return self._json({"containers": listar()})
+            except Exception as error:
+                raise _Error(503, str(error) or "Docker no respondió.") from error
         if ruta.startswith("/api/cameras"):
             return self._camaras(metodo, ruta, consulta, cuerpo)
         if metodo == "GET" and ruta == "/api/commands":

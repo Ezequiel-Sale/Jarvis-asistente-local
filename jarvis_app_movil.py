@@ -8,6 +8,7 @@ import jarvis_archivos
 import jarvis_audio_devices
 import jarvis_core as core
 import jarvis_dashboard
+import jarvis_metricas
 import jarvis_media
 import jarvis_floating
 import jarvis_mobile
@@ -50,6 +51,18 @@ class MovilMixin:
     def _action_from_mobile(self, tool: str, arguments: dict) -> str:
         """Música desde el celular: por tool_registry.execute (validación, tiempo máximo, registro)."""
         return str(self.tool_registry.execute(tool, arguments, origin="celular"))
+
+    def _history_for_mobile(self, rango: str) -> list[dict]:
+        """Historial del equipo para la pestaña Equipo (hilo HTTP)."""
+        historial = self.__dict__.get("metricas")
+        if historial is None:
+            return []
+        return jarvis_metricas.para_celular(historial.consultar(rango))
+
+    def _docker_from_mobile(self, nombre: str, accion: str) -> str:
+        """Botón de la pestaña Equipo (hilo HTTP): por el ejecutor, como las demás acciones del celular."""
+        return str(self.tool_registry.execute("docker_control", {"action": accion, "container": nombre},
+                                              confirmed=True, origin="celular"))
 
     def _status_for_mobile(self, fps: bool) -> dict:
         discos = []

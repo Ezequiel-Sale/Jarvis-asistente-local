@@ -22,6 +22,8 @@ import jarvis_disparadores
 import jarvis_gestor_archivos
 import jarvis_servicios
 import jarvis_displays
+import jarvis_docker
+import jarvis_metricas
 import jarvis_ollama_gpu
 import jarvis_aprendizaje
 import jarvis_autostart
@@ -260,6 +262,9 @@ class JarvisApp(
             atajo_accion=self._shortcut_from_mobile,
             comandos=self._commands_for_mobile,
             camaras=CamarasMovil(self),
+            historial=self._history_for_mobile,
+            docker=(lambda: [c.para_celular() for c in jarvis_docker.listar()],
+                    lambda nombre, accion: self._docker_from_mobile(nombre, accion)),
         )
         self.fps_meter = jarvis_fps.MedidorFPS()
         self._stt_vocabulary_cache: tuple[float, list[str]] = (0.0, [])
@@ -395,6 +400,13 @@ class JarvisApp(
             memoria=lambda: psutil.virtual_memory().percent,
         )
         self.health_watcher.start()
+        try:  # NEXUS (2026-12-06): un promedio por minuto en metricas.db para los gráficos
+            self.metricas = jarvis_metricas.Historial()
+            self.metricas_registrador = jarvis_metricas.Registrador(self.metricas, self.health_watcher)
+            self.metricas_registrador.iniciar()
+        except Exception:
+            logging.exception("No se pudo abrir el historial del equipo.")
+            self.metricas = None
         self.games_watcher = jarvis_games_watch.VigilanteJuegos(self.events)
         self.games_watcher.start()
         threading.Thread(target=self._iniciar_alarmas_camaras, name="JarvisAlarmasInicio", daemon=True).start()
@@ -1009,6 +1021,8 @@ class JarvisApp(
                         self._avisar_camara(event[1], event[2])
                     elif event[0] == "camera_status":
                         self._on_camera_status(event[1], event[2])
+                    elif event[0] == "historial_equipo":
+                        self._pintar_historial(event[1], event[2])
                     elif event[0] == "frigate_event":
                         self._on_frigate_event(event[1], event[2], event[3])
                     elif event[0] == "camera_stuck":

@@ -150,6 +150,165 @@ class StatusActivity : JarvisActivity() {
         list.addView(disks)
         note = TextView(this).apply { setTextColor(getColor(R.color.muted)); textSize = 12f; setPadding(0, dp(8), 0, 0) }
         list.addView(note)
+
+        // NEXUS (2026-12-06): historial guardado en la PC (un promedio por minuto, 30 días).
+        val historyBox = card()
+        val historyTop = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        historyTop.addView(monoLabel("HISTORIAL", getColor(R.color.muted)), LinearLayout.LayoutParams(0, -2, 1f))
+        for ((key, label) in listOf("1h" to "1 h", "6h" to "6 h", "24h" to "24 h", "7d" to "7 días")) {
+            val chip = TextView(this).apply {
+                text = label
+                textSize = 12f
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                isClickable = true
+                setOnClickListener {
+                    historyRange = key
+                    paintHistoryChips()
+                    loadHistory()
+                }
+            }
+            historyChips[key] = chip
+            historyTop.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(4) })
+        }
+        historyBox.addView(historyTop)
+        val loadTop = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, 0) }
+        loadTop.addView(small("Carga (%)"), LinearLayout.LayoutParams(0, -2, 1f))
+        loadTop.addView(legend("CPU", R.color.cyan))
+        loadTop.addView(legend("GPU", R.color.violet).apply { setPadding(dp(12), 0, 0, 0) })
+        historyBox.addView(loadTop)
+        historyLoad = DualChart(this)
+        historyBox.addView(historyLoad, LinearLayout.LayoutParams(-1, dp(110)).apply { topMargin = dp(8) })
+        val tempTop = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, 0) }
+        tempTop.addView(small("Temperatura (°C, máx. 100)"), LinearLayout.LayoutParams(0, -2, 1f))
+        tempTop.addView(legend("CPU", R.color.cyan))
+        tempTop.addView(legend("GPU", R.color.violet).apply { setPadding(dp(12), 0, 0, 0) })
+        historyBox.addView(tempTop)
+        historyTemp = DualChart(this)
+        historyBox.addView(historyTemp, LinearLayout.LayoutParams(-1, dp(110)).apply { topMargin = dp(8) })
+        historyNote = small("")
+        historyBox.addView(historyNote.apply { setPadding(0, dp(6), 0, 0) })
+        paintHistoryChips()
+        list.addView(historyBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+
+        // NEXUS (2026-12-06): los servicios de Jarvis en Docker (voz, Frigate…) con iniciar / reiniciar / detener.
+        list.addView(monoLabel("SERVICIOS DE DOCKER", getColor(R.color.muted)).apply { setPadding(dp(2), dp(18), 0, dp(10)) })
+        containers = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        list.addView(containers)
+    }
+
+    private lateinit var historyLoad: DualChart
+    private lateinit var historyTemp: DualChart
+    private lateinit var historyNote: TextView
+    private val historyChips = mutableMapOf<String, TextView>()
+    private var historyRange = "24h"
+
+    private fun paintHistoryChips() {
+        for ((key, chip) in historyChips) {
+            val selected = key == historyRange
+            chip.background = rounded(getColor(if (selected) R.color.cyan_dark else R.color.panel_light),
+                getColor(if (selected) R.color.cyan else R.color.border))
+            chip.setTextColor(getColor(if (selected) R.color.text else R.color.muted))
+        }
+    }
+
+    private fun loadHistory() {
+        val client = jarvisApi() ?: return
+        val asked = historyRange
+        thread(name = "historial") {
+            try {
+                val data = client.getJson("/api/history?range=$asked")
+                ui.post { if (asked == historyRange) renderHistory(data) }
+            } catch (e: Exception) {
+                ui.post { historyNote.text = e.message ?: "No pude leer el historial." }
+            }
+        }
+    }
+
+    private fun renderHistory(data: JSONObject) {
+        val points = data.optJSONArray("points") ?: JSONArray()
+        fun series(key: String): List<Float?> = (0 until points.length()).map { i ->
+            val p = points.getJSONObject(i)
+            if (p.isNull(key)) null else p.optDouble(key).toFloat()
+        }
+        historyLoad.setData(series("cpuLoad"), series("gpuLoad"))
+        historyTemp.setData(series("cpu"), series("gpu"))
+        historyNote.text = if (points.length() == 0) "Todavía no hay datos de este rango: la PC guarda uno por minuto."
+        else "${points.length()} tramos."
+    }
+
+    private lateinit var containers: LinearLayout
+    private var containersKey = ""
+
+    /** Las filas de Docker: nombre claro, estado y un botón (Reiniciar si anda, Iniciar si no). */
+    private fun renderContainers(data: JSONObject) {
+        val items = data.optJSONArray("containers") ?: JSONArray()
+        val key = items.toString()
+        if (key == containersKey) return
+        containersKey = key
+        containers.removeAllViews()
+        if (items.length() == 0) {
+            containers.addView(small("No hay contenedores."))
+            return
+        }
+        for (i in 0 until items.length()) {
+            val c = items.getJSONObject(i)
+            val running = c.optString("state") == "running"
+            val unhealthy = c.optString("health") == "unhealthy"
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(getColor(R.color.panel), getColor(R.color.border))
+                setPadding(dp(14), dp(10), dp(10), dp(10))
+            }
+            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            texts.addView(TextView(this).apply {
+                text = c.optString("title")
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(getColor(R.color.text))
+            })
+            texts.addView(TextView(this).apply {
+                text = "●  " + c.optString("stateText")
+                textSize = 12f
+                setTextColor(getColor(when {
+                    unhealthy -> R.color.error
+                    running -> R.color.accent_light
+                    else -> R.color.muted
+                }))
+            })
+            row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            val name = c.optString("name")
+            row.addView(dockerButton(if (running) "Reiniciar" else "Iniciar", name, if (running) "restart" else "start"))
+            if (running) {
+                row.addView(dockerButton("Detener", name, "stop"),
+                    LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
+            }
+            containers.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
+    }
+
+    private fun dockerButton(label: String, name: String, action: String): TextView = TextView(this).apply {
+        text = label
+        textSize = 13f
+        setTextColor(getColor(if (action == "stop") R.color.error else R.color.text))
+        setPadding(dp(12), dp(7), dp(12), dp(7))
+        background = touchable(getColor(R.color.panel_light), getColor(R.color.border_strong), 10)
+        isClickable = true
+        setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            val client = jarvisApi() ?: return@setOnClickListener
+            android.widget.Toast.makeText(this@StatusActivity, "$label…", android.widget.Toast.LENGTH_SHORT).show()
+            thread {
+                val answer = try {
+                    val result = client.postJson("/api/docker", JSONObject().put("name", name).put("action", action))
+                    ui.post { renderContainers(result) }
+                    result.optString("text")
+                } catch (e: Exception) {
+                    e.message ?: "No pude hablar con Jarvis."
+                }
+                ui.post { android.widget.Toast.makeText(this@StatusActivity, answer, android.widget.Toast.LENGTH_LONG).show() }
+            }
+        }
     }
 
     // --- Piezas de la vista ------------------------------------------------------------------
@@ -194,6 +353,18 @@ class StatusActivity : JarvisActivity() {
         super.onStart()
         val client = jarvisApi() ?: return finish()
         val mine = ++generation
+        loadHistory()
+        thread(name = "docker") {
+            while (mine == generation) {
+                try {
+                    val data = client.getJson("/api/docker", 30000)
+                    ui.post { if (mine == generation) renderContainers(data) }
+                } catch (e: Exception) {
+                    // sin Docker: la sección queda como estaba
+                }
+                Thread.sleep(10000)
+            }
+        }
         thread(name = "equipo") {
             while (mine == generation) {
                 try {

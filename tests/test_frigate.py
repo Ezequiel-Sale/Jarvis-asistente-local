@@ -396,6 +396,32 @@ class ReproductorClipTests(unittest.TestCase):
         self.assertIn("Descargado", self.r.guardar(destino))
         self.assertEqual(destino.read_bytes(), self.datos)
 
+    def test_la_descripcion_de_la_deteccion_se_ve_entera(self):
+        """2026-12-06: en la caja de una línea se cortaba. Ahora es una tarjeta con el texto partido."""
+        import time
+        import tkinter as tk
+        from types import SimpleNamespace
+
+        import jarvis_ui_camaras as u
+        from jarvis_ui import JarvisUIMixin
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        app = SimpleNamespace()
+        app._ui_button = JarvisUIMixin._ui_button.__get__(app)
+        camara = {"nombre": "GEOTEK 77", "ip": "x"}
+        app._camaras = lambda: SimpleNamespace(camaras=[camara], estado=lambda c: SimpleNamespace(lente="both"))
+        g = u.Grabaciones(SimpleNamespace(app=app, en_hilo=lambda *_: None), root)
+        g.camara, g.modo = camara, "frigate"
+        g._mostrar_lista()
+        larga = "El perro, que parece estar echado, se levanta y camina hacia la puerta del fondo de la galería."
+        eventos = [{"start_time": time.time(), "label": "dog", "data": {"description": larga}}]
+        g.lista_grabaciones = eventos
+        g._llenar_detecciones(eventos)
+        textos = [h.cget("text") for h in g._filas_det[0].winfo_children()]
+        self.assertIn(larga, textos)
+        self.assertTrue(any("PERRO" in t for t in textos))
+
     def test_linea_de_la_lista(self):
         import datetime as dt
 

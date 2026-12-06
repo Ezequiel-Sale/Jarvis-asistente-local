@@ -743,6 +743,20 @@ def crear_registro_herramientas(
         exposed=False,  # solo como orden directa («compilá e instalá Jarvis») o con el botón de la sección Claude
     )
     registry.register(
+        "docker_control",
+        "Contenedores de Docker (servicios de Jarvis: voz a texto, texto a voz, Frigate de las cámaras, y otros). "
+        "action=list los muestra con su estado; start, stop o restart actúan sobre container (su nombre, p. ej. "
+        "jarvis-frigate, o «frigate», «voz a texto»).",
+        {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["list", "start", "stop", "restart"]},
+            "container": {"type": "string", "maxLength": 60}},
+         "required": ["action"], "additionalProperties": False},
+        lambda action, container=None: host._tool_docker_control(action, container),
+        risk=ToolRisk.MEDIUM,
+        label="Contenedores de Docker",
+        timeout_seconds=120,
+    )
+    registry.register(
         "camera_events",
         "Qué detectaron las cámaras de seguridad (Frigate) en un período: personas, autos y animales, con la "
         "hora y una descripción de cada uno. Para «¿qué pasó ayer en el frente?», «¿hubo alguien anoche?» o "

@@ -66,5 +66,28 @@ class LogicaTests(unittest.TestCase):
         self.assertIsNone(lista["Tele · apagada"])
 
 
+class LunaTests(unittest.TestCase):
+    """2026-12-06: de noche el sol quedaba quieto en el medio del arco; ahora va la luna de la puesta a la salida."""
+
+    def test_fraccion_de_la_noche(self):
+        from datetime import datetime
+
+        from jarvis_ui_inicio import fraccion_de_la_noche
+
+        sol = ("06:19", "20:05")
+        self.assertEqual(fraccion_de_la_noche(datetime(2026, 12, 6, 20, 5), sol), 0.0)
+        self.assertEqual(fraccion_de_la_noche(datetime(2026, 12, 7, 6, 19), sol), 1.0)
+        self.assertAlmostEqual(fraccion_de_la_noche(datetime(2026, 12, 7, 1, 12), sol), 0.5, places=2)
+
+    def test_fase_lunar(self):
+        from datetime import timedelta
+
+        from jarvis_ui_inicio import MES_LUNAR, _LUNA_NUEVA, fase_lunar
+
+        self.assertAlmostEqual(fase_lunar(_LUNA_NUEVA), 0.0)
+        self.assertAlmostEqual(fase_lunar(_LUNA_NUEVA + timedelta(days=MES_LUNAR / 2)), 0.5, places=3)
+        self.assertAlmostEqual(fase_lunar(_LUNA_NUEVA + timedelta(days=MES_LUNAR * 300 + 1)), 1 / MES_LUNAR, places=3)
+
+
 if __name__ == "__main__":
     unittest.main()

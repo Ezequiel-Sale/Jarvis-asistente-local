@@ -40,6 +40,19 @@ from urllib.parse import quote_plus
 
 
 class HerramientasMixin:
+    def _tool_docker_control(self, action: str, container: str | None = None) -> str:
+        """NEXUS (2026-12-06): ver, iniciar, detener y reiniciar contenedores (``jarvis_docker``)."""
+        import jarvis_docker
+
+        if action == "list":
+            return jarvis_docker.resumen(jarvis_docker.listar())
+        if not container:
+            raise ValueError("Decime qué contenedor (por ejemplo, Frigate o la voz a texto).")
+        texto = jarvis_docker.accion(container, action)
+        if "frigate" in (container or "").lower() and action in ("start", "restart"):
+            texto += " Tarda unos 30 segundos en volver a ver las cámaras."
+        return texto
+
     _MORNING_BRIEF_MS = 60000
 
     def _tool_morning_briefing(self, automatic: bool | None = None) -> str:

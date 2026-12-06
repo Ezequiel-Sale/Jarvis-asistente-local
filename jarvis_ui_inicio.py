@@ -111,6 +111,34 @@ def fraccion_del_dia(ahora: datetime, sol: tuple[str, str] | None) -> float:
     return (ahora.hour * 60 + ahora.minute - salida) / max(1, puesta - salida)
 
 
+def fraccion_de_la_noche(ahora: datetime, sol: tuple[str, str] | None) -> float:
+    """0 al ponerse el sol, 1 al salir al día siguiente (la luna en el arco, 2026-12-06: de noche el sol
+    quedaba quieto en el medio). Sin horas, de 20 a 6 h."""
+    def minutos(hhmm: str) -> int:
+        h, m = hhmm.split(":")
+        return int(h) * 60 + int(m)
+
+    try:
+        salida, puesta = (minutos(sol[0]), minutos(sol[1])) if sol else (6 * 60, 20 * 60)
+    except (ValueError, IndexError):
+        salida, puesta = 6 * 60, 20 * 60
+    ahora_min = ahora.hour * 60 + ahora.minute
+    duracion = max(1, 24 * 60 - (puesta - salida))
+    pasado = ahora_min - puesta if ahora_min >= puesta else ahora_min + 24 * 60 - puesta
+    return min(1.0, max(0.0, pasado / duracion))
+
+
+# Una luna nueva conocida (6/1/2000 18:14 UTC) y el mes sinódico: alcanza para dibujar la fase.
+_LUNA_NUEVA = datetime(2000, 1, 6, 18, 14)
+MES_LUNAR = 29.530588853
+
+
+def fase_lunar(momento: datetime) -> float:
+    """0 = luna nueva, 0,5 = llena, cerca de 1 = vuelve a nueva (crece hasta 0,5 y después mengua)."""
+    dias = (momento - _LUNA_NUEVA).total_seconds() / 86400
+    return (dias % MES_LUNAR) / MES_LUNAR
+
+
 def proximos(recordatorios: list[str], rutinas: list[str]) -> list[tuple[str, str]]:
     """[(icono, texto)] en orden: primero los recordatorios, después las rutinas."""
     return [("⏰", r) for r in recordatorios] + [("⏱", r) for r in rutinas]
@@ -632,6 +660,13 @@ class Inicio:
         elif not self.bd_titulo.winfo_ismapped():
             self.bd_titulo.pack(anchor="w", fill="x", pady=(round(10 * e), 0), before=self.clima1)
         self.clima1.pack_configure(pady=(round((12 if angosto else 6) * e), 0))
+        # Próximo (2026-12-06, pedido del usuario): letra más chica. Con la grande, un título largo ocupaba seis
+        # renglones, esa fila crecía y, como las dos filas de la derecha miden lo mismo y Sistema ocupa las dos,
+        # Sistema quedaba con un hueco grande abajo.
+        self.prox_principal.configure(font=F("titulo_m", 10 if angosto else 14))
+        self.prox_resto.configure(font=F("texto", 8 if angosto else 10))
+        self.prox_principal.pack_configure(pady=(round((6 if angosto else 12) * e), 0))
+        self.prox_resto.pack_configure(pady=(round((4 if angosto else 8) * e), 0))
         # Dock: botones más angostos.
         for _clave, boton in self.dock:
             boton.configure(width=round((60 if angosto else 76) * e))
@@ -854,7 +889,8 @@ class Inicio:
 
     def _dibujar_sol(self, ahora: datetime) -> None:
         """Arco del día con el sol en la hora actual y, debajo, la salida y la puesta de hoy (2026-12-04,
-        pedido del usuario). Sin esas horas (sin clima todavía) se supone de 6 a 20 h, sin rótulos."""
+        pedido del usuario). De noche (2026-12-06), la luna en su fase recorre el arco de la puesta (izquierda)
+        a la salida (derecha). Sin esas horas (sin clima todavía) se supone de 6 a 20 h, sin rótulos."""
         import math
 
         c = self.sol
@@ -867,19 +903,40 @@ class Inicio:
         c.create_arc(margen, margen, ancho - margen, base * 2 - margen, start=0, extent=180, style="arc",
                      outline=t.BORDER_STRONG, width=max(1, round(1.5 * self.e)))
         fraccion = fraccion_del_dia(ahora, sol)
+        de_dia = 0 <= fraccion <= 1
+        if not de_dia:
+            fraccion = fraccion_de_la_noche(ahora, sol)
         r = round(9 * self.e)
-        if 0 <= fraccion <= 1:
-            angulo = math.pi * (1 - fraccion)
-            cx = ancho / 2 + (ancho / 2 - margen) * math.cos(angulo)
-            cy = base - (base - margen) * math.sin(angulo)
+        angulo = math.pi * (1 - fraccion)
+        cx = ancho / 2 + (ancho / 2 - margen) * math.cos(angulo)
+        cy = base - (base - margen) * math.sin(angulo)
+        if de_dia:
             c.create_oval(cx - r * 2, cy - r * 2, cx + r * 2, cy + r * 2, outline=t.VIOLET, width=1)
             c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=t.VIOLET, outline="")
         else:
-            c.create_oval(ancho / 2 - r, base - r * 3, ancho / 2 + r, base - r, outline=t.VIOLET, width=2)
+            self._dibujar_luna(c, cx, cy, round(11 * self.e), fase_lunar(ahora))
         if sol:
             y = alto - round(9 * self.e)
-            c.create_text(0, y, text=sol[0], anchor="w", fill=t.MUTED, font=F("mono", 9))
-            c.create_text(ancho, y, text=sol[1], anchor="e", fill=t.MUTED, font=F("mono", 9))
+            izquierda, derecha = (sol[0], sol[1]) if de_dia else (sol[1], sol[0])
+            c.create_text(0, y, text=izquierda, anchor="w", fill=t.MUTED, font=F("mono", 9))
+            c.create_text(ancho, y, text=derecha, anchor="e", fill=t.MUTED, font=F("mono", 9))
+
+    @staticmethod
+    def _dibujar_luna(c: tk.Canvas, cx: float, cy: float, r: int, fase: float) -> None:
+        """La luna en su fase: el disco iluminado y, encima, la sombra (un disco del color del fondo corrido
+        hacia el lado oscuro). Como se ve desde el hemisferio sur (el usuario está en Argentina): creciente,
+        iluminada a la izquierda; menguante, a la derecha... al revés que en los íconos del norte."""
+        fondo = c.cget("bg")
+        c.create_oval(cx - r * 1.8, cy - r * 1.8, cx + r * 1.8, cy + r * 1.8, outline=t.BORDER_STRONG, width=1)
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=t.ORB_BRIGHT, outline="")
+        iluminada = 1 - abs(1 - 2 * fase)  # 0 nueva, 1 llena
+        if iluminada > 0.97:
+            return  # llena
+        corrimiento = 2 * r * iluminada
+        lado = 1 if fase < 0.5 else -1  # sur: creciente, sombra a la derecha; menguante, a la izquierda
+        sx = cx + lado * corrimiento
+        c.create_oval(sx - r, cy - r, sx + r, cy + r, fill=fondo, outline="")
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, outline=t.ORB_BRIGHT, width=1)
 
 
 def construir(app, page: tk.Frame) -> Inicio:
