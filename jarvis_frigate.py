@@ -37,6 +37,16 @@ API = f"http://127.0.0.1:{PUERTO}/api"
 CARPETA = Path.home() / "Jarvis-frigate"
 DIAS = 7
 OBJETOS = ("person", "car", "dog", "cat")
+# «¿Qué pasó ayer en el frente?» (2026-12-05): al terminar cada evento, el modelo de visión que ya usa Jarvis
+# (Ollama, en la PC) describe la foto en una oración. Ollama escucha en 127.0.0.1 de Windows; desde el
+# contenedor se llega por host.docker.internal.
+MODELO_VISION = "qwen3-vl:4b-instruct"
+OLLAMA_DESDE_DOCKER = "http://host.docker.internal:11434"
+PROMPT_DESCRIPCION = (
+    "Sos el sistema de vigilancia de una casa. La imagen es de la cámara «{camera}» (dos lentes, una arriba de "
+    "la otra) y muestra un {label} detectado. Describí en una sola oración, en español rioplatense, qué está "
+    "haciendo y por dónde va, sin inventar lo que no se ve. No describas la casa ni la calidad de la imagen."
+)
 SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -78,6 +88,9 @@ def variables(camaras: list[dict]) -> dict[str, str]:
 def generar_config(camaras: list[dict]) -> str:
     """El config.yml de Frigate (JSON, que también es YAML válido) sin contraseñas."""
     config = {
+        # Sin «version», Frigate la «migra» desde 0.14 en cada arranque, la reescribe y vaciaba la parte de
+        # genai (2026-12-05). Escrita ya en el formato de 0.18.
+        "version": "0.18-0",
         "mqtt": {"enabled": False},
         "detectors": {"ov": {"type": "openvino", "device": "CPU"}},
         "model": {
@@ -85,7 +98,11 @@ def generar_config(camaras: list[dict]) -> str:
             "path": "/openvino-model/ssdlite_mobilenet_v2.xml",
             "labelmap_path": "/openvino-model/coco_91cl_bkgr.txt",
         },
-        "objects": {"track": list(OBJETOS)},
+        "objects": {"track": list(OBJETOS),
+                    "genai": {"enabled": True, "use_snapshot": True, "prompt": PROMPT_DESCRIPCION,
+                              "objects": list(OBJETOS)}},
+        "genai": {"jarvis": {"provider": "ollama", "base_url": OLLAMA_DESDE_DOCKER, "model": MODELO_VISION,
+                             "roles": ["descriptions"]}},
         "record": {
             "enabled": True,
             "continuous": {"days": 0},  # nada de grabación continua: solo eventos (pedido del usuario)
@@ -293,3 +310,78 @@ class VigilanteFrigate:
                 self.revisar()
             except Exception as error:
                 log.debug("Frigate no respondió (%s).", error)
+
+
+# --- «¿Qué pasó ayer en el frente?» -------------------------------------------------------------------
+
+PERIODOS = {
+    "today": "hoy", "yesterday": "ayer", "last_night": "anoche", "this_morning": "esta mañana",
+    "this_afternoon": "esta tarde", "tonight": "esta noche", "last_hours": "en las últimas horas",
+}
+# Una vez: «una persona»; varias: «personas 14 veces» (pueden ser la misma persona, que entra y sale).
+ARTICULOS = {"persona": ("una persona", "personas"), "auto": ("un auto", "autos"), "perro": ("un perro", "perros"),
+             "gato": ("un gato", "gatos")}
+MAX_DETALLE = 8
+
+
+def rango(periodo: str, ahora, horas: int = 1):
+    """(desde, hasta) en datetime local para cada período."""
+    import datetime as dt
+
+    hoy = ahora.replace(hour=0, minute=0, second=0, microsecond=0)
+    ayer = hoy - dt.timedelta(days=1)
+    return {
+        "today": (hoy, ahora),
+        "yesterday": (ayer, hoy),
+        "last_night": (ayer.replace(hour=20), hoy.replace(hour=7)),
+        "this_morning": (hoy.replace(hour=6), min(ahora, hoy.replace(hour=12))),
+        "this_afternoon": (hoy.replace(hour=12), min(ahora, hoy.replace(hour=20))),
+        "tonight": (hoy.replace(hour=20), ahora),
+        "last_hours": (ahora - dt.timedelta(hours=max(1, min(int(horas or 1), 72))), ahora),
+    }[periodo]
+
+
+def eventos_entre(desde: float, hasta: float, camaras: list[str] | None = None, limite: int = 300) -> list[dict]:
+    consulta = {"after": f"{desde:.0f}", "before": f"{hasta:.0f}", "limit": str(limite), "include_thumbnails": "0"}
+    if camaras:
+        consulta["cameras"] = ",".join(camaras)
+    datos = json.loads(_get("/events?" + urllib.parse.urlencode(consulta), timeout=10))
+    return sorted(datos, key=lambda e: e.get("start_time") or 0)
+
+
+def descripcion(evento: dict) -> str:
+    datos = evento.get("data") or {}
+    return " ".join(str(datos.get("description") or evento.get("description") or "").split())
+
+
+def resumir(eventos: list[dict], nombres: dict[str, str], periodo_texto: str) -> str:
+    """Texto para el usuario: primero una oración con lo principal (Jarvis la dice en voz alta), después
+    el detalle con hora y la descripción de cada evento. ``nombres``: cámara de Frigate → «la cámara del frente»."""
+    import datetime as dt
+
+    utiles = [e for e in eventos if e.get("label") in ETIQUETAS and not e.get("false_positive")]
+    if not utiles:
+        donde = " y ".join(sorted(set(nombres.values()))) or "las cámaras"
+        return f"No hubo detecciones {periodo_texto} en {donde}."
+    partes = []
+    for camara in sorted({e["camera"] for e in utiles}):
+        de_esta = [e for e in utiles if e["camera"] == camara]
+        conteo = []
+        for clave, etiqueta in ETIQUETAS.items():
+            n = sum(1 for e in de_esta if e.get("label") == clave)
+            if n:
+                singular, plural = ARTICULOS[etiqueta]
+                conteo.append(singular if n == 1 else f"{plural} {n} veces")
+        hora = lambda e: dt.datetime.fromtimestamp(e["start_time"]).strftime("%H:%M")  # noqa: E731
+        rango_horas = (f" (a las {hora(de_esta[0])})" if len(de_esta) == 1
+                       else f" (entre las {hora(de_esta[0])} y las {hora(de_esta[-1])})")
+        partes.append(f"en {nombres.get(camara, camara)} detecté {' y '.join(conteo)}{rango_horas}")
+    texto = f"{periodo_texto[:1].upper()}{periodo_texto[1:]}, " + "; ".join(partes) + "."
+    detalle = []
+    for evento in utiles[-MAX_DETALLE:]:
+        momento = dt.datetime.fromtimestamp(evento["start_time"]).strftime("%H:%M")
+        que = descripcion(evento) or ETIQUETAS[evento["label"]].capitalize() + " (sin descripción todavía)."
+        detalle.append(f"- {momento}, {nombres.get(evento['camera'], evento['camera'])}: {que}")
+    if len(utiles) > MAX_DETALLE:
+        detalle.insert(0, f"Las últimas {MAX_DETALLE}:")
+    return texto + "\n\n" + "\n".join(detalle)

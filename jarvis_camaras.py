@@ -460,6 +460,51 @@ _AVISOS = re.compile(
     r"(?:las\s+|la\s+)?(?:camaras?|camaras\s+de\s+seguridad)$")
 
 
+# «¿Qué pasó ayer en el frente?», «¿hubo alguien anoche?», «¿quién pasó por el salón hoy?» (2026-12-05).
+_PERIODOS = (
+    (r"\bhoy\b", "today"), (r"\bayer\b", "yesterday"), (r"\banoche\b", "last_night"),
+    (r"\besta\s+manana\b", "this_morning"), (r"\besta\s+tarde\b", "this_afternoon"),
+    (r"\besta\s+noche\b", "tonight"), (r"\ben\s+la\s+ultima\s+hora\b", "last_hours"),
+    (r"\ben\s+las\s+ultimas\s+(?P<horas>\d+|dos|tres|cuatro|cinco|seis|doce)\s+horas\b", "last_hours"),
+)
+_HORAS = {"dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6, "doce": 12}
+_QUE_PASO = re.compile(
+    r"^(?:jarvis\s+)?(?:que\s+(?:paso|hubo|se\s+vio|detectaron|detectaste|detecto|vieron)|quien\s+(?:paso|vino|anduvo|estuvo)"
+    r"|(?:hubo|paso|vino|anduvo)\s+(?:alguien|gente|alguna\s+persona))"
+    r"(?:\s+(?:en|por|frente\s+a))?(?:\s+(?:la|las|el|los))?(?:\s+camaras?(?:\s+de\s+seguridad)?)?"
+    r"(?:\s+(?:del|de\s+la|de|el|la))?(?:\s+(?P<cual>[a-z0-9]+))?$")
+
+
+def detectar_que_paso(consulta: str) -> tuple[str, dict] | None:
+    """Ya normalizada. ``camera_events`` con el período y, si la nombra, la cámara."""
+    periodo, horas = None, None
+    for patron, clave in _PERIODOS:
+        m = re.search(patron, consulta)
+        if m:
+            periodo = clave
+            if m.groupdict().get("horas"):
+                valor = m.group("horas")
+                horas = int(valor) if valor.isdigit() else _HORAS[valor]
+            consulta = " ".join((consulta[:m.start()] + " " + consulta[m.end():]).split())
+            break
+    m = _QUE_PASO.fullmatch(consulta)
+    if m is None:
+        return None
+    cual = m.group("cual")
+    por_alguien = re.match(r"^(?:jarvis\s+)?(?:quien|hubo|paso|vino|anduvo)\b", consulta) is not None
+    # «¿Qué pasó?» o «¿qué pasó ayer?» a secas es una pregunta cualquiera: hace falta nombrar una cámara.
+    if not por_alguien and not cual and "camara" not in consulta:
+        return None
+    if por_alguien and periodo is None and not cual and "camara" not in consulta:
+        return None
+    args: dict = {"period": periodo or "today"}
+    if horas:
+        args["hours"] = horas
+    if cual and cual not in ("casa", "afuera", "todas", "camaras", "camara", "seguridad"):
+        args["camera"] = cual
+    return "camera_events", args
+
+
 def _cual(m: re.Match) -> dict:
     cual = (m.group("cual") or "").strip()
     return {"camera": cual} if cual and cual not in ("seguridad", "de seguridad", "todas") else {}
@@ -481,6 +526,10 @@ def detectar(texto: str) -> tuple[str, dict] | None:
         return "camera_snapshot", _cual(m)
     if (m := _SIRENA.fullmatch(consulta)) is not None:
         return "camera_siren", _cual(m)
+    if any(consulta.startswith(p) for p in ("que ", "quien ", "hubo ", "paso ", "vino ", "anduvo ", "jarvis que")):
+        orden = detectar_que_paso(consulta)
+        if orden is not None:
+            return orden
     if (m := _AVISOS.fullmatch(consulta)) is not None:
         apagar = m.group("acc") in ("pausa", "pausame", "desactiva", "apaga", "silencia", "quita", "saca")
         return "camera_alerts", {"enabled": not apagar}

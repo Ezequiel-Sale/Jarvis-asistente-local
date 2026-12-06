@@ -743,6 +743,21 @@ def crear_registro_herramientas(
         exposed=False,  # solo como orden directa («compilá e instalá Jarvis») o con el botón de la sección Claude
     )
     registry.register(
+        "camera_events",
+        "Qué detectaron las cámaras de seguridad (Frigate) en un período: personas, autos y animales, con la "
+        "hora y una descripción de cada uno. Para «¿qué pasó ayer en el frente?», «¿hubo alguien anoche?» o "
+        "preguntas sobre lo que se vio (buscá en las descripciones). period: today, yesterday, last_night, "
+        "this_morning, this_afternoon, tonight o last_hours (con hours).",
+        {"type": "object", "properties": {
+            "period": {"type": "string", "enum": ["today", "yesterday", "last_night", "this_morning",
+                                                  "this_afternoon", "tonight", "last_hours"]},
+            "hours": {"type": "integer", "minimum": 1, "maximum": 72},
+            **camara}, "required": ["period"], "additionalProperties": False},
+        lambda period, hours=None, camera=None: host._tool_camera_events(period, hours, camera),
+        label="Qué pasó en las cámaras",
+        timeout_seconds=25,
+    )
+    registry.register(
         "camera_alerts",
         "Activa (enabled=true) o pausa los avisos de las cámaras de seguridad cuando detectan a alguien "
         "(en la PC y en el celular). Las rutinas por cámara y el aviso de cámara caída siguen igual.",

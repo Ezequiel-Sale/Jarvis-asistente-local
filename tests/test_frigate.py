@@ -172,5 +172,53 @@ class LuzTemporizadaTests(unittest.TestCase):
             host, "cuando la cámara del frente detecte a alguien, prendé la luz de la cámara del frente")
         self.assertIn('"minutes":3', pedido.steps_json.replace(" ", ""))
 
+
+class QuePasoTests(unittest.TestCase):
+    def test_frases(self):
+        from jarvis_camaras import detectar
+
+        self.assertEqual(detectar("¿Qué pasó ayer en el frente?"),
+                         ("camera_events", {"period": "yesterday", "camera": "frente"}))
+        self.assertEqual(detectar("¿Hubo alguien anoche?"), ("camera_events", {"period": "last_night"}))
+        self.assertEqual(detectar("¿quién pasó por el salón hoy?"),
+                         ("camera_events", {"period": "today", "camera": "salon"}))
+        self.assertEqual(detectar("qué pasó en las cámaras en las últimas tres horas"),
+                         ("camera_events", {"period": "last_hours", "hours": 3}))
+        for otra in ("qué pasó", "¿qué pasó ayer?", "hubo alguien", "qué pasó con el partido de ayer", "qué hora es"):
+            self.assertIsNone(detectar(otra), otra)
+
+    def test_rangos(self):
+        import datetime as dt
+
+        ahora = dt.datetime(2026, 12, 5, 22, 0)
+        self.assertEqual(F.rango("yesterday", ahora), (dt.datetime(2026, 12, 4), dt.datetime(2026, 12, 5)))
+        self.assertEqual(F.rango("last_night", ahora),
+                         (dt.datetime(2026, 12, 4, 20), dt.datetime(2026, 12, 5, 7)))
+        self.assertEqual(F.rango("last_hours", ahora, 3)[0], dt.datetime(2026, 12, 5, 19))
+
+    def test_resumen(self):
+        import datetime as dt
+
+        def evento(hora, etiqueta="person", camara="frente", texto=""):
+            momento = dt.datetime(2026, 12, 5, hora, 0).timestamp()
+            return {"camera": camara, "label": etiqueta, "start_time": momento, "data": {"description": texto}}
+
+        nombres = {"frente": "la cámara del frente", "salon": "la cámara del salón"}
+        texto = F.resumir([evento(8), evento(9, texto="Un hombre deja una caja en la puerta."), evento(10, "car")],
+                          nombres, "hoy")
+        primera = texto.splitlines()[0]
+        self.assertEqual(primera, "Hoy, en la cámara del frente detecté personas 2 veces y un auto "
+                                  "(entre las 08:00 y las 10:00).")
+        self.assertIn("09:00, la cámara del frente: Un hombre deja una caja en la puerta.", texto)
+        self.assertEqual(F.resumir([], nombres, "ayer"),
+                         "No hubo detecciones ayer en la cámara del frente y la cámara del salón.")
+
+    def test_sin_frigate(self):
+        from jarvis_app import JarvisApp
+
+        host = Mock()
+        host.__dict__.pop("_frigate", None)
+        self.assertIn("Frigate no está andando", JarvisApp._tool_camera_events(host, "today"))
+
 if __name__ == "__main__":
     unittest.main()

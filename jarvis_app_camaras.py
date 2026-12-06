@@ -225,6 +225,21 @@ class CamarasMixin:
             self._announce(f"{nombre[0].upper()}{nombre[1:]} dejó de responder hace unos minutos: puede estar "
                            "sin luz o sin wifi.", alarm=True)
 
+    def _tool_camera_events(self, period: str = "today", hours: int | None = None, camera: str | None = None) -> str:
+        """«¿Qué pasó ayer en el frente?»: los eventos de Frigate del período, con su descripción."""
+        import datetime as dt
+
+        if self.__dict__.get("_frigate") is None:
+            return "Frigate no está andando, así que no tengo el historial de lo que detectaron las cámaras."
+        camaras = self._camaras_elegidas(camera) if camera else self._camaras().camaras
+        nombres = {jarvis_frigate.nombre_frigate(c): jarvis_camaras.como_se_llama(c) for c in camaras}
+        desde, hasta = jarvis_frigate.rango(period, dt.datetime.now(), hours or 1)
+        eventos = jarvis_frigate.eventos_entre(desde.timestamp(), hasta.timestamp(), list(nombres))
+        texto_periodo = (f"en las últimas {hours} horas" if period == "last_hours" and hours and hours > 1
+                         else "en la última hora" if period == "last_hours"
+                         else jarvis_frigate.PERIODOS.get(period, period))
+        return jarvis_frigate.resumir(eventos, nombres, texto_periodo)
+
     def _tool_camera_alerts(self, enabled: bool) -> str:
         core.guardar_preferencia(PREF_AVISOS, "1" if enabled else "0")
         self._request_tool_ui_action("refresh_camera_alerts", None)
