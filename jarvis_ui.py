@@ -1137,6 +1137,7 @@ class JarvisUIMixin:
             self._build_game_mode_settings(cuerpo)
             cuerpo = grupos["conexiones"]
             self._build_tv_settings(cuerpo)
+            self._build_oracle_settings(grupos["memoria"])
             cuerpo = grupos["inicio"]
             fila("Resumen de la mañana",
                  "La primera vez que usas la PC por la mañana, Jarvis te dice el clima, tus avisos y rutinas "
@@ -1429,6 +1430,50 @@ class JarvisUIMixin:
             self.mobile_code = tk.Label(marco, text="", bg=PANEL, fg=CYAN, justify="left", anchor="w",
                                         font=("Consolas", 16, "bold"))
             self.mobile_code.grid(row=3, column=0, columnspan=2, sticky="w")
+
+        def _build_oracle_settings(self, cuerpo: tk.Frame) -> None:
+            """ORACLE (2026-12-06): qué lee, cuánto lleva y el botón para revisar ya."""
+            marco = tk.Frame(cuerpo, bg=PANEL, padx=18, pady=14, highlightthickness=1, highlightbackground=BORDER)
+            marco.pack(fill="x", pady=(0, 10))
+            tk.Label(marco, text="Memoria de documentos (ORACLE)", bg=PANEL, fg=TEXT,
+                     font=("Segoe UI", 11, "bold")).pack(anchor="w")
+            tk.Label(marco, text="Jarvis lee Documentos, PROYECTOS (con el código y el historial de commits), el "
+                     "Escritorio y Descargas, y los guarda por significado en oraculo.db, en la PC. Lo nuevo se "
+                     "indexa en segundo plano cuando la PC está libre (no mientras jugás). Preguntale: «¿dónde "
+                     "anoté cómo arreglé el escalado?», «buscá en mis documentos el contrato».",
+                     bg=PANEL, fg=MUTED, justify="left", wraplength=560,
+                     font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 0))
+            fila = tk.Frame(marco, bg=PANEL)
+            fila.pack(fill="x", pady=(10, 0))
+            self.oraculo_info = tk.Label(fila, text="", bg=PANEL, fg=MUTED, justify="left", anchor="w",
+                                         font=("Consolas", 9))
+            self.oraculo_info.pack(side="left", fill="x", expand=True)
+            self._ui_button(fila, "⟳  ACTUALIZAR AHORA",
+                            lambda: (self._tool_knowledge_update(), self._refresh_oracle_settings())).pack(side="right")
+            self._refresh_oracle_settings()
+
+        def _refresh_oracle_settings(self) -> None:
+            etiqueta = getattr(self, "oraculo_info", None)
+            if etiqueta is None or not etiqueta.winfo_exists():
+                return
+            indice = self.__dict__.get("oraculo")
+            if indice is None:
+                etiqueta.configure(text="No disponible.")
+                return
+            e = indice.estado
+            import time as _time
+
+            texto = f"{e.archivos} archivos y commits · {e.fragmentos} fragmentos"
+            if e.trabajando:
+                texto += f" · indexando ({e.pendientes} pendientes)"
+            elif e.pendientes:
+                texto += f" · {e.pendientes} pendientes (espera la PC libre)"
+            elif e.ultima:
+                texto += f" · revisado a las {_time.strftime('%H:%M', _time.localtime(e.ultima))}"
+            if e.error:
+                texto += f"\n{e.error}"
+            etiqueta.configure(text=texto)
+            self.root.after(5000, self._refresh_oracle_settings)
 
         def _build_search_settings(self, cuerpo: tk.Frame) -> None:
             marco = tk.Frame(cuerpo, bg=PANEL, padx=18, pady=14, highlightthickness=1, highlightbackground=BORDER)

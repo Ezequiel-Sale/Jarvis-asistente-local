@@ -63,9 +63,10 @@ TEMAS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
                    r"version(?:es)?)\b"),
     ),
     DOCUMENTOS: (
-        frozenset({"ask_document", "search_documents"}),
+        frozenset({"ask_document", "search_documents", "search_knowledge"}),
         re.compile(r"\b(?:pdf|documentos?|word|docx|resum\w*|informe|contrato|apuntes|archivos?|"
-                   r"que\s+dice|de\s+que\s+(?:trata|habla)|primero|segundo|tercero)\b"),
+                   r"que\s+dice|de\s+que\s+(?:trata|habla)|primero|segundo|tercero|anote|notas|proyectos?|commits?|"
+                   r"codigo|arregle|solucione)\b"),
     ),
     PAGINA: (
         frozenset({"browser_read_page", "browser_page_action"}),

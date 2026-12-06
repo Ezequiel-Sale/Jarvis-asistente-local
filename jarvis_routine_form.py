@@ -175,7 +175,7 @@ CATALOGO: dict[str, tuple[str, str, str]] = {
     "notify_phone": ("Básicas", "Avisar al celular", "Una notificación en la app del celular, sin hablar en la PC."),
     "show_cameras": ("Cámaras", "Mostrar las cámaras", "Abre la sección Cámaras; con una cámara, esa ampliada."),
     "camera_light": ("Cámaras", "Luz de una cámara", "Prende o apaga la luz blanca (una cámara o todas)."),
-    "camera_snapshot": ("Cámaras", "Foto de una cámara", "Saca una foto y la guarda en Imágenes\Jarvis\Cámaras."),
+    "camera_snapshot": ("Cámaras", "Foto de una cámara", "Saca una foto y la guarda en Imágenes\\Jarvis\\Cámaras."),
     "camera_siren": ("Cámaras", "Sirena de una cámara", "Hace sonar la sirena. Siempre pide permiso."),
     "close_program": ("Programas, juegos y ventanas", "Cerrar un programa",
                       "Por su nombre, varios separados por comas (Discord, Spotify…). Nunca Jarvis ni el sistema."),

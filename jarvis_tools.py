@@ -329,6 +329,26 @@ def _registrar_documentos(registry: ToolRegistry, host: ToolEventHost) -> None:
         record_result=False,
     )
     registry.register(
+        "search_knowledge",
+        "ORACLE: busca por significado en los documentos, notas, código e historial de commits del usuario "
+        "(Documentos, PROYECTOS, Escritorio y Descargas) y responde citando las fuentes. Para «¿dónde anoté…?», "
+        "«¿cómo arreglé…?», «¿qué dicen mis documentos sobre…?» o dudas sobre sus proyectos.",
+        {"type": "object", "properties": {"question": {"type": "string", "minLength": 3, "maxLength": 400}},
+         "required": ["question"], "additionalProperties": False},
+        lambda question: host._tool_search_knowledge(question),
+        label="Buscar en tu memoria de documentos",
+        timeout_seconds=240,
+    )
+    registry.register(
+        "knowledge_update",
+        "Revisa ya los documentos y proyectos nuevos o cambiados para la memoria de documentos (ORACLE).",
+        {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        lambda: host._tool_knowledge_update(),
+        label="Actualizar la memoria de documentos",
+        timeout_seconds=10,
+        exposed=False,
+    )
+    registry.register(
         "search_documents",
         "Busca documentos (PDF, Word, texto) que contengan esas palabras en su texto, no en el nombre.",
         {"type": "object", "properties": {"query": {"type": "string", "minLength": 2, "maxLength": 120}},

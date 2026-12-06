@@ -24,6 +24,7 @@ import jarvis_servicios
 import jarvis_displays
 import jarvis_docker
 import jarvis_metricas
+import jarvis_oraculo
 import jarvis_ollama_gpu
 import jarvis_aprendizaje
 import jarvis_autostart
@@ -400,6 +401,13 @@ class JarvisApp(
             memoria=lambda: psutil.virtual_memory().percent,
         )
         self.health_watcher.start()
+        try:  # ORACLE (2026-12-06): la memoria de documentos y proyectos, indexada con la PC libre
+            self.oraculo = jarvis_oraculo.Indice()
+            self.oraculo_indexador = jarvis_oraculo.Indexador(self.oraculo, self._oraculo_libre)
+            self.oraculo_indexador.iniciar()
+        except Exception:
+            logging.exception("No se pudo abrir la memoria de documentos.")
+            self.oraculo = None
         try:  # NEXUS (2026-12-06): un promedio por minuto en metricas.db para los gráficos
             self.metricas = jarvis_metricas.Historial()
             self.metricas_registrador = jarvis_metricas.Registrador(self.metricas, self.health_watcher)

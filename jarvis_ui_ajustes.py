@@ -30,6 +30,8 @@ GRUPOS = (
     ("conexiones", "C", "Conexiones", "Celular, tele e internet",
      "Dispositivos y servicios con los que Jarvis se comunica."),
     ("inicio", "I", "Inicio y rutina diaria", "Arranque y resumen de la mañana", "Qué hace Jarvis al prender la PC."),
+    ("memoria", "M", "Memoria y documentos", "Tus documentos y proyectos",
+     "ORACLE: Jarvis lee tus documentos, código y commits para responder «¿dónde anoté…?». Todo queda en la PC."),
 )
 POR_DEFECTO = "voz"
 ANCHO_NAV = 250

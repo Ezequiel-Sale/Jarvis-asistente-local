@@ -40,6 +40,32 @@ from urllib.parse import quote_plus
 
 
 class HerramientasMixin:
+    def _tool_search_knowledge(self, question: str) -> str:
+        """ORACLE (2026-12-06): la respuesta con los fragmentos de tus documentos y proyectos."""
+        import jarvis_oraculo
+
+        indice = self.__dict__.get("oraculo")
+        if indice is None:
+            return "La memoria de documentos no está disponible."
+        return jarvis_oraculo.responder(indice, question)
+
+    def _tool_knowledge_update(self) -> str:
+        indexador = self.__dict__.get("oraculo_indexador")
+        if indexador is None:
+            return "La memoria de documentos no está disponible."
+        indexador.ahora()
+        return "Reviso tus documentos y proyectos ahora; lo nuevo se indexa en segundo plano mientras la PC esté libre."
+
+    def _oraculo_libre(self) -> bool:
+        """La PC libre para indexar: sin juego abierto, sin la IA ocupada y sin Claude trabajando."""
+        juegos = getattr(self, "games_watcher", None)
+        if juegos is not None and getattr(juegos, "jugando", None):
+            return False
+        if self.__dict__.get("_jugando") or getattr(self, "busy", False):
+            return False
+        claude = self.__dict__.get("_claude_puente")
+        return not (claude is not None and claude.ocupado())
+
     def _tool_docker_control(self, action: str, container: str | None = None) -> str:
         """NEXUS (2026-12-06): ver, iniciar, detener y reiniciar contenedores (``jarvis_docker``)."""
         import jarvis_docker

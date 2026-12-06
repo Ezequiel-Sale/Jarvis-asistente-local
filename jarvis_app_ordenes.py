@@ -13,6 +13,7 @@ import jarvis_claude
 import jarvis_camaras
 import jarvis_actualizar
 import jarvis_docker
+import jarvis_oraculo
 import jarvis_reiniciar_claude
 import jarvis_pausa_escucha
 import jarvis_sistema_avanzado
@@ -118,6 +119,7 @@ class OrdenesMixin:
                         or jarvis_screen_actions.detectar_comando(texto)
                         or jarvis_camaras.detectar(texto) or jarvis_reiniciar_claude.detectar(texto)
                         or jarvis_actualizar.detectar(texto) or jarvis_docker.detectar(texto)
+                        or jarvis_oraculo.detectar(texto)
                         or detectar_comando_nueva_ventana(texto) is not None
                         or self._direct_tool_for(texto) or jarvis_routines.buscar_rutina_por_frase(texto))
         except Exception:
@@ -382,6 +384,7 @@ class OrdenesMixin:
             return
         ajuste = (jarvis_actualizar.detectar(text)  # «actualizá Jarvis»: antes que winget
                   or jarvis_docker.detectar(text)  # «reiniciá Frigate», «¿qué contenedores están andando?»
+                  or jarvis_oraculo.detectar(text)  # «¿dónde anoté…?», «buscá en mis documentos…»
                   or jarvis_red.detectar(text)  # «desactiva el cable Internet» (siempre pregunta)
                   or jarvis_ajustes.detectar(text)  # «desactivá la luz nocturna», «sacá Discord del inicio»
                   or jarvis_doctor.detectar(text)  # «¿por qué se colgó la PC?», «¿están sanos los discos?»
@@ -617,7 +620,7 @@ class OrdenesMixin:
                 self.events.put(("system_query", *orden_tele, transcript))
                 return
             ajuste = (jarvis_actualizar.detectar(transcript)  # antes que winget
-                      or jarvis_docker.detectar(transcript)
+                      or jarvis_docker.detectar(transcript) or jarvis_oraculo.detectar(transcript)
                       or jarvis_red.detectar(transcript)  # «desactiva el cable Internet»
                       or jarvis_ajustes.detectar(transcript) or jarvis_doctor.detectar(transcript)
                       or jarvis_gestor_archivos.detectar(transcript) or jarvis_winget.detectar(transcript)
@@ -1028,6 +1031,7 @@ class OrdenesMixin:
 
     _DIRECT_ACTION_BUSY = {
         "update_jarvis": "CORRIENDO LOS TESTS Y COMPILANDO…",
+        "search_knowledge": "BUSCANDO EN TUS DOCUMENTOS…",
         "set_system_volume": "AJUSTANDO VOLUMEN…",
         "autopilot": "🧭 MANEJANDO LA PC · ESC O MOVER EL MOUSE LO FRENA",
         "ask_document": "LEYENDO EL DOCUMENTO…",
