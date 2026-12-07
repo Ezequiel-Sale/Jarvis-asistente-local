@@ -27,7 +27,7 @@ DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "doming
 MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
          "noviembre", "diciembre")
 DOCK = (("chat", "CHAT"), ("rutinas", "RUTINAS"), ("juegos", "JUEGOS"), ("tele", "TELE"), ("camaras", "CÁMARAS"),
-        ("claude", "CLAUDE"), ("sistema", "SISTEMA"), ("programas", "PROGRAMAS"), ("mensajeria", "MENSAJES"),
+        ("claude", "CLAUDE"), ("sistema", "SISTEMA"), ("red", "RED"), ("programas", "PROGRAMAS"), ("mensajeria", "MENSAJES"),
         ("tareas", "TAREAS"), ("ajustes", "AJUSTES"))
 _TIPOS = {"titulo": fu.TITULOS, "titulo_m": fu.TITULOS_MEDIA, "texto": fu.TEXTO, "texto_m": fu.TEXTO_MEDIA,
           "mono": fu.MONO, "mono_m": fu.MONO_MEDIA}

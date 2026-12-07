@@ -15,6 +15,7 @@ dist/
 jarvis_memory.db
 metricas.db
 oraculo.db
+homelab.db
 *.db-journal
 *.db-wal
 *.db-shm

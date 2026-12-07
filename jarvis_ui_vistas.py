@@ -22,18 +22,20 @@ from tkinter import messagebox, ttk
 
 from jarvis_theme import BG, BORDER, CYAN, ERROR, MUTED, PANEL, PANEL_LIGHT, TEXT, VIOLET
 
-VISTAS = ("sistema", "programas", "mensajeria", "tareas")
-TITULOS = {"sistema": "SISTEMA", "programas": "PROGRAMAS", "mensajeria": "MENSAJES", "tareas": "TAREAS"}
+VISTAS = ("sistema", "programas", "mensajeria", "tareas", "red")
+TITULOS = {"sistema": "SISTEMA", "programas": "PROGRAMAS", "mensajeria": "MENSAJES", "tareas": "TAREAS", "red": "RED"}
 SUBTITULOS = {
     "sistema": "Ajustes de Windows al instante, la red, la salud de la PC y los servicios de Docker. Todo también "
                "por voz y con «deshacé».",
     "programas": "Actualizaciones con winget y programas que arrancan con Windows.",
     "mensajeria": "Correos sin leer, tu agenda de la semana y WhatsApp. También: «¿tengo correos?», «leé el segundo».",
     "tareas": "Lo que le enseñaste con «mirá cómo lo hago» y lo último que copiaste.",
+    "red": "Internet, los aparatos de tu red, las cámaras y los servicios de Jarvis en un solo lugar (Docker está en Sistema). "
+           "Por voz: «¿cómo está la red?», «¿qué velocidad tiene internet?».",
 }
 DIAS_CORTOS = ("LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM")
 BOTONES = (("sistema", "🖥   SISTEMA"), ("programas", "📦   PROGRAMAS"), ("mensajeria", "💬   MENSAJES"),
-           ("tareas", "🎬   TAREAS"))
+           ("tareas", "🎬   TAREAS"), ("red", "🌐   RED"))
 NOMBRES_AJUSTES = {"night_light": "Luz nocturna", "dark_mode": "Modo oscuro de Windows", "wifi": "Wi-Fi",
                    "bluetooth": "Bluetooth"}
 
@@ -256,8 +258,12 @@ class VistasMixin:
             tk.Label(textos, text=texto, bg=kit.color(fondo), fg=color, font=("Segoe UI", 10, "bold"),
                      anchor="w").pack(fill="x")
         if detalle:
-            tk.Label(textos, text=detalle, bg=kit.color(fondo), fg=MUTED, font=("Segoe UI", 9),
-                     anchor="w").pack(fill="x")
+            # Partido al ancho real (2026-12-06: en la sección Red, los cortes de internet se cortaban).
+            etiqueta = tk.Label(textos, text=detalle, bg=kit.color(fondo), fg=MUTED, font=("Segoe UI", 9),
+                                anchor="w", justify="left")
+            etiqueta.pack(fill="x")
+            etiqueta.bind("<Configure>", lambda e, l=etiqueta: e.width > 50 and kit.postergar(
+                l, lambda: l.configure(wraplength=e.width - 8), clave="ancho"))
         return fila
 
     def _texto(self, padre: tk.Frame, texto: str, color: str = TEXT) -> tk.Label:
@@ -280,7 +286,7 @@ class VistasMixin:
         self._vista_estado[nombre].configure(text="Leyendo…")
         portapapeles = getattr(self, "portapapeles", None)
         lectores = {"sistema": datos_sistema, "programas": datos_programas, "mensajeria": datos_mensajeria,
-                    "tareas": lambda: datos_tareas(portapapeles)}
+                    "tareas": lambda: datos_tareas(portapapeles), "red": self._datos_red}
 
         def trabajar() -> None:
             try:
@@ -302,7 +308,7 @@ class VistasMixin:
             self._texto(self._seccion(cuerpo, "NO PUDE LEER ESTA VISTA"), datos["error"], ERROR)
             return
         {"sistema": self._render_sistema, "programas": self._render_programas, "mensajeria": self._render_mensajeria,
-         "tareas": self._render_tareas}[nombre](cuerpo, datos)
+         "tareas": self._render_tareas, "red": self._render_red}[nombre](cuerpo, datos)
 
     def _accion_vista(self, herramienta: str, argumentos: dict, comando: str) -> None:
         """Un botón: la misma herramienta que por voz (con su tarjeta si es de riesgo alto)."""
@@ -386,6 +392,131 @@ class VistasMixin:
             self._texto(marco, error, ERROR)
         self._render_historial(cuerpo)
         self._render_docker(cuerpo, datos.get("docker"))
+
+    # RED (HOME LAB, 2026-12-06) -------------------------------------------------------------------
+    def _datos_red(self) -> dict:
+        """Hilo aparte: todo lo de la red (sin Tk)."""
+        import jarvis_disparadores
+        import jarvis_homelab
+
+        ahora = time.time()
+        datos: dict = {"internet": None, "cortes": "", "velocidad": None, "aparatos": [], "camaras": [],
+                       "servicios": [], "escaneo": None}
+        try:
+            datos["internet"] = jarvis_disparadores.hay_internet()
+        except Exception:
+            pass
+        base = self.__dict__.get("homelab")
+        if base is not None:
+            datos["cortes"] = jarvis_homelab.resumen_cortes(base.cortes(ahora - 7 * 86400), ahora)
+            medidas = base.velocidades(1)
+            datos["velocidad"] = medidas[0] if medidas else None
+            datos["aparatos"] = base.aparatos()
+        vigilante = self.__dict__.get("homelab_aparatos")
+        datos["escaneo"] = getattr(vigilante, "ultimo", None)
+        alarmas = self.__dict__.get("_alarmas_camaras")
+        frigate = self.__dict__.get("_frigate")
+        try:
+            import jarvis_camaras
+
+            for camara in self._camaras().camaras:
+                nombre = jarvis_camaras.como_se_llama(camara).removeprefix("la ")
+                if alarmas is not None and camara["ip"] not in alarmas.conectadas:
+                    estado = "sin respuesta"
+                elif alarmas is not None and alarmas._avisada_trabada.get(camara["ip"]):
+                    estado = "posiblemente trabada (no detecta hace horas)"
+                else:
+                    estado = "responde"
+                datos["camaras"].append((nombre[:1].upper() + nombre[1:], camara["ip"], estado))
+        except Exception:
+            pass
+        datos["servicios"] = [("Frigate (cámaras)", frigate is not None and frigate.activo),
+                              ("Servidor del celular", bool(getattr(getattr(self, "mobile", None), "activo",
+                                                                    lambda: False)())),
+                              ("Memoria de documentos", self.__dict__.get("oraculo") is not None)]
+        return datos
+
+    def _render_red(self, cuerpo: tk.Frame, datos: dict) -> None:
+        import jarvis_homelab
+        import jarvis_ui_kit as kit
+
+        ahora = time.time()
+        dos = kit.Rejilla(cuerpo, 420, separacion=16, max_columnas=2)
+        dos.pack(fill="x")
+        marco = self._seccion(dos, "INTERNET", "Los cortes se anotan solos; la velocidad, cuando la pedís.",
+                              empaquetar=False)
+        dos.agregar(marco)
+        hay = datos["internet"]
+        self._fila(marco, "●  Conectado" if hay else ("●  Sin internet" if hay is False else "●  ¿?"),
+                   detalle=datos["cortes"], color=CYAN if hay else ERROR)
+        velocidad = datos["velocidad"]
+        detalle = ("Todavía no la mediste." if velocidad is None else
+                   f"{jarvis_homelab.texto_velocidad(*velocidad[1:])} Medida el "
+                   f"{time.strftime('%d/%m a las %H:%M', time.localtime(velocidad[0]))}.")
+        self._fila(marco, "Velocidad", detalle=detalle, botones=(("MEDIR AHORA", lambda: self._accion_vista(
+            "internet_speed", {}, "Medir la velocidad de internet"), None),))
+
+        marco = self._seccion(dos, "CÁMARAS Y SERVICIOS", "Lo que Jarvis vigila por su cuenta.", empaquetar=False)
+        dos.agregar(marco)
+        for nombre, ip, estado in datos["camaras"]:
+            self._fila(marco, f"●  {nombre}", detalle=f"{estado} · {ip}",
+                       color=CYAN if estado == "responde" else ERROR)
+        for nombre, ok in datos["servicios"]:
+            self._fila(marco, f"●  {nombre}", detalle="andando" if ok else "sin andar", color=CYAN if ok else MUTED)
+
+        aparatos = datos["aparatos"]
+        en_linea = [a for a in aparatos if a.en_linea(ahora)]
+        nota = (f"{len(en_linea)} conectados ahora de {len(aparatos)} conocidos. Se revisa cada 10 minutos"
+                + (f" (la última, a las {time.strftime('%H:%M', time.localtime(datos['escaneo']))})."
+                   if datos["escaneo"] else "."))
+        marco = self._seccion(cuerpo, "APARATOS DE LA RED", nota)
+        kit.boton(marco, "⟳  ESCANEAR AHORA", self._escanear_red, fondo="PANEL").pack(anchor="w", pady=(0, 10))
+        for aparato in aparatos:
+            visto = ("conectado ahora" if aparato.en_linea(ahora) else
+                     f"visto por última vez el {time.strftime('%d/%m %H:%M', time.localtime(aparato.ultima))}")
+            botones = [("NOMBRAR", lambda a=aparato: self._nombrar_aparato(a), None)]
+            if not aparato.conocido:
+                botones.append(("ES MÍO", lambda a=aparato: self._aparato_conocido(a), None))
+            botones.append(("OLVIDAR", lambda a=aparato: self._olvidar_aparato(a), MUTED))
+            self._fila(marco, ("🆕  " if not aparato.conocido else "●  ") + jarvis_homelab.describir_aparato(aparato),
+                       detalle=f"{visto} · MAC {aparato.mac}",
+                       color=VIOLET if not aparato.conocido else (CYAN if aparato.en_linea(ahora) else TEXT),
+                       botones=tuple(botones))
+
+    def _escanear_red(self) -> None:
+        vigilante = self.__dict__.get("homelab_aparatos")
+        if vigilante is None:
+            return
+
+        def trabajar() -> None:
+            try:
+                vigilante.revisar()
+            finally:
+                self.events.put(("vista_recargar", "red"))
+
+        threading.Thread(target=trabajar, name="JarvisRedEscaneo", daemon=True).start()
+        self._vista_estado["red"].configure(text="Escaneando la red…")
+
+    def _nombrar_aparato(self, aparato) -> None:
+        from tkinter import simpledialog
+
+        nombre = simpledialog.askstring("Nombre del aparato", f"¿Qué es {aparato.ip} ({aparato.mac})?",
+                                        initialvalue=aparato.nombre, parent=self.root)
+        if nombre and nombre.strip() and self.__dict__.get("homelab") is not None:
+            self.homelab.nombrar(aparato.mac, nombre)
+            self._cargar_vista("red", forzar=True)
+
+    def _aparato_conocido(self, aparato) -> None:
+        if self.__dict__.get("homelab") is not None:
+            self.homelab.marcar_conocido(aparato.mac)
+            self._cargar_vista("red", forzar=True)
+
+    def _olvidar_aparato(self, aparato) -> None:
+        if self.__dict__.get("homelab") is not None and messagebox.askyesno(
+                "Olvidar el aparato", f"¿Olvidar {aparato.ip}? Si vuelve a conectarse, te aviso como nuevo.",
+                parent=self.root):
+            self.homelab.olvidar(aparato.mac)
+            self._cargar_vista("red", forzar=True)
 
     # Historial del equipo (NEXUS, 2026-12-06) ----------------------------------------------------
     RANGOS_HISTORIAL = (("1h", "1 H"), ("6h", "6 H"), ("24h", "24 H"), ("7d", "7 DÍAS"), ("30d", "30 DÍAS"))

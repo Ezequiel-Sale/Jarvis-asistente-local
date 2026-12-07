@@ -161,7 +161,7 @@ class ToolRegistryTests(unittest.TestCase):
 
     def test_registered_tools_export_ollama_schemas_without_handlers(self) -> None:
         tools = self.registry.ollama_tools()
-        self.assertEqual(len(tools), 108)
+        self.assertEqual(len(tools), 111)
         self.assertTrue(all(tool["type"] == "function" for tool in tools))
         self.assertEqual(
             {tool["function"]["name"] for tool in tools},
@@ -248,6 +248,9 @@ class ToolRegistryTests(unittest.TestCase):
                 "camera_events",
                 "docker_control",
                 "search_knowledge",
+                "internet_speed",
+                "network_devices",
+                "network_status",
                 "window_control",
                 "open_app",
                 "browser_history",

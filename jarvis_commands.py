@@ -1514,6 +1514,7 @@ SECCIONES = {
     "programas": ("programas", "actualizaciones", "aplicaciones", "programas de inicio"),
     "mensajeria": ("correo", "correos", "bandeja", "mensajeria", "agenda", "calendario", "correo y calendario"),
     "tareas": ("tareas", "tareas grabadas", "grabaciones", "portapapeles"),
+    "red": ("red", "la red", "red de casa", "home lab", "homelab", "aparatos de la red"),
     "comandos": ("comandos", "lista de comandos", "comandos de voz", "ayuda", "guia de comandos"),
 }
 _NOMBRE_SECCION = {nombre: clave for clave, nombres in SECCIONES.items() for nombre in nombres}

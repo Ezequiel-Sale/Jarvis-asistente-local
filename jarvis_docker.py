@@ -13,7 +13,10 @@ import logging
 import re
 import shutil
 import subprocess
+import threading
+import time
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
@@ -136,6 +139,7 @@ def accion(nombre: str, que: str) -> str:
     argumentos = {"start": ("start",), "stop": ("stop", "-t", "20"), "restart": ("restart", "-t", "20")}[que]
     if contenedor.estado == "paused" and que in ("start", "restart"):
         argumentos = ("unpause",) if que == "start" else argumentos
+    marcar_intencional(contenedor.nombre)
     resultado = _docker(*argumentos, contenedor.nombre, timeout=90)
     if resultado.returncode != 0:
         raise RuntimeError(f"No pude {_VERBOS[que]} {contenedor.titulo}: {_error_docker(resultado)}")
@@ -194,3 +198,114 @@ def detectar(texto: str) -> tuple[str, dict] | None:
     accion_ = "restart" if acc.startswith("reinici") else (
         "stop" if acc in ("detene", "deten", "para", "frena", "apaga") else "start")
     return "docker_control", {"action": accion_, "container": nombre or que}
+
+
+# --- Avisos (2026-12-06, pedido del usuario): «que me avise si se cae un contenedor» ---------------------
+
+INTERVALO_VIGILANCIA = 60.0
+ESPERA_VIGILANCIA = 180.0  # el arranque de Jarvis levanta la voz y Frigate: la primera foto es después
+GRACIA_INTENCIONAL = 180.0  # lo que Jarvis (o el usuario desde Jarvis) detuvo o reinició no es una caída
+# La voz a texto y la de Jarvis ya las vigila jarvis_servicios (las reinicia y avisa): no se avisa dos veces.
+CUBIERTOS = frozenset({"jarvis-stt", "jarvis-tts"})
+
+_intencionales: dict[str, float] = {}
+_lock_intencionales = threading.Lock()
+
+
+def marcar_intencional(nombre: str, reloj: Callable[[], float] = time.monotonic) -> None:
+    """Jarvis va a detener, reiniciar o recrear ``nombre``: el vigilante no lo toma como caída."""
+    with _lock_intencionales:
+        _intencionales[nombre] = reloj()
+
+
+def fue_intencional(nombre: str, reloj: Callable[[], float] = time.monotonic) -> bool:
+    with _lock_intencionales:
+        momento = _intencionales.get(nombre)
+    return momento is not None and reloj() - momento < GRACIA_INTENCIONAL
+
+
+def codigo_salida(detalle: str) -> int | None:
+    """«Exited (137) 2 minutes ago» → 137."""
+    m = re.search(r"Exited \((-?\d+)\)", detalle or "")
+    return int(m.group(1)) if m else None
+
+
+def problema(antes: Contenedor | None, ahora: Contenedor) -> str | None:
+    """Qué le pasó a un contenedor entre dos revisiones, o None si nada para avisar."""
+    if ahora.estado == "restarting" and antes is not None and antes.estado == "restarting":
+        return "se está reiniciando una y otra vez"
+    if ahora.salud == "unhealthy" and antes is not None and antes.salud == "unhealthy":
+        return "anda con problemas (Docker lo marca como no saludable)"
+    if antes is not None and antes.andando and ahora.estado in ("exited", "dead"):
+        codigo = codigo_salida(ahora.detalle)
+        if codigo == 0 and ahora.nombre not in NOMBRES:
+            return None  # uno ajeno a Jarvis que terminó bien: lo cerró el usuario o terminó su trabajo
+        if codigo == 137:
+            return "se detuvo de golpe (se quedó sin memoria o lo cerraron a la fuerza)"
+        return "se detuvo solo" + (f" (código {codigo})" if codigo not in (None, 0) else "")
+    return None
+
+
+def texto_aviso(contenedor: Contenedor, que: str) -> str:
+    if contenedor.nombre == "jarvis-frigate":
+        consejo = " Las cámaras no detectan hasta que vuelva: decí «reiniciá Frigate» o levantalo desde Sistema."
+    else:
+        consejo = " Podés levantarlo desde la sección Sistema, en Servicios de Docker."
+    return f"Ojo: {contenedor.titulo} {que}.{consejo}"
+
+
+class VigilanteDocker:
+    """Revisa ``docker ps -a`` cada minuto y avisa (evento ``service_alert``) cuando un contenedor que andaba
+    se detiene solo, queda reiniciándose o Docker lo marca como no saludable; y ``service_recovered``
+    cuando vuelve. Si Docker Desktop no responde no avisa nada: eso ya lo avisa jarvis_servicios."""
+
+    def __init__(self, eventos, *, listar_: Callable[[], list[Contenedor]] = listar,
+                 intervalo: float = INTERVALO_VIGILANCIA, espera_inicial: float = ESPERA_VIGILANCIA,
+                 reloj: Callable[[], float] = time.monotonic) -> None:
+        self._eventos = eventos
+        self._listar = listar_
+        self._intervalo = intervalo
+        self._espera_inicial = espera_inicial
+        self._reloj = reloj
+        self._previo: dict[str, Contenedor] | None = None
+        self.caidos: set[str] = set()
+        self._parar = threading.Event()
+        self._hilo = threading.Thread(target=self._bucle, name="JarvisDockerAvisos", daemon=True)
+
+    def start(self) -> None:
+        self._hilo.start()
+
+    def stop(self) -> None:
+        self._parar.set()
+
+    def revisar(self) -> None:
+        try:
+            actuales = {c.nombre: c for c in self._listar()}
+        except Exception:
+            log.debug("Docker no respondió al revisar los contenedores.", exc_info=True)
+            return
+        previo, self._previo = self._previo, actuales
+        if previo is None:
+            return
+        self.caidos &= set(actuales)  # uno borrado (Frigate se recrea al cambiar la configuración) se olvida
+        for nombre, contenedor in actuales.items():
+            if nombre in CUBIERTOS:
+                continue
+            que = problema(previo.get(nombre), contenedor)
+            if que is not None:
+                if nombre in self.caidos or fue_intencional(nombre, self._reloj):
+                    continue
+                self.caidos.add(nombre)
+                log.warning("Docker: %s %s (%s).", nombre, que, contenedor.detalle)
+                self._eventos.put(("service_alert", texto_aviso(contenedor, que)))
+            elif nombre in self.caidos and contenedor.andando and contenedor.salud != "unhealthy":
+                self.caidos.discard(nombre)
+                log.info("Docker: %s volvió a andar.", nombre)
+                self._eventos.put(("service_recovered", f"{contenedor.titulo} volvió a andar."))
+
+    def _bucle(self) -> None:
+        if self._parar.wait(self._espera_inicial):
+            return
+        while not self._parar.is_set():
+            self.revisar()
+            self._parar.wait(self._intervalo)

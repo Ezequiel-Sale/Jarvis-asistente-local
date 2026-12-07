@@ -57,8 +57,8 @@ class Api(private val base: String, private val token: String?) {
         return JSONObject(String(read(connection), Charsets.UTF_8))
     }
 
-    fun postJson(path: String, body: JSONObject = JSONObject()): JSONObject =
-        post(path, body.toString().toByteArray(Charsets.UTF_8), "application/json", 15000)
+    fun postJson(path: String, body: JSONObject = JSONObject(), timeoutMs: Int = 15000): JSONObject =
+        post(path, body.toString().toByteArray(Charsets.UTF_8), "application/json", timeoutMs)
 
     fun postWav(path: String, wav: ByteArray): JSONObject = post(path, wav, "audio/wav", 30000)
 

@@ -40,6 +40,122 @@ from urllib.parse import quote_plus
 
 
 class HerramientasMixin:
+    # --- HOME LAB (2026-12-06) -------------------------------------------------------------------------
+
+    def _iniciar_homelab(self) -> None:
+        import jarvis_homelab
+
+        try:
+            self.homelab = jarvis_homelab.Base()
+            self.homelab_aparatos = jarvis_homelab.VigilanteAparatos(
+                self.homelab, self.events.put, self._nombres_de_la_red,
+                libre=lambda: not self.__dict__.get("_jugando"))
+            self.homelab_aparatos.iniciar()
+        except Exception:
+            logging.exception("No se pudo iniciar HOME LAB.")
+            self.homelab = None
+
+    def _nombres_de_la_red(self) -> dict[str, str]:
+        """Las IP que Jarvis ya conoce, con nombre: router, esta PC, cámaras y tele."""
+        import jarvis_camaras
+        import jarvis_homelab
+
+        nombres: dict[str, str] = {}
+        ip = jarvis_homelab.ip_local()
+        if ip:
+            nombres[ip] = "Esta PC"
+            router = jarvis_homelab.puerta_de_enlace(ip)
+            if router:
+                nombres[router] = "Router"
+        try:
+            for camara in self._camaras().camaras:
+                nombre = jarvis_camaras.como_se_llama(camara).removeprefix("la ")
+                nombres[camara["ip"]] = nombre[:1].upper() + nombre[1:]  # «Cámara del frente»
+        except Exception:
+            pass
+        # La tele (2026-12-06): su IP cambia con el router y por cable tiene otra MAC; se la reconoce por
+        # todas las MAC que guardó al conectarse (``ControlTV.macs``) y por la IP de ``tv.json``.
+        tv = getattr(self, "tv", None)
+        try:
+            for mac in tv.macs() if tv is not None else ():
+                nombres[mac] = "Tele"
+            host = getattr(getattr(tv, "estado", None), "host", "")
+            if host:
+                nombres[host] = "Tele"
+        except Exception:
+            pass
+        return nombres
+
+    def _on_red_aparato_nuevo(self, aparato) -> None:
+        """Hilo de Tk: un aparato que nunca se vio en la red (decisión del usuario: aviso en la PC y el celular)."""
+        import jarvis_homelab
+
+        self._announce(f"Se conectó un aparato nuevo a tu red: {jarvis_homelab.describir_aparato(aparato)}. "
+                       "Si es tuyo, ponele un nombre en la sección Red.")
+
+    def _registrar_internet(self, disparador: str) -> None:
+        import jarvis_routines
+
+        base = self.__dict__.get("homelab")
+        if base is None:
+            return
+        try:
+            if disparador == jarvis_routines.DISPARADOR_SIN_INTERNET:
+                base.registrar_corte()
+            elif disparador == jarvis_routines.DISPARADOR_CON_INTERNET:
+                base.registrar_vuelta()
+        except Exception:
+            logging.debug("No se pudo anotar el corte de internet.", exc_info=True)
+
+    def _tool_internet_speed(self) -> str:
+        import jarvis_homelab
+
+        bajada, subida, latencia = jarvis_homelab.medir_velocidad()
+        base = self.__dict__.get("homelab")
+        if base is not None:
+            base.guardar_velocidad(bajada, subida, latencia)
+        return jarvis_homelab.texto_velocidad(bajada, subida, latencia)
+
+    def _tool_network_devices(self) -> str:
+        import time as _time
+
+        import jarvis_homelab
+
+        base = self.__dict__.get("homelab")
+        if base is None:
+            return "HOME LAB no está disponible."
+        aparatos = base.aparatos()
+        ahora = _time.time()
+        en_linea = [a for a in aparatos if a.en_linea(ahora)]
+        nuevos = [a for a in aparatos if not a.conocido]
+        texto = f"Hay {len(en_linea)} aparatos conectados a tu red"
+        texto += ": " + "; ".join(jarvis_homelab.describir_aparato(a) for a in en_linea) + "." if en_linea else "."
+        if nuevos:
+            texto += f" {len(nuevos)} sin reconocer: ponele nombre en la sección Red."
+        return texto
+
+    def _tool_network_status(self) -> str:
+        import time as _time
+
+        import jarvis_disparadores
+        import jarvis_homelab
+
+        base = self.__dict__.get("homelab")
+        if base is None:
+            return "HOME LAB no está disponible."
+        ahora = _time.time()
+        partes = ["Internet anda." if jarvis_disparadores.hay_internet() else "Ahora no hay internet."]
+        partes.append(jarvis_homelab.resumen_cortes(base.cortes(ahora - 7 * 86400), ahora))
+        medidas = base.velocidades(1)
+        if medidas:
+            momento, bajada, subida, latencia = medidas[0]
+            partes.append(f"La última velocidad que medí ({_time.strftime('%d/%m %H:%M', _time.localtime(momento))}): "
+                          + jarvis_homelab.texto_velocidad(bajada, subida, latencia))
+        nuevos = [a for a in base.aparatos() if not a.conocido]
+        if nuevos:
+            partes.append(f"Hay {len(nuevos)} aparatos sin reconocer en la red.")
+        return " ".join(partes)
+
     def _tool_search_knowledge(self, question: str) -> str:
         """ORACLE (2026-12-06): la respuesta con los fragmentos de tus documentos y proyectos."""
         import jarvis_oraculo

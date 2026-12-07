@@ -24,6 +24,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import jarvis_docker
+
 log = logging.getLogger(__name__)
 
 IMAGEN = "ghcr.io/blakeblackshear/frigate:stable"
@@ -179,6 +181,7 @@ def iniciar(camaras: list[dict], carpeta: Path = CARPETA) -> str:
     if not camaras:
         return "No hay cámaras configuradas."
     escribir_config(camaras, carpeta)
+    jarvis_docker.marcar_intencional(CONTENEDOR)
     _docker("rm", "-f", CONTENEDOR, timeout=60)
     docker = shutil.which("docker")
     if docker is None:
@@ -194,6 +197,7 @@ def iniciar(camaras: list[dict], carpeta: Path = CARPETA) -> str:
 
 
 def detener() -> None:
+    jarvis_docker.marcar_intencional(CONTENEDOR)
     _docker("stop", "-t", "15", CONTENEDOR, timeout=40)
 
 

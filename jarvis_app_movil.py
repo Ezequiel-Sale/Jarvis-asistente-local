@@ -52,6 +52,31 @@ class MovilMixin:
         """Música desde el celular: por tool_registry.execute (validación, tiempo máximo, registro)."""
         return str(self.tool_registry.execute(tool, arguments, origin="celular"))
 
+    def _network_for_mobile(self) -> dict:
+        """HOME LAB para la pestaña Equipo (hilo HTTP)."""
+        import time as _time
+
+        import jarvis_disparadores
+        import jarvis_homelab
+
+        base = self.__dict__.get("homelab")
+        ahora = _time.time()
+        if base is None:
+            return {"internet": None, "outages": "", "speed": "", "devices": []}
+        medidas = base.velocidades(1)
+        velocidad = ""
+        if medidas:
+            momento, bajada, subida, latencia = medidas[0]
+            velocidad = (jarvis_homelab.texto_velocidad(bajada, subida, latencia)
+                         + _time.strftime(" (%d/%m %H:%M)", _time.localtime(momento)))
+        return {
+            "internet": jarvis_disparadores.hay_internet(),
+            "outages": jarvis_homelab.resumen_cortes(base.cortes(ahora - 7 * 86400), ahora),
+            "speed": velocidad,
+            "devices": [{"name": a.nombre or ("Sin nombre (celular o notebook)" if a.aleatoria else "Sin nombre"),
+                         "ip": a.ip, "online": a.en_linea(ahora), "new": not a.conocido} for a in base.aparatos()],
+        }
+
     def _history_for_mobile(self, rango: str) -> list[dict]:
         """Historial del equipo para la pestaña Equipo (hilo HTTP)."""
         historial = self.__dict__.get("metricas")

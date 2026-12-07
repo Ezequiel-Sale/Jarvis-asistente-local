@@ -264,6 +264,8 @@ class JarvisApp(
             comandos=self._commands_for_mobile,
             camaras=CamarasMovil(self),
             historial=self._history_for_mobile,
+            red=(self._network_for_mobile,
+                 lambda: str(self.tool_registry.execute("internet_speed", {}, confirmed=True, origin="celular"))),
             docker=(lambda: [c.para_celular() for c in jarvis_docker.listar()],
                     lambda nombre, accion: self._docker_from_mobile(nombre, accion)),
         )
@@ -401,6 +403,7 @@ class JarvisApp(
             memoria=lambda: psutil.virtual_memory().percent,
         )
         self.health_watcher.start()
+        self._iniciar_homelab()  # HOME LAB (2026-12-06): cortes de internet, aparatos de la red
         try:  # ORACLE (2026-12-06): la memoria de documentos y proyectos, indexada con la PC libre
             self.oraculo = jarvis_oraculo.Indice()
             self.oraculo_indexador = jarvis_oraculo.Indexador(self.oraculo, self._oraculo_libre)
@@ -436,6 +439,9 @@ class JarvisApp(
                 "Las órdenes directas funcionan igual; abre la aplicación de Ollama para las preguntas."),
         ])
         self.services_watcher.start()
+        # Avisos de Docker (2026-12-06): un contenedor que se cae solo avisa en la PC y el celular.
+        self.docker_watcher = jarvis_docker.VigilanteDocker(self.events)
+        self.docker_watcher.start()
         self._gpu_profile_enabled = self._gpu_profile_preferido()
         self.gpu_watcher = jarvis_gpu_tuning.VigilanteGPU(
             self.events, lambda: self._gpu_profile_enabled, core.obtener_preferencia, core.guardar_preferencia
@@ -1002,7 +1008,12 @@ class JarvisApp(
                         if not self.busy:
                             self._set_status("OLLAMA NO DISPONIBLE", ERROR)
                     elif event[0] == "device_event":
+                        self._registrar_internet(event[1])
                         self._handle_device_event(*event[1:3])
+                    elif event[0] == "vista_recargar":
+                        self._cargar_vista(event[1], forzar=True)
+                    elif event[0] == "red_aparato_nuevo":
+                        self._on_red_aparato_nuevo(event[1])
                     elif event[0] == "routines_changed":  # se activó o pausó una desde el celular
                         panel = self._routines_panel
                         if panel is not None and panel.is_open():
@@ -1595,6 +1606,7 @@ class JarvisApp(
         self.fps_meter.detener()
         self.games_watcher.stop()
         self.services_watcher.stop()
+        self.docker_watcher.stop()
         vigilante_mic = self.__dict__.get("mic_watcher")
         if vigilante_mic is not None:
             vigilante_mic.stop()

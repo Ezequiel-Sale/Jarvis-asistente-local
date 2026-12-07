@@ -74,6 +74,77 @@ class DockerTests(unittest.TestCase):
         self.assertEqual(str(error.exception), "Docker Desktop no está abierto.")
 
 
+def _c(nombre, estado="running", salud="", detalle="Up 1 hour"):
+    return D.Contenedor(nombre, "img", estado, salud, detalle)
+
+
+class AvisosDockerTests(unittest.TestCase):
+    """Avisos de Docker (2026-12-06): un contenedor que se cae solo avisa; lo que hace Jarvis, no."""
+
+    def setUp(self):
+        D._intencionales.clear()
+        self.addCleanup(D._intencionales.clear)
+        self.reloj = [1000.0]
+        self.eventos = queue.Queue()
+        self.fotos = []
+        self.v = D.VigilanteDocker(self.eventos, listar_=lambda: self.fotos.pop(0), reloj=lambda: self.reloj[0])
+
+    def _revisar(self, *contenedores):
+        self.fotos.append(list(contenedores))
+        self.v.revisar()
+        avisos = []
+        while not self.eventos.empty():
+            avisos.append(self.eventos.get_nowait())
+        return avisos
+
+    def test_frigate_que_se_cae_avisa_una_vez_y_avisa_al_volver(self):
+        self.assertEqual(self._revisar(_c("jarvis-frigate")), [])  # la primera foto no avisa
+        avisos = self._revisar(_c("jarvis-frigate", "exited", detalle="Exited (137) 1 minute ago"))
+        self.assertEqual(len(avisos), 1)
+        self.assertEqual(avisos[0][0], "service_alert")
+        self.assertIn("Cámaras (Frigate) se detuvo de golpe", avisos[0][1])
+        self.assertIn("reiniciá Frigate", avisos[0][1])
+        self.assertEqual(self._revisar(_c("jarvis-frigate", "exited", detalle="Exited (137) 2 minutes ago")), [])
+        self.assertEqual(self._revisar(_c("jarvis-frigate")),
+                         [("service_recovered", "Cámaras (Frigate) volvió a andar.")])
+
+    def test_lo_que_detiene_jarvis_no_es_una_caida(self):
+        self._revisar(_c("jarvis-graf"))
+        D.marcar_intencional("jarvis-graf", reloj=lambda: self.reloj[0])
+        self.assertEqual(self._revisar(_c("jarvis-graf", "exited", detalle="Exited (0) 5 seconds ago")), [])
+
+    def test_uno_ajeno_que_termina_bien_no_avisa_y_con_error_si(self):
+        self._revisar(_c("vortex-postgres"), _c("otro"))
+        avisos = self._revisar(_c("vortex-postgres", "exited", detalle="Exited (0) 1 second ago"),
+                               _c("otro", "exited", detalle="Exited (1) 1 second ago"))
+        self.assertEqual(len(avisos), 1)
+        self.assertIn("otro se detuvo solo (código 1)", avisos[0][1])
+
+    def test_no_saludable_y_reinicios_necesitan_dos_revisiones(self):
+        self._revisar(_c("jarvis-frigate"), _c("x"))
+        self.assertEqual(self._revisar(_c("jarvis-frigate", salud="unhealthy"), _c("x", "restarting")), [])
+        avisos = self._revisar(_c("jarvis-frigate", salud="unhealthy"), _c("x", "restarting"))
+        self.assertEqual(len(avisos), 2)
+        self.assertIn("no saludable", avisos[0][1])
+        self.assertIn("reiniciando una y otra vez", avisos[1][1])
+
+    def test_la_voz_y_la_pausa_del_juego_no_avisan(self):
+        self._revisar(_c("jarvis-stt"), _c("jarvis-frigate"))
+        self.assertEqual(self._revisar(_c("jarvis-stt", "exited", detalle="Exited (1) now"),
+                                       _c("jarvis-frigate", "paused")), [])
+
+    def test_docker_cerrado_no_avisa(self):
+        self._revisar(_c("jarvis-frigate"))
+        self.v._listar = Mock(side_effect=RuntimeError("Docker Desktop no está abierto."))
+        self.v.revisar()
+        self.assertTrue(self.eventos.empty())
+
+    def test_accion_marca_intencional(self):
+        with patch.object(D, "listar", return_value=[_c("jarvis-graf")]),                 patch.object(D, "_docker", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            D.accion("grafana", "stop")
+        self.assertTrue(D.fue_intencional("jarvis-graf"))
+
+
 class HistorialTests(unittest.TestCase):
     def setUp(self):
         carpeta = tempfile.TemporaryDirectory()

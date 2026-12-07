@@ -80,9 +80,10 @@ TEMAS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
     ),
     SISTEMA: (
         frozenset({"screenshot", "screen_record", "service_status", "service_control", "process_control",
-                   "docker_control"}),
+                   "docker_control", "internet_speed", "network_devices", "network_status"}),
         re.compile(r"\b(?:captur\w*|screenshot|pantallazo|grab\w*|servicios?|procesos?|colgad\w*|"
-                   r"responde\w*|prioridad|forz\w*|mata\w*|docker|contenedor\w*|frigate|grafana)\b"),
+                   r"responde\w*|prioridad|forz\w*|mata\w*|docker|contenedor\w*|frigate|grafana|red|wifi|internet|"
+                   r"velocidad|aparatos?|dispositivos?|router)\b"),
     ),
     # 2026-12-03 (SENTINEL): las de las cámaras de seguridad, solo si se habla de cámaras.
     CAMARAS: (

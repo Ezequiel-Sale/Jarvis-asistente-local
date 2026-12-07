@@ -23,6 +23,8 @@ API (JSON, ``Authorization: Bearer <token>`` salvo /api/pair):
 - ``POST /api/cancel``
 - ``GET  /api/question/<qid>/image`` → JPEG de la captura de una confirmación
 - ``GET  /api/image/<id>`` → JPEG de un aviso con foto (evento ``assistant`` con ``image``)
+- ``GET  /api/network`` → {internet, outages, speed, devices: [{name, ip, online, new}]};
+  ``POST /api/network/speed`` → {ok, text, network} (tarda ~20 s)
 - ``GET  /api/history?range=1h|6h|24h|7d|30d`` → {range, points: [{t, cpuLoad, gpuLoad, ram, cpu, gpu, …}]}
 - ``GET  /api/docker`` → {containers: [{name, title, state, stateText, health, detail}]};
   ``POST /api/docker`` {name, action: start|stop|restart} → {ok, text, containers}
@@ -304,6 +306,7 @@ class ServidorMovil:
         camaras: object | None = None,
         docker: tuple[Callable[[], list], Callable[[str, str], str]] | None = None,
         historial: Callable[[str], list] | None = None,
+        red: tuple[Callable[[], dict], Callable[[], str]] | None = None,
     ) -> None:
         self.eventos_app = eventos_app  # cola de la app: todo lo que toca Tk pasa por ahí
         self.vinculacion = vinculacion
@@ -355,7 +358,8 @@ class ServidorMovil:
         self.camaras = camaras
         # NEXUS (2026-12-06): (lista de contenedores como dicts, acción(nombre, start|stop|restart) → texto).
         self.docker = docker
-        self.historial = historial  # NEXUS (2026-12-06): rango ("1h"…"30d") → puntos del historial del equipo
+        self.historial = historial
+        self.red = red  # HOME LAB (2026-12-06): (estado de la red, medir la velocidad → texto)  # NEXUS (2026-12-06): rango ("1h"…"30d") → puntos del historial del equipo
 
     # --- Lo que publica la app (hilo de Tk) -------------------------------------
 
@@ -956,6 +960,17 @@ class ServidorMovil:
             except Exception as error:  # la acción explica qué falló
                 raise _Error(409, str(error) or "No se pudo completar.") from error
             return self._json({"ok": True, "text": texto, "shortcuts": self.atajos()})
+        if ruta in ("/api/network", "/api/network/speed"):
+            if self.red is None:
+                raise _Error(501, "La red no está disponible.")
+            estado, medir = self.red
+            if metodo == "GET" and ruta == "/api/network":
+                return self._json(estado())
+            if metodo == "POST" and ruta == "/api/network/speed":
+                try:
+                    return self._json({"ok": True, "text": medir(), "network": estado()})
+                except Exception as error:
+                    raise _Error(503, str(error) or "No pude medir la velocidad.") from error
         if metodo == "GET" and ruta == "/api/history":
             if self.historial is None:
                 raise _Error(501, "El historial del equipo no está disponible.")

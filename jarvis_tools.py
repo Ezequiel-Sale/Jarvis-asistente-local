@@ -329,6 +329,32 @@ def _registrar_documentos(registry: ToolRegistry, host: ToolEventHost) -> None:
         record_result=False,
     )
     registry.register(
+        "internet_speed",
+        "HOME LAB: mide la velocidad de internet (bajada, subida y latencia) con datos de prueba de Cloudflare. "
+        "Tarda unos 20 segundos. Solo si el usuario lo pide.",
+        {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        lambda: host._tool_internet_speed(),
+        label="Medir la velocidad de internet",
+        timeout_seconds=120,
+    )
+    registry.register(
+        "network_devices",
+        "HOME LAB: los aparatos conectados a la red de la casa (wifi y cable), con su nombre, IP y si son nuevos.",
+        {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        lambda: host._tool_network_devices(),
+        label="Aparatos de la red",
+        timeout_seconds=30,
+    )
+    registry.register(
+        "network_status",
+        "HOME LAB: cómo está la red: internet (cortes de la última semana y la última velocidad medida), "
+        "cámaras, servicios de Jarvis y aparatos nuevos.",
+        {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        lambda: host._tool_network_status(),
+        label="Estado de la red",
+        timeout_seconds=30,
+    )
+    registry.register(
         "search_knowledge",
         "ORACLE: busca por significado en los documentos, notas, código e historial de commits del usuario "
         "(Documentos, PROYECTOS, Escritorio y Descargas) y responde citando las fuentes. Para «¿dónde anoté…?», "

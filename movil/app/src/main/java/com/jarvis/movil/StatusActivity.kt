@@ -190,10 +190,88 @@ class StatusActivity : JarvisActivity() {
         paintHistoryChips()
         list.addView(historyBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
 
+        // HOME LAB (2026-12-06): internet, la velocidad (a pedido) y los aparatos de la red.
+        list.addView(monoLabel("RED", getColor(R.color.muted)).apply { setPadding(dp(2), dp(18), 0, dp(10)) })
+        val netCard = card()
+        netInternet = TextView(this).apply { textSize = 15f; typeface = Typeface.DEFAULT_BOLD }
+        netCard.addView(netInternet)
+        netOutages = small("")
+        netCard.addView(netOutages.apply { setPadding(0, dp(4), 0, 0) })
+        val speedRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, 0) }
+        netSpeed = small("Velocidad: todavía no se midió.")
+        speedRow.addView(netSpeed, LinearLayout.LayoutParams(0, -2, 1f))
+        speedRow.addView(TextView(this).apply {
+            text = "Medir"
+            textSize = 13f
+            setTextColor(getColor(R.color.text))
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = touchable(getColor(R.color.panel_light), getColor(R.color.border_strong), 10)
+            isClickable = true
+            setOnClickListener { measureSpeed() }
+        })
+        netCard.addView(speedRow)
+        netDevices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, 0) }
+        netCard.addView(netDevices)
+        list.addView(netCard)
+
         // NEXUS (2026-12-06): los servicios de Jarvis en Docker (voz, Frigate…) con iniciar / reiniciar / detener.
         list.addView(monoLabel("SERVICIOS DE DOCKER", getColor(R.color.muted)).apply { setPadding(dp(2), dp(18), 0, dp(10)) })
         containers = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         list.addView(containers)
+    }
+
+    private lateinit var netInternet: TextView
+    private lateinit var netOutages: TextView
+    private lateinit var netSpeed: TextView
+    private lateinit var netDevices: LinearLayout
+
+    private fun renderNetwork(data: JSONObject) {
+        val online = data.optBoolean("internet", true)
+        netInternet.text = if (online) "●  Internet conectado" else "●  Sin internet"
+        netInternet.setTextColor(getColor(if (online) R.color.accent_light else R.color.error))
+        netOutages.text = data.optString("outages")
+        val speed = data.optString("speed")
+        netSpeed.text = if (speed.isEmpty()) "Velocidad: todavía no se midió." else "Velocidad: $speed"
+        netDevices.removeAllViews()
+        val devices = data.optJSONArray("devices") ?: JSONArray()
+        var online2 = 0
+        for (i in 0 until devices.length()) {
+            val d = devices.getJSONObject(i)
+            if (!d.optBoolean("online") && !d.optBoolean("new")) continue
+            online2++
+            netDevices.addView(TextView(this).apply {
+                text = (if (d.optBoolean("new")) "🆕  " else "•  ") + d.optString("name") + " · " + d.optString("ip")
+                textSize = 13f
+                setTextColor(getColor(if (d.optBoolean("new")) R.color.violet_light else R.color.text))
+                setPadding(0, dp(3), 0, dp(3))
+            })
+        }
+        if (online2 == 0) netDevices.addView(small("Sin aparatos conectados ahora."))
+    }
+
+    private fun loadNetwork() {
+        val client = jarvisApi() ?: return
+        thread(name = "red") {
+            try {
+                val data = client.getJson("/api/network")
+                ui.post { renderNetwork(data) }
+            } catch (e: Exception) {
+                // sin HOME LAB: queda como estaba
+            }
+        }
+    }
+
+    private fun measureSpeed() {
+        val client = jarvisApi() ?: return
+        netSpeed.text = "Velocidad: midiendo… (unos 20 s)"
+        thread(name = "velocidad") {
+            try {
+                val answer = client.postJson("/api/network/speed", timeoutMs = 90000)
+                ui.post { answer.optJSONObject("network")?.let { renderNetwork(it) } }
+            } catch (e: Exception) {
+                ui.post { netSpeed.text = "Velocidad: ${e.message ?: "no se pudo medir."}" }
+            }
+        }
     }
 
     private lateinit var historyLoad: DualChart
@@ -354,6 +432,7 @@ class StatusActivity : JarvisActivity() {
         val client = jarvisApi() ?: return finish()
         val mine = ++generation
         loadHistory()
+        loadNetwork()
         thread(name = "docker") {
             while (mine == generation) {
                 try {
