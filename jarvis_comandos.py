@@ -168,7 +168,9 @@ CATALOGO: tuple[Seccion, ...] = (
        ("Minimiza Discord / Maximiza Spotify", "Achica o agranda la ventana de un programa."),
        ("Agrandá Jarvis / Poné Spotify en grande", "Otra forma de decir «maximiza» (si te entiende «minimiza»)."),
        ("Trae WhatsApp al frente", "Pone esa ventana delante de las demás."),
-       ("Muestra el escritorio", "Minimiza todas las ventanas.")),
+       ("Muestra el escritorio", "Minimiza todas las ventanas."),
+       ("Cerrá los botones de IDM", "Aprieta la X de los botoncitos «▶ X» de Internet Download Manager "
+        "que quedan en la pantalla.")),
     _s("🖥", "Capturas, servicios y procesos",
        ("Sacá una captura (del monitor 2)", "Guarda la imagen en Imágenes\\Jarvis."),
        ("Grabá la pantalla del monitor 1 por 30 segundos", "Graba sin sonido en Videos\\Jarvis."),

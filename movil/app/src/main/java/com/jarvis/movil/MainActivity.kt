@@ -89,7 +89,13 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.menu).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         }
-        findViewById<View>(R.id.screen).setOnClickListener { openScreen() }
+        findViewById<View>(R.id.alerts).setOnClickListener {
+            startActivity(Intent(this, DetectionsActivity::class.java))
+        }
+        findViewById<TextView>(R.id.alerts_badge).background = GradientDrawable().apply {
+            setColor(getColor(R.color.error))
+            cornerRadius = dp(8).toFloat()
+        }
         status.setOnClickListener {
             if (!connected && api() != null) {
                 AlertDialog.Builder(this)
@@ -124,6 +130,7 @@ class MainActivity : Activity() {
         if (client != null) {
             showChat()
             startPolling()
+            refreshUnread(client)
             Updater(this, client).check(manual = false)
             askNotificationPermission()
             JarvisService.start(this)
@@ -195,7 +202,7 @@ class MainActivity : Activity() {
         composer.visibility = View.GONE
         setupError.text = message
         pair.isEnabled = true
-        findViewById<View>(R.id.screen).visibility = View.GONE
+        findViewById<View>(R.id.alerts).visibility = View.GONE
         findViewById<View>(R.id.files).visibility = View.GONE
         findViewById<View>(R.id.help).visibility = View.GONE
         tabs.visibility = View.GONE
@@ -207,14 +214,30 @@ class MainActivity : Activity() {
         setup.visibility = View.GONE
         scroll.visibility = View.VISIBLE
         composer.visibility = View.VISIBLE
-        findViewById<View>(R.id.screen).visibility = View.VISIBLE
+        findViewById<View>(R.id.alerts).visibility = View.VISIBLE
         findViewById<View>(R.id.files).visibility = View.VISIBLE
         findViewById<View>(R.id.help).visibility = View.VISIBLE
         tabs.visibility = View.VISIBLE
     }
 
-    private fun openScreen() {
-        if (api() != null) startActivity(Intent(this, ScreenActivity::class.java))
+    /** Al volver al chat (p. ej. desde las detecciones): el contador actual. */
+    private fun refreshUnread(client: Api) {
+        thread {
+            try {
+                val unread = client.getJson("/api/notifications").optInt("unread")
+                ui.post { showUnread(unread) }
+            } catch (e: Exception) {
+                // Jarvis viejo o sin conexión: el contador llega con el próximo evento
+            }
+        }
+    }
+
+    /** El contador de la campana (lo manda Jarvis con el evento «notifications»). */
+    private fun showUnread(count: Int) {
+        findViewById<TextView>(R.id.alerts_badge).apply {
+            text = if (count > 9) "9+" else count.toString()
+            visibility = if (count > 0) View.VISIBLE else View.GONE
+        }
     }
 
     private fun doPair() {
@@ -328,7 +351,8 @@ class MainActivity : Activity() {
             when (event.optString("type")) {
                 "user" -> addBubble(text, true, ts)
                 "live" -> showLive(text, ts)
-                "assistant" -> {
+                // Las detecciones de las cámaras van a su propia vista (la campana de arriba), no al chat.
+                "assistant" -> if (event.optBoolean("camera")) Unit else {
                     showLive("")
                     val bubble = addBubble(text, false, ts)
                     val photo = event.optString("image")
@@ -336,6 +360,7 @@ class MainActivity : Activity() {
                     if (!initial) speak(text)
                 }
                 "notice" -> addNotice(text)
+                "notifications" -> showUnread(event.optInt("unread"))
                 "state" -> mode = event.optString("mode", "idle")
                 "question" -> addQuestion(event, pending)
                 "resolved" -> questions[event.optString("qid")]?.let {

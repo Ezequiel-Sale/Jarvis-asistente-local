@@ -1340,6 +1340,21 @@ def crear_registro_herramientas(
         record_result=False,
     )
     _registrar_energia(registry)
+    import jarvis_idm
+
+    registry.register(
+        "close_idm_buttons",
+        (
+            "Cierra los botoncitos flotantes «▶ X» de Internet Download Manager que quedan en la pantalla "
+            "(«cerrá los botones de IDM»): aprieta su X."
+        ),
+        {"type": "object", "properties": {}, "additionalProperties": False},
+        lambda: jarvis_idm.cerrar_botones(),
+        risk=ToolRisk.LOW,
+        label="Cerrar los botones de IDM",
+        timeout_seconds=10,
+        verifier=verificadores.get("close_idm_buttons"),
+    )
     registry.register(
         "gesture_scroll",
         (

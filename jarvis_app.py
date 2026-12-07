@@ -265,6 +265,8 @@ class JarvisApp(
             atajo_accion=self._shortcut_from_mobile,
             comandos=self._commands_for_mobile,
             camaras=CamarasMovil(self),
+            notificaciones=(self._bandeja_notificaciones,
+                            lambda: self.events.put(("notifications_read",))),
             historial=self._history_for_mobile,
             red=(self._network_for_mobile,
                  lambda: str(self.tool_registry.execute("internet_speed", {}, confirmed=True, origin="celular"))),
@@ -759,8 +761,7 @@ class JarvisApp(
         except Exception:
             logging.exception("No se pudo preparar la voz a texto en la GPU.")
         try:
-            if not self.tv.en_silencio():  # dormida, no se la toca (ver jarvis_tv.SILENCIO_REPOSO)
-                self.tv.conectar()  # si está vinculada; se reconecta sola si la tele se apaga
+            self.tv.conectar()  # si está vinculada; se reconecta sola si la tele se apaga
         except Exception:
             logging.exception("No se pudo conectar con la tele.")
         try:
@@ -1043,6 +1044,8 @@ class JarvisApp(
                         self._open_commands_help(event[1])
                     elif event[0] == "close_commands_help":
                         self._close_commands_help()
+                    elif event[0] == "notifications_read":
+                        self._bandeja_notificaciones().marcar_leidas()
                     elif event[0] == "camera_alarm":
                         self._on_camera_alarm(event[1], event[2])
                     elif event[0] == "camera_alarm_ready":

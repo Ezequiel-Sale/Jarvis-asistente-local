@@ -287,6 +287,13 @@ class NotificacionesMixin:
         self.__dict__.setdefault("_campanas", []).append(campana)
 
     def _pintar_campanas(self) -> None:
+        movil = self.__dict__.get("mobile")
+        if movil is not None:  # el contador de la app del celular (2026-12-07)
+            try:
+                if movil.activo():
+                    movil.contador_notificaciones(self._bandeja_notificaciones().no_leidas)
+            except Exception:
+                logging.exception("No se pudo mandar el contador de notificaciones al celular.")
         vivas = []
         for campana in self.__dict__.get("_campanas", []):
             try:
@@ -301,6 +308,6 @@ class NotificacionesMixin:
         """Hilo de Tk: el aviso va a la campana (no al chat) y, como antes, al celular."""
         self._bandeja_notificaciones().agregar(texto, alarma=aviso == "alarm", imagen=imagen)
         try:
-            self._notify_mobile("assistant", texto, aviso, imagen)
+            self._notify_mobile("assistant", texto, aviso, imagen, camara=True)
         except Exception:
             logging.exception("No se pudo mandar la notificación al celular.")

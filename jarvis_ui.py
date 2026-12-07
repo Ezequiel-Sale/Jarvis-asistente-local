@@ -1928,7 +1928,8 @@ class JarvisUIMixin:
 
         # --- App del celular (jarvis_mobile) ---------------------------------------
 
-        def _notify_mobile(self, role: str, text: str, aviso: str | None = None, imagen: bytes | None = None) -> None:
+        def _notify_mobile(self, role: str, text: str, aviso: str | None = None, imagen: bytes | None = None,
+                           camara: bool = False) -> None:
             movil = getattr(self, "mobile", None)
             if movil is None or not movil.activo():
                 return
@@ -1936,10 +1937,11 @@ class JarvisUIMixin:
                 import jarvis_markdown
 
                 text = jarvis_markdown.texto_plano(text)
+            extra = {"camara": True} if camara else {}
             if imagen:
-                movil.mensaje(role, text, aviso, imagen=imagen)
+                movil.mensaje(role, text, aviso, imagen=imagen, **extra)
             else:
-                movil.mensaje(role, text, aviso)
+                movil.mensaje(role, text, aviso, **extra)
 
         def _notify_mobile_live(self, text: str | None) -> None:
             """Respuesta en vivo para el celular; ``None`` = se descartó."""

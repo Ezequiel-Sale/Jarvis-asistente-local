@@ -29,6 +29,12 @@ class PhraseTests(unittest.TestCase):
             "pasá a la pestaña de Mercado Libre": {"action": "go", "title": "mercado libre"},
             "¿Qué pestañas tengo abiertas?": {"action": "list"},
             "decime las pestañas": {"action": "list"},
+            "¿Cuántas pestañas tengo abiertas?": {"action": "list"},
+            "cuántas pestañas hay en Brave": {"action": "list"},
+            "Ve a la pestaña número 4.": {"action": "number", "number": 4},
+            "Vea la pestaña número cinco": {"action": "number", "number": 5},
+            "llévame a la pestaña 12": {"action": "number", "number": 12},
+            "entrá en la pestaña número once": {"action": "number", "number": 11},
         }
         for frase, argumentos in casos.items():
             with self.subTest(frase=frase):
@@ -122,7 +128,8 @@ class ActionTests(unittest.TestCase):
 
     def test_shortcuts(self) -> None:
         self.assertEqual(p.pestana("next"), "Pasé a la pestaña siguiente.")
-        self.assertEqual(p.pestana("number", 3), "Fui a la pestaña 3.")
+        with patch.dict("sys.modules", {"uiautomation": MagicMock()}), patch.object(p, "_pestanas_de", return_value=[]):
+            self.assertEqual(p.pestana("number", 3), "Fui a la pestaña 3.")  # sin accesibilidad: Ctrl+3
         p.pestana("reopen")
         teclas = [[vk for _, vk, _, subir in combo if not subir] for combo in self.enviadas]
         self.assertEqual(teclas, [[p.VK_CONTROL, p.VK_TAB], [p.VK_CONTROL, ord("3")],
@@ -159,6 +166,10 @@ class ActionTests(unittest.TestCase):
             self.assertTrue(texto.startswith("Tenés 10 pestañas en Brave: 1) Página 1; 2) Página 2 (la que estás viendo)"))
             p.pestana("number", 10)  # Ctrl+10 no existe: por accesibilidad
             pestanas[9].GetSelectionItemPattern().Select.assert_called_once()
+            # Del 1 al 8 también, sin teclas: el número es el mismo de la lista.
+            self.assertEqual(p.pestana("number", 3), "Fui a la pestaña «Página 3».")
+            pestanas[2].GetSelectionItemPattern().Select.assert_called_once()
+            self.assertEqual(self.enviadas, [])
             with self.assertRaisesRegex(RuntimeError, "10 pestañas"):
                 p.pestana("number", 12)
 

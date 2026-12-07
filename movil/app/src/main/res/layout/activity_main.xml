@@ -81,16 +81,39 @@
             android:tint="@color/accent_light"
             android:visibility="gone" />
 
-        <ImageView
-            android:id="@+id/screen"
+        <!-- Detecciones de las cámaras (2026-12-07; antes, «ver las pantallas», que está en la barra de abajo). -->
+        <FrameLayout
+            android:id="@+id/alerts"
             android:layout_width="44dp"
             android:layout_height="44dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Ver las pantallas de la PC"
-            android:padding="11dp"
-            android:src="@drawable/ic_tab_screen"
-            android:tint="@color/accent_light"
-            android:visibility="gone" />
+            android:contentDescription="Detecciones de las cámaras"
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:padding="11dp"
+                android:src="@drawable/ic_bell"
+                android:tint="@color/accent_light" />
+
+            <TextView
+                android:id="@+id/alerts_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="16dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="5dp"
+                android:layout_marginEnd="3dp"
+                android:gravity="center"
+                android:minWidth="16dp"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:textColor="#FFFFFFFF"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </FrameLayout>
 
         <ImageView
             android:id="@+id/menu"

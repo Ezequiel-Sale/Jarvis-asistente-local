@@ -14,6 +14,7 @@ import jarvis_camaras
 import jarvis_actualizar
 import jarvis_docker
 import jarvis_homelab
+import jarvis_idm
 import jarvis_oraculo
 import jarvis_reiniciar_claude
 import jarvis_pausa_escucha
@@ -460,6 +461,7 @@ class OrdenesMixin:
             or self._file_choice(text)
             or jarvis_buscar_archivos.detectar(text)
             or jarvis_comandos.detectar_ayuda(text)
+            or jarvis_idm.detectar(text)
             or detectar_consulta_fecha_hora(text)
             or jarvis_reminders.detectar_comando(text)
             or detectar_consulta_bateria(text)
@@ -689,6 +691,7 @@ class OrdenesMixin:
                 or self._file_choice(transcript)
                 or jarvis_buscar_archivos.detectar(transcript)
                 or jarvis_comandos.detectar_ayuda(transcript)
+                or jarvis_idm.detectar(transcript)
                 or detectar_consulta_fecha_hora(transcript)
                 or jarvis_reminders.detectar_comando(transcript)
                 or detectar_consulta_bateria(transcript)
@@ -1092,6 +1095,7 @@ class OrdenesMixin:
         "media_sequence": "CONTROLANDO LA REPRODUCCIÓN…",
         "set_app_volume": "AJUSTANDO VOLUMEN DE LA APLICACIÓN…",
         "browser_tab": "CAMBIANDO DE PESTAÑA…",
+        "close_idm_buttons": "CERRANDO LOS BOTONES DE IDM…",
     }
 
     def _execute_volume_action(self, porcentaje: int, command: str) -> None:

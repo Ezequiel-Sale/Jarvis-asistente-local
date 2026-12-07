@@ -34,6 +34,19 @@ TOLERANCIA_VOLUMEN = 1
 ESPERA_VENTANA_BRAVE = 5.0
 
 
+def verificar_botones_idm(_arguments: Mapping[str, object], _result: object, *, listar=None) -> Verificacion:
+    """Después de cerrarlos no queda ningún botón flotante de IDM a la vista."""
+    import jarvis_idm
+
+    try:
+        quedan = (listar or jarvis_idm.listar_botones)()
+    except OSError:
+        return Verificacion(None, "No pude revisar las ventanas de IDM.")
+    if quedan:
+        return Verificacion(False, f"quedan {len(quedan)} botones de IDM a la vista.")
+    return Verificacion(True, "No quedan botones de IDM en la pantalla.")
+
+
 def verificar_barras_de_tareas(
     _arguments: Mapping[str, object],
     _result: object,
@@ -224,6 +237,7 @@ def crear_verificadores(host: VerifierHost) -> dict[str, Verificador]:
         "media_control": verificar_reproduccion,
         "set_app_volume": verificar_volumen_app,
         "fix_display_scaling": verificar_barras_de_tareas,
+        "close_idm_buttons": verificar_botones_idm,
         "windows_setting": verificar_ajuste,
         "startup_apps": verificar_inicio,
     }

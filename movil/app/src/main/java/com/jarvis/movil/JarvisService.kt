@@ -218,7 +218,8 @@ class JarvisService : Service() {
             "assistant" -> {
                 val alert = event.optString("alert")
                 if (!visible) {
-                    if (alert.isNotEmpty()) notifyAlert(text, alert == "alarm", photo(client, event))
+                    if (alert.isNotEmpty()) notifyAlert(text, alert == "alarm", photo(client, event),
+                                                        event.optBoolean("camera"))
                     else notifyReply(text)
                     val fromHeadset = SystemClock.elapsedRealtime() - headsetAt < HEADSET_WINDOW_MS
                     if (prefs.getBoolean("leer", false) || fromHeadset) Speaker.say(this, client, text)
@@ -290,7 +291,7 @@ class JarvisService : Service() {
         }
     }
 
-    private fun notifyAlert(text: String, alarm: Boolean, picture: Bitmap? = null) {
+    private fun notifyAlert(text: String, alarm: Boolean, picture: Bitmap? = null, camera: Boolean = false) {
         manager.notify(nextAlertId++, Notification.Builder(this, CHANNEL_ALERTS)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(if (alarm) "⏰ Jarvis" else if (picture != null) "Jarvis: cámaras" else "Jarvis: aviso del equipo")
@@ -299,10 +300,19 @@ class JarvisService : Service() {
                       else Notification.BigTextStyle().bigText(text))
             .apply { if (picture != null) setLargeIcon(picture) }
             .setCategory(if (alarm) Notification.CATEGORY_REMINDER else Notification.CATEGORY_STATUS)
-            .setContentIntent(openApp())
+            .setContentIntent(if (camera) openDetections() else openApp())
             .setAutoCancel(true)
             .build())
     }
+
+    /** Las detecciones de las cámaras (con el chat debajo: «atrás» vuelve al chat). */
+    private fun openDetections(): PendingIntent = PendingIntent.getActivities(
+        this, 1, arrayOf(
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            Intent(this, DetectionsActivity::class.java),
+        ),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
     private fun notifyQuestion(event: JSONObject) {
         val qid = event.optString("qid")

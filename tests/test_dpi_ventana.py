@@ -19,6 +19,13 @@ class DpiTests(unittest.TestCase):
         self.root.tk.call("tk", "scaling", 96 / 72)
         with patch("jarvis_core.obtener_preferencia", return_value=None):
             self.vista = _Vista(self.root, crear_registro_herramientas(Mock()))
+        # 2026-12-06: el vigilante del DPI (``_vigilar_dpi``, a los 1,5 s) se disparaba dentro de un
+        # ``update()`` y devolvía la ventana al DPI real del monitor justo después del ``_aplicar_dpi`` del
+        # test (fallaba si armar la vista tardaba más de 1,5 s). Los tests eligen el DPI ellos mismos.
+        for pendiente in self.root.tk.splitlist(self.root.tk.call("after", "info")):
+            guion = self.root.tk.splitlist(self.root.tk.call("after", "info", pendiente))[0]
+            if "_vigilar_dpi" in str(guion):
+                self.root.after_cancel(pendiente)
 
     def test_fonts_and_sidebar_follow_the_monitor_dpi(self) -> None:
         self.root.update()

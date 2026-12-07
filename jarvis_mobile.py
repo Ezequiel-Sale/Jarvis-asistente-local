@@ -23,6 +23,10 @@ API (JSON, ``Authorization: Bearer <token>`` salvo /api/pair):
 - ``POST /api/cancel``
 - ``GET  /api/question/<qid>/image`` → JPEG de la captura de una confirmación
 - ``GET  /api/image/<id>`` → JPEG de un aviso con foto (evento ``assistant`` con ``image``)
+- ``GET  /api/notifications`` → {unread, items: [{id, ts, text, alarm, read, image}]} (la campana de la PC: las
+  detecciones de las cámaras; 2026-12-07); ``GET /api/notifications/image?id=N`` → JPEG;
+  ``POST /api/notifications/read`` → las marca leídas (en la PC también). El evento ``notifications``
+  ({unread}) avisa del contador; los avisos de la campana llegan como ``assistant`` con ``camera: true``
 - ``GET  /api/network`` → {internet, outages, speed, devices: [{name, ip, online, new}]};
   ``POST /api/network/speed`` → {ok, text, network} (tarda ~20 s)
 - ``GET  /api/history?range=1h|6h|24h|7d|30d`` → {range, points: [{t, cpuLoad, gpuLoad, ram, cpu, gpu, …}]}
@@ -349,6 +353,7 @@ class ServidorMovil:
         docker: tuple[Callable[[], list], Callable[[str, str], str]] | None = None,
         historial: Callable[[str], list] | None = None,
         red: tuple[Callable[[], dict], Callable[[], str]] | None = None,
+        notificaciones: tuple[Callable[[], object], Callable[[], None]] | None = None,
     ) -> None:
         self.eventos_app = eventos_app  # cola de la app: todo lo que toca Tk pasa por ahí
         self.vinculacion = vinculacion
@@ -401,18 +406,23 @@ class ServidorMovil:
         # NEXUS (2026-12-06): (lista de contenedores como dicts, acción(nombre, start|stop|restart) → texto).
         self.docker = docker
         self.historial = historial
+        # Campana (2026-12-07): (la ``jarvis_notificaciones.Bandeja``, marcarlas leídas en el hilo de Tk).
+        self.notificaciones = notificaciones
         self.red = red  # HOME LAB (2026-12-06): (estado de la red, medir la velocidad → texto)  # NEXUS (2026-12-06): rango ("1h"…"30d") → puntos del historial del equipo
 
     # --- Lo que publica la app (hilo de Tk) -------------------------------------
 
-    def mensaje(self, rol: str, texto: str, aviso: str | None = None, imagen: bytes | None = None) -> None:
+    def mensaje(self, rol: str, texto: str, aviso: str | None = None, imagen: bytes | None = None,
+                camara: bool = False) -> None:
         """``aviso`` ("alarm" o "info"): no responde a una orden (recordatorio, alerta). ``imagen``: JPEG que
         la app pide con ``GET /api/image/<id>`` (la foto de una cámara; se guardan las últimas ``FOTOS``)."""
         if rol == "user":
             self.registro.publicar("user", text=texto)
             return
         self._vivo_abierto = False
-        extra = {"alert": aviso} if aviso else {}
+        extra: dict = {"alert": aviso} if aviso else {}
+        if camara:
+            extra["camera"] = True  # va a la vista de detecciones de la app, no al chat
         if imagen:
             self._foto_numero += 1
             clave = f"f{self._foto_numero}"
@@ -421,6 +431,10 @@ class ServidorMovil:
                 self._fotos.pop(next(iter(self._fotos)))
             extra["image"] = clave
         self.registro.publicar("assistant", reemplaza=("live",), text=texto, **extra)
+
+    def contador_notificaciones(self, no_leidas: int) -> None:
+        """El número de la campana para el celular (solo queda el último)."""
+        self.registro.publicar("notifications", reemplaza=("notifications",), unread=int(no_leidas))
 
     def en_vivo(self, texto: str, *, reloj: Callable[[], float] = time.monotonic) -> bool:
         """Respuesta que se está escribiendo (texto completo hasta ahora).
@@ -722,6 +736,27 @@ class ServidorMovil:
         except Exception:
             logging.exception("Error al atender una petición del celular.")
             return 500, "application/json", b'{"error": "Error interno de Jarvis."}'
+
+    def _notificaciones(self, metodo: str, ruta: str, consulta: dict) -> tuple:
+        """``/api/notifications…``: las detecciones de la campana, para su vista en la app."""
+        if self.notificaciones is None:
+            raise _Error(501, "Las notificaciones no están disponibles.")
+        bandeja, marcar_leidas = self.notificaciones
+        lista = bandeja().lista()
+        if metodo == "GET" and ruta == "/api/notifications":
+            return self._json({"unread": sum(1 for n in lista if not n.leida), "items": [
+                {"id": n.id, "ts": int(n.momento), "text": n.texto, "alarm": n.alarma, "read": n.leida,
+                 "image": n.imagen is not None} for n in lista]})
+        if metodo == "GET" and ruta == "/api/notifications/image":
+            valor = (consulta.get("id") or [""])[0]
+            foto = next((n.imagen for n in lista if valor.isdigit() and n.id == int(valor)), None)
+            if foto is None:
+                raise _Error(404, "Esa foto ya no está en la PC.")
+            return 200, "image/jpeg", foto
+        if metodo == "POST" and ruta == "/api/notifications/read":
+            marcar_leidas()
+            return self._json({"ok": True})
+        raise _Error(404, "No existe.")
 
     def _camaras(self, metodo: str, ruta: str, consulta: dict, cuerpo: bytes, cabeceras=None) -> tuple:
         """``/api/cameras…``: la pestaña Cámaras de la app (el video sale de Frigate, no de las cámaras)."""
@@ -1045,6 +1080,8 @@ class ServidorMovil:
                 raise _Error(503, str(error) or "Docker no respondió.") from error
         if ruta.startswith("/api/cameras"):
             return self._camaras(metodo, ruta, consulta, cuerpo, cabeceras)
+        if ruta.startswith("/api/notifications"):
+            return self._notificaciones(metodo, ruta, consulta)
         if metodo == "GET" and ruta == "/api/commands":
             if self.comandos is None:
                 raise _Error(501, "La guía de comandos no está disponible.")

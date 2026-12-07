@@ -44,6 +44,10 @@ class BandejaTests(unittest.TestCase):
         otra = N.Bandeja(self.archivo)
         self.assertEqual([(n.texto, n.alarma, n.leida) for n in otra.lista()][0],
                          ("La cámara del salón dejó de responder.", True, True))
+        # La foto sobrevive a reiniciar Jarvis (va en notificaciones_fotos/<id>.jpg).
+        self.assertEqual([n.imagen for n in otra.lista()], [None, b"jpeg"])
+        otra.borrar_todas()
+        self.assertEqual(list((self.archivo.parent / N.CARPETA_FOTOS).glob("*.jpg")), [])
         self.assertEqual(otra.agregar("x").id, 3)
 
     def test_maximo_fotos_en_memoria_y_borrar(self):
@@ -56,6 +60,12 @@ class BandejaTests(unittest.TestCase):
         self.assertIsNotNone(lista[0].imagen)
         bandeja.borrar_todas()
         self.assertEqual((bandeja.lista(), bandeja.no_leidas), ([], 0))
+
+    def test_solo_quedan_en_disco_las_ultimas_fotos(self):
+        bandeja = N.Bandeja(self.archivo)
+        for i in range(N.FOTOS_EN_MEMORIA + 3):
+            bandeja.agregar(f"aviso {i}", imagen=b"j")
+        self.assertEqual(len(list((self.archivo.parent / N.CARPETA_FOTOS).glob("*.jpg"))), N.FOTOS_EN_MEMORIA)
 
     def test_archivo_roto(self):
         self.archivo.write_text("{roto", encoding="utf-8")
@@ -175,13 +185,53 @@ class AvisosTests(unittest.TestCase):
         host._bandeja_notificaciones.return_value = bandeja
         NotificacionesMixin._a_la_campana(host, "Cámara caída.", "alarm", None)
         self.assertTrue(bandeja.lista()[0].alarma)
-        host._notify_mobile.assert_called_once_with("assistant", "Cámara caída.", "alarm", None)
+        host._notify_mobile.assert_called_once_with("assistant", "Cámara caída.", "alarm", None, camara=True)
 
     def test_otros_avisos_siguen_en_el_chat(self):
         host, JarvisApp = self._host()
         JarvisApp._announce(host, "Disco casi lleno.")
         host._add_message.assert_called_once()
         host._a_la_campana.assert_not_called()
+
+
+class CelularTests(unittest.TestCase):
+    """La vista de detecciones de la app: /api/notifications… y el evento del contador (2026-12-07)."""
+
+    def setUp(self):
+        import queue
+
+        import jarvis_mobile as m
+        from test_movil import _pedir, _vincular
+
+        self.bandeja = N.Bandeja(None)
+        self.leidas = Mock(side_effect=self.bandeja.marcar_leidas)
+        guardado = {}
+        self.servidor = m.ServidorMovil(queue.Queue(), m.Vinculacion(guardado.get, guardado.__setitem__),
+                                        notificaciones=(lambda: self.bandeja, self.leidas))
+        token = _vincular(self.servidor)
+        self.pedir = lambda metodo, ruta, cuerpo=None, token=token: _pedir(self.servidor, metodo, ruta, cuerpo, token)
+
+    def test_lista_foto_y_leidas(self):
+        self.bandeja.agregar("Detecté una persona en la cámara del frente.", imagen=b"JPEG")
+        self.bandeja.agregar("La cámara del salón dejó de responder.", alarma=True)
+        estado, datos = self.pedir("GET", "/api/notifications")
+        self.assertEqual((estado, datos["unread"]), (200, 2))
+        self.assertEqual([(i["id"], i["alarm"], i["image"]) for i in datos["items"]], [(2, True, False), (1, False, True)])
+        self.assertEqual(self.pedir("GET", "/api/notifications/image?id=1"), (200, b"JPEG"))
+        self.assertEqual(self.pedir("GET", "/api/notifications/image?id=2")[0], 404)
+        self.assertEqual(self.pedir("POST", "/api/notifications/read", {})[0], 200)
+        self.leidas.assert_called_once()
+        self.assertEqual(self.pedir("GET", "/api/notifications")[1]["unread"], 0)
+        self.assertEqual(self.pedir("GET", "/api/notifications", token=None)[0], 401)
+
+    def test_avisos_de_camara_y_contador(self):
+        self.servidor.mensaje("assistant", "Detecté una persona.", "info", camara=True)
+        self.servidor.mensaje("assistant", "Hola.")
+        self.servidor.contador_notificaciones(3)
+        self.servidor.contador_notificaciones(4)
+        eventos = self.servidor.registro.desde(-1)
+        self.assertEqual([e.get("camera") for e in eventos if e["type"] == "assistant"], [True, None])
+        self.assertEqual([e["unread"] for e in eventos if e["type"] == "notifications"], [4])  # solo el último
 
 
 if __name__ == "__main__":

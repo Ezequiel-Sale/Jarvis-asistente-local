@@ -119,9 +119,9 @@ def pestana(action: str, number: int | None = None, title: str = "", monitor: in
         return {"next": "Pasé a la pestaña siguiente.", "previous": "Volví a la pestaña anterior.",
                 "last": "Fui a la última pestaña.", "close": "Cerré la pestaña.",
                 "reopen": "Volví a abrir la última pestaña que cerraste."}[action]
-    if action == "number" and number is not None and 1 <= number <= 8:
-        _enviar(_teclas(VK_CONTROL, ord(str(number))))
-        return f"Fui a la pestaña {number}."
+    # Por número, también por accesibilidad (2026-12-07): con Ctrl+N, si Brave no llegaba a tener el foco, las
+    # teclas iban a otra ventana y «andá a la pestaña 3» decía que sí sin cambiar nada. Así, además, el número
+    # es el mismo que el de «¿cuántas pestañas tengo?». Ctrl+N queda si no se pueden leer las pestañas.
     import ctypes
 
     import uiautomation as auto
@@ -129,6 +129,9 @@ def pestana(action: str, number: int | None = None, title: str = "", monitor: in
     ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
     with auto.UIAutomationInitializerInThread():
         pestanas = _pestanas_de(ventana.hwnd, auto)
+        if not pestanas and action == "number" and number is not None and 1 <= number <= 8:
+            _enviar(_teclas(VK_CONTROL, ord(str(number))))
+            return f"Fui a la pestaña {number}."
         if not pestanas:
             raise RuntimeError("No pude leer las pestañas de Brave.")
         titulos = [titulo_limpio(p.Name) for p in pestanas]
@@ -269,18 +272,21 @@ _P = r"(?:pestana|tab)"
 _ORDINALES = {"primera": 1, "segunda": 2, "tercera": 3, "cuarta": 4, "quinta": 5, "sexta": 6, "septima": 7,
               "octava": 8, "novena": 9, "decima": 10}
 _NUMEROS = {"una": 1, "uno": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6, "siete": 7, "ocho": 8,
-            "nueve": 9, "diez": 10}
+            "nueve": 9, "diez": 10, "once": 11, "doce": 12, "trece": 13, "catorce": 14, "quince": 15}
 # «vea / vean»: así transcribe la voz «ve a» (2026-11-24, iba a la IA).
-_IR = r"(?:(?:anda|ve|vea|vean|vamos|ir|pasa|pasate|cambia|cambiate|salta|volve|vuelve|abre|abri|mostrame|muestrame|trae|traeme)\s+)?(?:a\s+)?"
+_IR = (r"(?:(?:anda|ve|vea|vean|vamos|ir|pasa|pasate|cambia|cambiate|salta|volve|vuelve|abre|abri|mostrame|muestrame|"
+       r"trae|traeme|llevame|lleva|selecciona|elegi|elige|entra|entrar|anda\s+a|vete)\s+)?(?:a\s+|en\s+)?")
 _SIGUIENTE = re.compile(rf"^{_IR}(?:la\s+)?(?:siguiente|proxima|otra)\s+{_P}$|^{_IR}(?:la\s+)?{_P}\s+(?:siguiente|de\s+la\s+derecha)$")
 _ANTERIOR = re.compile(rf"^{_IR}(?:la\s+)?{_P}\s+(?:anterior|de\s+la\s+izquierda)$|^{_IR}(?:la\s+)?anterior\s+{_P}$")
 _ORDINAL = re.compile(rf"^{_IR}(?:la\s+)?(?P<ord>" + "|".join(_ORDINALES) + rf"|ultima)\s+{_P}$")
-_NUMERO = re.compile(rf"^{_IR}(?:la\s+)?{_P}\s+(?:numero\s+)?(?P<n>\d{{1,2}}|" + "|".join(_NUMEROS) + r")$")
+_NUMERO = re.compile(rf"^{_IR}(?:la\s+)?{_P}\s+(?:numero\s+|nro\s+|n\s+)?(?P<n>\d{{1,2}}|" + "|".join(_NUMEROS) + r")$")
 _CERRAR = re.compile(rf"^(?:cierra|cerra)\s+(?:la|esta|esa)\s+{_P}(?:\s+(?:de|del)\s+(?P<titulo>.+))?$")
 _REABRIR = re.compile(rf"^(?:(?:reabre|reabri|recupera|recuperame|volve\s+a\s+abrir|vuelve\s+a\s+abrir|abre\s+de\s+nuevo)"
                       rf"\s+la\s+(?:ultima\s+)?{_P}(?:\s+que\s+cerre)?|deshace\s+(?:el\s+)?cerrar\s+{_P})$")
 _POR_NOMBRE = re.compile(rf"^{_IR}(?:la\s+)?{_P}\s+(?:de|del)\s+(?P<titulo>.+)$")
-_LISTA = re.compile(rf"^(?:que|cuales)\s+{_P}s\s+(?:tengo|hay)(?:\s+abiertas)?(?:\s+en\s+brave)?$"
+# «¿Cuántas pestañas tengo abiertas?» (2026-12-07, iba a la IA): la lista numerada, para después «pestaña N».
+_LISTA = re.compile(rf"^(?:que|cuales|cuantas)\s+{_P}s\s+(?:tengo|hay|tenes|estan)(?:\s+abiertas)?(?:\s+en\s+brave)?$"
+                    rf"|^(?:cuantas|que)\s+{_P}s\s+(?:abiertas\s+)?(?:tengo|hay)(?:\s+abiertas)?$"
                     rf"|^(?:deci|decime|dime|lista|listame|nombra|nombrame)\s+(?:las\s+|mis\s+)?{_P}s(?:\s+abiertas)?$")
 # «la pestaña de Ajustes» es una sección de Jarvis (``detectar_navegacion`` va antes); estas tampoco.
 _NO_TITULO = {"atras", "adelante", "jarvis", "rutinas"}

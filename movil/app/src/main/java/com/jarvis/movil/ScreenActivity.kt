@@ -904,7 +904,8 @@ class ScreenActivity : Activity() {
                         val event = events.getJSONObject(i)
                         val text = event.optString("text")
                         when (event.optString("type")) {
-                            "live", "assistant", "notice" -> if (text.isNotEmpty()) showReply(text)
+                            "live", "assistant", "notice" ->
+                                if (text.isNotEmpty() && !event.optBoolean("camera")) showReply(text)
                             "question" -> if (event.optString("qid") == pending) ask(event)
                             "control" -> setTouchpad(event.optBoolean("active"))
                             "resolved" -> if (event.optString("qid") == questionId) {
