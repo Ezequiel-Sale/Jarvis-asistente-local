@@ -72,7 +72,7 @@ class CamarasMovil:
         salida = []
         for evento in reversed(jarvis_frigate.eventos_entre(desde.timestamp(), hasta.timestamp(), list(nombres))):
             etiqueta = jarvis_frigate.ETIQUETAS.get(evento.get("label", ""))
-            if etiqueta is None or evento.get("false_positive"):
+            if etiqueta is None or evento.get("false_positive") or jarvis_frigate.es_falsa_alarma(evento):
                 continue
             salida.append({
                 "id": evento["id"], "camera": evento["camera"],
@@ -88,6 +88,10 @@ class CamarasMovil:
 
     def clip(self, evento: str) -> bytes:
         return jarvis_frigate.clip_para_celular(evento)  # achicado: el original no lo reproducen muchos celulares
+
+    def ruta_clip(self, evento: str):
+        """El archivo del clip achicado (el servidor lo manda por partes: streaming y descarga)."""
+        return jarvis_frigate.ruta_clip_celular(evento)
 
     def vivo(self, ident: str, hd: bool = False):
         """La respuesta abierta del MJPEG de Frigate: el secundario (~13–16 cuadros por segundo) o, con ``hd``
@@ -314,15 +318,15 @@ class CamarasMixin:
 
     def _avisar_camara(self, texto: str, foto: bytes | None) -> None:
         """Hilo de Tk. Jugando con silencio, igual llega al celular con la foto (sin voz en la PC)."""
-        self._announce(texto, imagen=foto, movil_jugando=True)
+        self._announce(texto, imagen=foto, movil_jugando=True, campana=True)
 
     def _on_camera_status(self, camara: dict, responde: bool) -> None:
         nombre = jarvis_camaras.como_se_llama(camara)
         if responde:
-            self._announce(f"{nombre[0].upper()}{nombre[1:]} volvió a funcionar.")
+            self._announce(f"{nombre[0].upper()}{nombre[1:]} volvió a funcionar.", campana=True)
         else:
             self._announce(f"{nombre[0].upper()}{nombre[1:]} dejó de responder hace unos minutos: puede estar "
-                           "sin luz o sin wifi.", alarm=True)
+                           "sin luz o sin wifi.", alarm=True, campana=True)
 
     def _tool_camera_events(self, period: str = "today", hours: int | None = None, camera: str | None = None) -> str:
         """«¿Qué pasó ayer en el frente?»: los eventos de Frigate del período, con su descripción."""
@@ -372,7 +376,7 @@ class CamarasMixin:
     def _on_camera_stuck(self, camara: dict, ultima) -> None:
         nombre = jarvis_camaras.como_se_llama(camara)
         self._announce(f"{nombre[0].upper()}{nombre[1:]} no detecta nada desde las {ultima:%H:%M}, más de lo normal: "
-                       "puede estar trabada. Desenchufala unos segundos y volvela a enchufar.")
+                       "puede estar trabada. Desenchufala unos segundos y volvela a enchufar.", campana=True)
 
     def _cerrar_camaras(self) -> None:
         alarmas = self.__dict__.get("_alarmas_camaras")

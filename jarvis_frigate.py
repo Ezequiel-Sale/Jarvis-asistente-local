@@ -19,6 +19,7 @@ import logging
 import re
 import shutil
 import subprocess
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -50,6 +51,26 @@ PROMPT_DESCRIPCION = (
     "la otra) y muestra un {label} detectado. Describí en una sola oración, en español rioplatense, qué está "
     "haciendo y por dónde va, sin inventar lo que no se ve. No describas la casa ni la calidad de la imagen."
 )
+# Detección (2026-12-07, pedido del usuario: «la descripción dice que camina una persona y en el clip no se ve
+# nada»). Medido en el salón: decenas de «personas» de noche en el mismo punto del pasillo, un caño junto a la
+# pared que con la luz infrarroja «se mueve»: un cuadro de 3 % × 6 % de la imagen (0,18 % del área) con 70–85 %.
+# Una persona real, aun al fondo del pasillo, ocupa bastante más. ``min_area`` en fracción de la imagen.
+FILTROS = {"person": {"min_area": 0.003, "threshold": 0.72}}
+# Las descripciones, con la etiqueta en español (antes salía «el person camina…») y con permiso para decir
+# que no hay nada: el modelo de visión, si no ve lo que dice el detector, inventaba a alguien caminando.
+NOMBRES_DESCRIPCION = {"person": ("una persona", "ninguna persona"), "car": ("un auto", "ningún auto"),
+                       "dog": ("un perro", "ningún perro"), "cat": ("un gato", "ningún gato")}
+FALSA_ALARMA = "Falsa alarma"
+
+
+def prompt_de(objeto: str) -> str:
+    que, ninguno = NOMBRES_DESCRIPCION[objeto]
+    return (f"Sos el sistema de vigilancia de una casa. Las imágenes son de la cámara «{{camera}}» y muestran algo "
+            f"que el detector marcó como {que}. Si en las imágenes no se ve claramente {que}, respondé solo: "
+            f"«{FALSA_ALARMA}: no se ve {ninguno}.» Si se ve, describí en una sola oración, en español "
+            f"rioplatense, qué está haciendo y por dónde va, sin inventar lo que no se ve. No describas la casa "
+            f"ni la calidad de la imagen.")
+
 SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -102,7 +123,11 @@ def generar_config(camaras: list[dict]) -> str:
             "labelmap_path": "/openvino-model/coco_91cl_bkgr.txt",
         },
         "objects": {"track": list(OBJETOS),
-                    "genai": {"enabled": True, "use_snapshot": True, "prompt": PROMPT_DESCRIPCION,
+                    "filters": {objeto: dict(valores) for objeto, valores in FILTROS.items()},
+                    # Sin la foto entera: las miniaturas recortadas del objeto (en la foto entera, un cuadro
+                    # chico se perdía y el modelo describía otra cosa).
+                    "genai": {"enabled": True, "use_snapshot": False, "prompt": PROMPT_DESCRIPCION,
+                              "object_prompts": {objeto: prompt_de(objeto) for objeto in OBJETOS},
                               "objects": list(OBJETOS)}},
         "genai": {"jarvis": {"provider": "ollama", "base_url": OLLAMA_DESDE_DOCKER, "model": MODELO_VISION,
                              "roles": ["descriptions"]}},
@@ -268,17 +293,48 @@ MAX_CLIPS = 40
 _ID_EVENTO = re.compile(r"[A-Za-z0-9._-]{4,80}")
 
 
+SIN_GRABACION = ("Esa detección no tiene video: Frigate no estaba grabando en ese momento "
+                 "(por ejemplo, porque la cámara cortó la transmisión).")
+_LOCKS_CLIPS: dict[str, threading.Lock] = {}
+_LOCK_CLIPS = threading.Lock()
+
+
 def clip_para_celular(evento_id: str, carpeta: Path | None = None) -> bytes:
+    return ruta_clip_celular(evento_id, carpeta).read_bytes()
+
+
+def ruta_clip_celular(evento_id: str, carpeta: Path | None = None) -> Path:
+    """El clip achicado para el celular, preparado una vez y guardado (streaming 2026-12-07: el servidor del
+    celular lo manda por partes, con ``Range``). Dos pedidos del mismo clip a la vez esperan al primero."""
     carpeta = carpeta or CARPETA_CLIPS
     if not _ID_EVENTO.fullmatch(evento_id):
         raise ValueError("Evento no válido.")
     destino = carpeta / f"{evento_id}.mp4"
-    if destino.is_file() and destino.stat().st_size > 0:
-        return destino.read_bytes()
+    with _LOCK_CLIPS:
+        candado = _LOCKS_CLIPS.setdefault(evento_id, threading.Lock())
+    with candado:
+        if destino.is_file() and destino.stat().st_size > 0:
+            return destino
+        datos = _transcodificar(evento_id)
+        carpeta.mkdir(parents=True, exist_ok=True)
+        temporal = destino.with_suffix(".part")
+        temporal.write_bytes(datos)
+        temporal.replace(destino)
+    with _LOCK_CLIPS:
+        _LOCKS_CLIPS.pop(evento_id, None)
+    viejos = sorted(carpeta.glob("*.mp4"), key=lambda p: p.stat().st_mtime)
+    for viejo in viejos[:-MAX_CLIPS]:
+        viejo.unlink(missing_ok=True)
+    return destino
+
+
+def _transcodificar(evento_id: str) -> bytes:
     temporal = f"/tmp/jarvis-clip-{evento_id}"
     script = (
         f"set -e; FF=$(ls -d /usr/lib/ffmpeg/*/bin | tail -1); "
-        f"curl -sf http://127.0.0.1:5000/api/events/{evento_id}/clip.mp4 -o {temporal}.in.mp4; "
+        f"codigo=$(curl -s -o {temporal}.in.mp4 -w '%{{http_code}}' "
+        f"http://127.0.0.1:5000/api/events/{evento_id}/clip.mp4); "
+        f"if [ \"$codigo\" != 200 ]; then rm -f {temporal}.in.mp4; echo \"HTTP $codigo\" >&2; exit 3; fi; "
         f"$FF/ffmpeg -y -v error -i {temporal}.in.mp4 -vf scale=720:-2 -c:v libx264 -preset veryfast "
         f"-profile:v main -pix_fmt yuv420p -crf 26 -c:a aac -b:a 64k -movflags +faststart {temporal}.mp4; "
         f"cat {temporal}.mp4; rm -f {temporal}.in.mp4 {temporal}.mp4"
@@ -288,14 +344,11 @@ def clip_para_celular(evento_id: str, carpeta: Path | None = None) -> bytes:
         raise FileNotFoundError("No encuentro Docker.")
     resultado = subprocess.run([docker, "exec", CONTENEDOR, "sh", "-c", script], capture_output=True,
                                timeout=120, creationflags=SIN_VENTANA, check=False)
+    error = resultado.stderr.decode("utf-8", "replace").strip()[-200:]
+    if resultado.returncode == 3 and ("HTTP 400" in error or "HTTP 404" in error):
+        raise LookupError(SIN_GRABACION)
     if resultado.returncode != 0 or not resultado.stdout:
-        error = resultado.stderr.decode("utf-8", "replace").strip()[-200:]
         raise RuntimeError(f"No pude preparar el clip: {error or 'sin salida'}")
-    carpeta.mkdir(parents=True, exist_ok=True)
-    destino.write_bytes(resultado.stdout)
-    viejos = sorted(carpeta.glob("*.mp4"), key=lambda p: p.stat().st_mtime)
-    for viejo in viejos[:-MAX_CLIPS]:
-        viejo.unlink(missing_ok=True)
     return resultado.stdout
 
 
@@ -431,18 +484,32 @@ def descripcion(evento: dict) -> str:
     return " ".join(str(datos.get("description") or evento.get("description") or "").split())
 
 
+def es_falsa_alarma(evento: dict) -> bool:
+    """El modelo de visión no vio lo que marcó el detector («Falsa alarma: no se ve ninguna persona.»)."""
+    return descripcion(evento).lstrip("«\"' ").lower().startswith(FALSA_ALARMA.lower())
+
+
+def utiles(eventos: list[dict]) -> list[dict]:
+    """Los eventos que valen para el usuario: etiqueta conocida, sin falsos positivos ni falsas alarmas."""
+    return [e for e in eventos if e.get("label") in ETIQUETAS and not e.get("false_positive")
+            and not es_falsa_alarma(e)]
+
+
 def resumir(eventos: list[dict], nombres: dict[str, str], periodo_texto: str) -> str:
     """Texto para el usuario: primero una oración con lo principal (Jarvis la dice en voz alta), después
     el detalle con hora y la descripción de cada evento. ``nombres``: cámara de Frigate → «la cámara del frente»."""
     import datetime as dt
 
-    utiles = [e for e in eventos if e.get("label") in ETIQUETAS and not e.get("false_positive")]
-    if not utiles:
+    descartadas = sum(1 for e in eventos if e.get("label") in ETIQUETAS and es_falsa_alarma(e))
+    nota = (f" (descarté {descartadas} falsa{'s' if descartadas != 1 else ''} alarma{'s' if descartadas != 1 else ''}: "
+            "la detección no mostraba a nadie)") if descartadas else ""
+    utiles_ = utiles(eventos)
+    if not utiles_:
         donde = " y ".join(sorted(set(nombres.values()))) or "las cámaras"
-        return f"No hubo detecciones {periodo_texto} en {donde}."
+        return f"No hubo detecciones {periodo_texto} en {donde}{nota}."
     partes = []
-    for camara in sorted({e["camera"] for e in utiles}):
-        de_esta = [e for e in utiles if e["camera"] == camara]
+    for camara in sorted({e["camera"] for e in utiles_}):
+        de_esta = [e for e in utiles_ if e["camera"] == camara]
         conteo = []
         for clave, etiqueta in ETIQUETAS.items():
             n = sum(1 for e in de_esta if e.get("label") == clave)
@@ -453,12 +520,12 @@ def resumir(eventos: list[dict], nombres: dict[str, str], periodo_texto: str) ->
         rango_horas = (f" (a las {hora(de_esta[0])})" if len(de_esta) == 1
                        else f" (entre las {hora(de_esta[0])} y las {hora(de_esta[-1])})")
         partes.append(f"en {nombres.get(camara, camara)} detecté {' y '.join(conteo)}{rango_horas}")
-    texto = f"{periodo_texto[:1].upper()}{periodo_texto[1:]}, " + "; ".join(partes) + "."
+    texto = f"{periodo_texto[:1].upper()}{periodo_texto[1:]}, " + "; ".join(partes) + nota + "."
     detalle = []
-    for evento in utiles[-MAX_DETALLE:]:
+    for evento in utiles_[-MAX_DETALLE:]:
         momento = dt.datetime.fromtimestamp(evento["start_time"]).strftime("%H:%M")
         que = descripcion(evento) or ETIQUETAS[evento["label"]].capitalize() + " (sin descripción todavía)."
         detalle.append(f"- {momento}, {nombres.get(evento['camera'], evento['camera'])}: {que}")
-    if len(utiles) > MAX_DETALLE:
+    if len(utiles_) > MAX_DETALLE:
         detalle.insert(0, f"Las últimas {MAX_DETALLE}:")
     return texto + "\n\n" + "\n".join(detalle)

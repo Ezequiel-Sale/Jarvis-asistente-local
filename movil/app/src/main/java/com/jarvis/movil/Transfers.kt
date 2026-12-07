@@ -95,6 +95,38 @@ object Transfers {
         return null
     }
 
+    /**
+     * Guarda un video de la PC en «Películas/Jarvis» (aparece en la galería). En Android 8–9 queda en la
+     * carpeta de la app y devuelve null.
+     */
+    fun saveVideo(context: Context, api: Api, query: String, name: String,
+                  progress: (Long, Long) -> Unit = { _, _ -> }): Uri? {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, name)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Jarvis")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("No pude crear el video en Películas.")
+            try {
+                resolver.openOutputStream(uri)!!.use { api.download(query, it, progress) }
+                values.clear()
+                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                return uri
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+        }
+        val folder = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "Jarvis").apply { mkdirs() }
+        File(folder, name).outputStream().use { api.download(query, it, progress) }
+        return null
+    }
+
     fun openIntent(context: Context, uri: Uri): Intent =
         Intent(Intent.ACTION_VIEW).setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

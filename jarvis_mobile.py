@@ -30,7 +30,8 @@ API (JSON, ``Authorization: Bearer <token>`` salvo /api/pair):
   ``POST /api/docker`` {name, action: start|stop|restart} → {ok, text, containers}
 - ``GET  /api/cameras`` → {frigate, cameras: [{id, name}]}; ``GET /api/cameras/frame?id=frente&hd=0|1`` → JPEG;
   ``GET /api/cameras/events?period=today`` → {events: [...]}; ``GET /api/cameras/event/snapshot?id=`` → JPEG;
-  ``GET /api/cameras/event/clip?id=`` → MP4 (achicado para el celular); ``GET /api/cameras/live?id=&hd=0|1`` → MJPEG
+  ``GET /api/cameras/event/clip?id=[&download=1]`` → MP4 achicado para el celular, por partes con ``Range``
+  (streaming; 2026-12-07); ``GET /api/cameras/live?id=&hd=0|1`` → MJPEG
   continuo (hd=1: el principal a 1080 de ancho, para pantalla completa); ``POST /api/cameras/light`` {id, on, seconds?}
 - ``GET  /api/screens`` → {allowed, screens: [{number, width, height, primary}]}
 - ``GET  /api/screen?n=0&w=1280&q=60`` → JPEG de la pantalla en vivo (n=0: todas
@@ -269,6 +270,47 @@ class _Error(Exception):
     def __init__(self, estado: int, mensaje: str) -> None:
         super().__init__(mensaje)
         self.estado, self.mensaje = estado, mensaje
+
+
+def rango_pedido(cabecera: str, tamano: int) -> tuple[int, int] | None:
+    """``Range: bytes=a-b`` (también ``a-`` y ``-n``) → (desde, hasta) inclusive; None si no hay o no se puede."""
+    m = re.fullmatch(r"\s*bytes=(\d*)-(\d*)\s*", cabecera or "")
+    if m is None or tamano <= 0 or (not m.group(1) and not m.group(2)):
+        return None
+    if not m.group(1):
+        desde, hasta = max(0, tamano - int(m.group(2))), tamano - 1
+    else:
+        desde = int(m.group(1))
+        hasta = min(int(m.group(2)), tamano - 1) if m.group(2) else tamano - 1
+    if desde >= tamano or hasta < desde:
+        raise _Error(416, "Rango no válido.")
+    return desde, hasta
+
+
+def enviar_archivo(archivo: Path, tipo: str, rango: str = "", descarga: str | None = None) -> tuple:
+    """Respuesta por partes de un archivo, con ``Range`` (el reproductor del celular empieza enseguida y puede
+    saltar). ``descarga``: nombre para guardarlo («Content-Disposition: attachment»)."""
+    tamano = archivo.stat().st_size
+    partes = rango_pedido(rango, tamano)
+    desde, hasta = partes if partes is not None else (0, tamano - 1)
+    cabeceras = {"Accept-Ranges": "bytes", "Content-Length": str(hasta - desde + 1)}
+    if partes is not None:
+        cabeceras["Content-Range"] = f"bytes {desde}-{hasta}/{tamano}"
+    if descarga:
+        cabeceras["Content-Disposition"] = f"attachment; filename*=UTF-8''{urllib.parse.quote(descarga)}"
+
+    def enviar(salida) -> None:
+        falta = hasta - desde + 1
+        try:
+            with open(archivo, "rb") as origen:
+                origen.seek(desde)
+                while falta > 0 and (trozo := origen.read(min(65536, falta))):
+                    salida.write(trozo)
+                    falta -= len(trozo)
+        except OSError:
+            pass  # el reproductor cerró o saltó a otra parte
+
+    return (206 if partes is not None else 200), tipo, enviar, cabeceras
 
 
 class ServidorMovil:
@@ -681,7 +723,7 @@ class ServidorMovil:
             logging.exception("Error al atender una petición del celular.")
             return 500, "application/json", b'{"error": "Error interno de Jarvis."}'
 
-    def _camaras(self, metodo: str, ruta: str, consulta: dict, cuerpo: bytes) -> tuple[int, str, bytes]:
+    def _camaras(self, metodo: str, ruta: str, consulta: dict, cuerpo: bytes, cabeceras=None) -> tuple:
         """``/api/cameras…``: la pestaña Cámaras de la app (el video sale de Frigate, no de las cámaras)."""
         if self.camaras is None:
             raise _Error(501, "Las cámaras no están disponibles.")
@@ -724,7 +766,11 @@ class ServidorMovil:
             if metodo == "GET" and ruta == "/api/cameras/event/snapshot":
                 return 200, "image/jpeg", self.camaras.foto_evento(parametro("id", r"[A-Za-z0-9._-]{4,80}"))
             if metodo == "GET" and ruta == "/api/cameras/event/clip":
-                return 200, "video/mp4", self.camaras.clip(parametro("id", r"[A-Za-z0-9._-]{4,80}"))
+                evento = parametro("id", r"[A-Za-z0-9._-]{4,80}")
+                rango = (cabeceras.get("Range") if cabeceras is not None else None) or ""
+                descargar = (consulta.get("download") or ["0"])[0] == "1"
+                return enviar_archivo(self.camaras.ruta_clip(evento), "video/mp4", rango,
+                                      f"jarvis-{evento}.mp4" if descargar else None)
             if metodo == "POST" and ruta == "/api/cameras/light":
                 datos = self._cuerpo_json(cuerpo)
                 ident, prender = str(datos.get("id", "")), bool(datos.get("on"))
@@ -998,7 +1044,7 @@ class ServidorMovil:
             except Exception as error:
                 raise _Error(503, str(error) or "Docker no respondió.") from error
         if ruta.startswith("/api/cameras"):
-            return self._camaras(metodo, ruta, consulta, cuerpo)
+            return self._camaras(metodo, ruta, consulta, cuerpo, cabeceras)
         if metodo == "GET" and ruta == "/api/commands":
             if self.comandos is None:
                 raise _Error(501, "La guía de comandos no está disponible.")

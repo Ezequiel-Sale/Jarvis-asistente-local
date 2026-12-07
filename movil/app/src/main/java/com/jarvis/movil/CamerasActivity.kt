@@ -35,7 +35,8 @@ import kotlin.concurrent.thread
  *   del principal en resolución completa.
  * - Luz: POST /api/cameras/light {id, on, seconds}: «Luz 1 min» la prende y se apaga sola; «Apagar».
  * - Detecciones (hoy / ayer / anoche): GET /api/cameras/events con su foto (/event/snapshot) y descripción;
- *   tocar una la agranda y «▶ Clip» baja el video del evento (/event/clip) y lo reproduce.
+ *   tocar una la agranda; «▶ Ver el clip» lo reproduce en streaming (/event/clip, por partes con Range: empieza
+ *   enseguida y se puede adelantar) y «⬇ Descargar» lo guarda en Películas/Jarvis (2026-12-07).
  */
 class CamerasActivity : JarvisActivity() {
 
@@ -418,7 +419,8 @@ class CamerasActivity : JarvisActivity() {
             })
             row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
             val id = event.optString("id")
-            row.setOnClickListener { openEvent(id, event.optBoolean("clip")) }
+            val fileName = clipFileName(event)
+            row.setOnClickListener { openEvent(id, event.optBoolean("clip"), fileName) }
             eventsBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             if (event.optBoolean("snapshot")) {
                 thread {
@@ -435,16 +437,32 @@ class CamerasActivity : JarvisActivity() {
         }
     }
 
-    private fun openEvent(id: String, hasClip: Boolean) {
+    /** «Jarvis - cámara del frente - 2026-12-07 01.42.mp4» */
+    private fun clipFileName(event: JSONObject): String {
+        val momento = SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US)
+            .format(Date((event.optDouble("time") * 1000).toLong()))
+        val camara = event.optString("name").ifEmpty { event.optString("camera") }
+            .replace(Regex("[\\\\/:*?\"<>|]"), "").trim()
+        return "Jarvis - cámara $camara - $momento.mp4".replace("cámara cámara", "cámara")
+    }
+
+    private fun openEvent(id: String, hasClip: Boolean, fileName: String) {
         val client = jarvisApi() ?: return
         thread {
             try {
                 val bytes = client.getBytes("/api/cameras/event/snapshot?id=${Uri.encode(id)}")
                 val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@thread
                 ui.post {
-                    val play = if (hasClip) smallButton("▶  Ver el clip") { playClip(id) }.apply {
-                        textSize = 16f
-                        setPadding(dp(20), dp(12), dp(20), dp(12))
+                    val play = if (hasClip) LinearLayout(this).apply {
+                        gravity = Gravity.CENTER
+                        addView(smallButton("▶  Ver el clip") { playClip(id, fileName) }.apply {
+                            textSize = 16f
+                            setPadding(dp(20), dp(12), dp(20), dp(12))
+                        })
+                        addView(smallButton("⬇  Descargar") { downloadClip(id, fileName) }.apply {
+                            textSize = 16f
+                            setPadding(dp(20), dp(12), dp(20), dp(12))
+                        }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) })
                     } else null
                     showPhoto(bitmap, play)
                 }
@@ -454,27 +472,30 @@ class CamerasActivity : JarvisActivity() {
         }
     }
 
-    /** Baja el clip del evento al caché de la app y lo reproduce a pantalla completa. */
-    private fun playClip(id: String) {
-        val client = jarvisApi() ?: return
-        Toast.makeText(this, "Bajando el clip…", Toast.LENGTH_SHORT).show()
-        thread {
-            try {
-                val bytes = client.getBytes("/api/cameras/event/clip?id=${Uri.encode(id)}", 120000)  // se achica en la PC
-                val file = File(cacheDir, "clip_camara.mp4")
-                file.writeBytes(bytes)
-                ui.post { showVideo(file) }
-            } catch (e: Exception) {
-                ui.post { Toast.makeText(this, e.message ?: "No pude bajar el clip.", Toast.LENGTH_LONG).show() }
-            }
-        }
-    }
+    private fun clipPath(id: String) = "/api/cameras/event/clip?id=${Uri.encode(id)}"
 
-    private fun showVideo(file: File) {
+    /**
+     * Reproduce el clip en streaming: el reproductor lo pide por partes (Range) a Jarvis, así empieza enseguida
+     * y se puede adelantar sin bajarlo entero. Arriba a la izquierda, «⬇ Descargar».
+     */
+    private fun playClip(id: String, fileName: String) {
+        val client = jarvisApi() ?: return
         val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         val stage = FrameLayout(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
         val video = VideoView(this)
         stage.addView(video, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        val loading = TextView(this).apply {
+            text = "Cargando el clip…"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(getColor(R.color.muted))
+            setPadding(dp(24), 0, dp(24), 0)
+        }
+        stage.addView(loading, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        stage.addView(smallButton("⬇  Descargar") { downloadClip(id, fileName) },
+            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+                leftMargin = dp(14); topMargin = dp(12)
+            })
         stage.addView(TextView(this).apply {
             text = "✕"
             textSize = 22f
@@ -488,11 +509,40 @@ class CamerasActivity : JarvisActivity() {
         dialog.show()
         val controller = MediaController(this).apply { setAnchorView(video) }
         video.setMediaController(controller)
-        video.setVideoURI(Uri.fromFile(file))
-        video.setOnPreparedListener { video.start() }
+        video.setVideoURI(Uri.parse(client.url(clipPath(id))), client.authHeaders())
+        video.setOnPreparedListener {
+            loading.visibility = View.GONE
+            video.start()
+            controller.show(2500)
+        }
         video.setOnErrorListener { _, _, _ ->
-            Toast.makeText(this, "No pude reproducir el clip.", Toast.LENGTH_LONG).show()
+            loading.text = "No pude reproducir el clip."
+            loading.visibility = View.VISIBLE
+            // El motivo lo dice Jarvis (p. ej. «esa detección no tiene video»): se pregunta sin bajar el clip.
+            thread {
+                val motivo = try {
+                    client.openStream(clipPath(id)).disconnect()
+                    null
+                } catch (e: Exception) {
+                    e.message
+                }
+                if (motivo != null) ui.post { loading.text = motivo }
+            }
             true
+        }
+    }
+
+    /** Guarda el clip en «Películas/Jarvis» (se ve en la galería). */
+    private fun downloadClip(id: String, fileName: String) {
+        val client = jarvisApi() ?: return
+        Toast.makeText(this, "Descargando el clip…", Toast.LENGTH_SHORT).show()
+        thread {
+            try {
+                Transfers.saveVideo(this, client, clipPath(id) + "&download=1", fileName)
+                ui.post { Toast.makeText(this, "Clip guardado en Películas/Jarvis.", Toast.LENGTH_LONG).show() }
+            } catch (e: Exception) {
+                ui.post { Toast.makeText(this, e.message ?: "No pude descargar el clip.", Toast.LENGTH_LONG).show() }
+            }
         }
     }
 }

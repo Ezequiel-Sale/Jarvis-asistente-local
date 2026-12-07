@@ -324,6 +324,9 @@ class Inicio:
         fila = tk.Frame(cuerpo, bg=t.BG)
         fila.grid(row=0, column=0, sticky="ew")
         tk.Label(fila, text="J.A.R.V.I.S.", bg=t.BG, fg=t.CYAN, font=F("titulo", 16, "bold")).pack(side="left")
+        import jarvis_ui_notificaciones
+
+        self.campana = jarvis_ui_notificaciones.Campana(fila, app, escala=self.e).pack(side="right", padx=(8, 0))
         app._ui_button(fila, "▣  COMPACTO", app._enter_compact_mode).pack(side="right", padx=(8, 0))
         app._ui_button(fila, "?  COMANDOS", app._show_commands_help, fg=t.MUTED).pack(side="right", padx=(8, 0))
         self.estado = tk.Label(fila, text="●  LISTO", bg=t.BG, fg=t.CYAN, font=F("mono", 9, "bold"),

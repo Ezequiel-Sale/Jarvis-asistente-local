@@ -505,6 +505,36 @@ def detectar_que_paso(consulta: str) -> tuple[str, dict] | None:
     return "camera_events", args
 
 
+# «Mostrame las detecciones de la cámara del frente» (2026-12-07, fue a la IA: 10 s de LLM para camera_events).
+_DETECCIONES = re.compile(
+    r"^(?:jarvis\s+)?(?:muestrame|muestra|ensename|pasame|dime|leeme|abre|abreme|quiero\s+ver|ver)\s+"
+    r"(?:las\s+|los\s+)?(?:ultimas\s+|ultimos\s+)?(?:detecciones|eventos)\s+(?:de\s+|en\s+)" + _CAMARA + _CUAL + r"$")
+
+
+def detectar_detecciones(consulta: str) -> tuple[str, dict] | None:
+    """Ya normalizada. ``camera_events`` al pedir ver las detecciones o eventos de una cámara."""
+    periodo, horas = None, None
+    for patron, clave in _PERIODOS:
+        m = re.search(r"(?:\bde\s+)?" + patron, consulta)
+        if m:
+            periodo = clave
+            if m.groupdict().get("horas"):
+                valor = m.group("horas")
+                horas = int(valor) if valor.isdigit() else _HORAS[valor]
+            consulta = " ".join((consulta[:m.start()] + " " + consulta[m.end():]).split())
+            break
+    m = _DETECCIONES.fullmatch(consulta)
+    if m is None:
+        return None
+    args: dict = {"period": periodo or "today"}
+    if horas:
+        args["hours"] = horas
+    cual = (m.group("cual") or "").strip()
+    if cual and cual not in ("casa", "afuera", "todas", "camaras", "camara", "seguridad", "de seguridad"):
+        args["camera"] = cual
+    return "camera_events", args
+
+
 def _cual(m: re.Match) -> dict:
     cual = (m.group("cual") or "").strip()
     return {"camera": cual} if cual and cual not in ("seguridad", "de seguridad", "todas") else {}
@@ -526,6 +556,8 @@ def detectar(texto: str) -> tuple[str, dict] | None:
         return "camera_snapshot", _cual(m)
     if (m := _SIRENA.fullmatch(consulta)) is not None:
         return "camera_siren", _cual(m)
+    if (orden := detectar_detecciones(consulta)) is not None:
+        return orden
     if any(consulta.startswith(p) for p in ("que ", "quien ", "hubo ", "paso ", "vino ", "anduvo ", "jarvis que")):
         orden = detectar_que_paso(consulta)
         if orden is not None:

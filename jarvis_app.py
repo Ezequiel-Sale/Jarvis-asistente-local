@@ -23,6 +23,7 @@ import jarvis_gestor_archivos
 import jarvis_servicios
 import jarvis_displays
 import jarvis_docker
+from jarvis_ui_notificaciones import NotificacionesMixin
 import jarvis_metricas
 import jarvis_oraculo
 import jarvis_ollama_gpu
@@ -121,6 +122,7 @@ class JarvisApp(
     VistasMixin,
     ClaudeMixin,
     CamarasMixin,
+    NotificacionesMixin,
     JarvisUIMixin,
     AudioPlayerMixin,
 ):
@@ -615,21 +617,26 @@ class JarvisApp(
         self.root.focus_force()
 
     def _announce(self, text: str, *, alarm: bool = False, imagen: bytes | None = None,
-                  movil_jugando: bool = False) -> None:
+                  movil_jugando: bool = False, campana: bool = False) -> None:
         """Aviso que no responde a una orden: chat, notificación de Windows,
         sonido opcional y voz. No cambia el estado ocupado/libre de la app.
+        ``campana`` (2026-12-07, avisos de cámaras): va a la campana 🔔 de la cabecera en lugar del chat.
 
         Jugando (modo juego con silencio), los avisos no urgentes solo quedan en el chat y se
         resumen al cerrar el juego; las alarmas y los de temperatura suenan igual."""
         if getattr(self, "_game_quiet", False) is True and not alarm:
             # movil_jugando (cámaras, 2026-12-05): sin voz ni burbuja sobre el juego, pero el celular avisa.
-            if movil_jugando:
+            if campana:
+                self._a_la_campana(text, "info" if movil_jugando else None, imagen)
+            elif movil_jugando:
                 self._quiet_message(text, aviso="info", imagen=imagen)
             else:
                 self._quiet_message(text)
             self._quiet_backlog = [*getattr(self, "_quiet_backlog", []), text]
             return
-        if imagen:
+        if campana:
+            self._a_la_campana(text, "alarm" if alarm else "info", imagen)
+        elif imagen:
             self._add_message("assistant", text, aviso="alarm" if alarm else "info", imagen=imagen)
         else:
             self._add_message("assistant", text, aviso="alarm" if alarm else "info")
@@ -1034,6 +1041,8 @@ class JarvisApp(
                         self._quiet_message(event[1])
                     elif event[0] == "show_commands_help":
                         self._open_commands_help(event[1])
+                    elif event[0] == "close_commands_help":
+                        self._close_commands_help()
                     elif event[0] == "camera_alarm":
                         self._on_camera_alarm(event[1], event[2])
                     elif event[0] == "camera_alarm_ready":

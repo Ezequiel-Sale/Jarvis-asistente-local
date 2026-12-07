@@ -291,8 +291,12 @@ class HerramientasMixin:
             return None
         return "open_file", {"path": encontrados[numero - 1].ruta}
 
-    def _tool_show_commands_help(self, topic: str = "") -> str:
-        """«¿Qué puedes hacer?»: abre la guía de comandos (si Jarvis está a la vista) y lo resume."""
+    def _tool_show_commands_help(self, topic: str = "", close: bool = False) -> str:
+        """«¿Qué puedes hacer?»: abre la guía de comandos (si Jarvis está a la vista) y lo resume.
+        ``close``: «cerrá la ventana de comandos» (2026-12-07) la cierra."""
+        if close:
+            self.events.put(("close_commands_help",))
+            return "Listo, cerré la guía de comandos de voz."
         try:
             propias = jarvis_comandos.tus_comandos(jarvis_routines.listar_automatizaciones())
         except Exception:
@@ -300,6 +304,16 @@ class HerramientasMixin:
             propias = None
         self.events.put(("show_commands_help", topic))
         return jarvis_comandos.respuesta_ayuda(topic, propias)
+
+    def _close_commands_help(self) -> None:
+        """Cierra la guía de comandos si está abierta (hilo de Tk)."""
+        ventana = self.__dict__.get("_commands_window")
+        self._commands_window = None
+        try:
+            if ventana is not None and ventana.winfo_exists():
+                ventana.destroy()
+        except tk.TclError:
+            pass
 
     def _open_commands_help(self, topic: str) -> None:
         """Abre la guía filtrada por el tema; con Jarvis en la bandeja no salta la ventana."""

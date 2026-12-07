@@ -36,6 +36,14 @@ class HelpPhraseTests(unittest.TestCase):
         self.assertIsNone(c.detectar_ayuda("pon ayuda en youtube"))
         self.assertIsNone(c.detectar_ayuda("busca en youtube comandos de linux"))
 
+    def test_close_the_window(self) -> None:
+        # 2026-12-07: fueron a la IA (buscó una ventana «cmd» y tardó 70 s).
+        for texto in ("Cierra la ventana de comandos", "Cierra la ventana de comandos de voz de Jarvis",
+                      "cerrá la lista de comandos", "Jarvis, cierra los comandos de voz"):
+            with self.subTest(texto=texto):
+                self.assertEqual(c.detectar_ayuda(texto), ("show_commands_help", {"close": True}))
+        self.assertIsNone(c.detectar_ayuda("cierra la ventana de comandos de linux"))
+
     def test_spoken_answers(self) -> None:
         general = c.respuesta_ayuda()
         self.assertIn("monitores", general)
@@ -52,6 +60,17 @@ class HelpToolTests(unittest.TestCase):
         texto = JarvisApp._tool_show_commands_help(host, "monitores")
         host.events.put.assert_called_once_with(("show_commands_help", "monitores"))
         self.assertIn("Para monitores", texto)
+
+    def test_tool_closes_the_window(self) -> None:
+        host = Mock()
+        self.assertIn("cerré", JarvisApp._tool_show_commands_help(host, close=True))
+        host.events.put.assert_called_once_with(("close_commands_help",))
+        host = SimpleNamespace(_commands_window=Mock())
+        ventana = host._commands_window
+        JarvisApp._close_commands_help(host)
+        ventana.destroy.assert_called_once_with()
+        self.assertIsNone(host._commands_window)
+        JarvisApp._close_commands_help(SimpleNamespace())  # sin ventana abierta no falla
 
     def test_window_filters_by_topic_and_not_from_the_tray(self) -> None:
         host = Mock()

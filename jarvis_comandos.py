@@ -93,6 +93,7 @@ CATALOGO: tuple[Seccion, ...] = (
        ("Hey Jarvis… (y tu orden)", "Despierta a Jarvis sin tocar nada; también interrumpe lo que esté diciendo."),
        ("¿Qué puedes hacer? / ¿Qué puedes hacer con los monitores?",
         "Te dice los temas o ejemplos de uno, y abre esta lista."),
+       ("Cerrá la ventana de comandos", "Cierra esta lista."),
        ("F9 o el botón 🎙 MIC", "Graba lo que dices sin usar «Hey Jarvis»."),
        ("Sí / No", "Responde cualquier confirmación, sin decir «Hey Jarvis»."),
        ("Cancela", "Detiene lo que esté haciendo (también con Esc)."),
@@ -140,6 +141,8 @@ CATALOGO: tuple[Seccion, ...] = (
         "cámara ampliada en HD con el control para moverla."),
        ("Prendé la luz de la cámara 77 / Apagá la luz de las cámaras", "Prende o apaga la luz blanca (al "
         "apagar vuelve al modo que tenía)."),
+       ("Mostrame las detecciones de la cámara del frente", "Te dice qué detectó hoy esa cámara (o ayer, "
+        "si lo pedís)."),
        ("Sacale una foto a la cámara 91", "Guarda una foto del momento en Imágenes\\Jarvis\\Cámaras."),
        ("Activá la sirena de la cámara 77", "Hace sonar la sirena 10 segundos (te pide confirmación).")),
     _s("🖥", "Monitores",
@@ -331,9 +334,20 @@ _PIDE_AYUDA = re.compile(
 )
 
 
+# «Cierra la ventana de comandos de voz de Jarvis» (2026-12-07, fue a la IA: buscó «cmd» y tardó 70 s).
+_CIERRA_AYUDA = re.compile(
+    r"^(?:(?:hey|oye)\s+)?(?:jarvis\s+)?(?:cierra|cierrame|cerra|cerrame|quita|saca|oculta|esconde)\s+"
+    r"(?:la\s+|los\s+)?(?:ventana\s+de\s+(?:los\s+)?|lista\s+de\s+|guia\s+de\s+)?comandos(?:\s+de\s+voz)?"
+    r"(?:\s+de\s+jarvis)?(?:\s+jarvis)?$"
+)
+
+
 def detectar_ayuda(texto: str) -> tuple[str, dict[str, object]] | None:
-    """«¿Qué puedes hacer?» → ("show_commands_help", {}); «… con los monitores» → con topic."""
+    """«¿Qué puedes hacer?» → ("show_commands_help", {}); «… con los monitores» → con topic;
+    «cerrá la ventana de comandos» → con close."""
     consulta = " ".join(re.sub(r"[^\w\s]", " ", _normalizar(texto)).split())
+    if _CIERRA_AYUDA.fullmatch(consulta):
+        return "show_commands_help", {"close": True}
     coincidencia = _PIDE_AYUDA.fullmatch(consulta)
     if coincidencia is None:
         return None

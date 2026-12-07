@@ -129,6 +129,12 @@ class Api(private val base: String, private val token: String?) {
     }
 
     /** Flujo continuo (vídeo): conexión abierta y ya comprobada; quien la usa la cierra. */
+    /** URL completa y cabecera de la sesión, para el reproductor de video (streaming de los clips). */
+    fun url(path: String): String = "http://$base$path"
+
+    fun authHeaders(): Map<String, String> =
+        if (token != null) mapOf("Authorization" to "Bearer $token") else emptyMap()
+
     fun openStream(path: String): HttpURLConnection {
         val connection = open(path, "GET", 5000)
         val code = connection.responseCode

@@ -28,6 +28,15 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(frente[0]["roles"], ["record"])
         self.assertEqual(frente[1]["path"], "rtsp://127.0.0.1:8554/frente_sub")
         self.assertEqual(frente[1]["roles"], ["detect"])
+        # Detección (2026-12-07): sin «personas» diminutas (el caño del pasillo) y descripciones en español
+        # con permiso para decir «Falsa alarma», a partir de las miniaturas del objeto.
+        objetos = config["objects"]
+        self.assertEqual(objetos["filters"]["person"]["min_area"], 0.003)
+        self.assertFalse(objetos["genai"]["use_snapshot"])
+        prompt = objetos["genai"]["object_prompts"]["person"]
+        self.assertIn("{camera}", prompt)
+        self.assertIn("Falsa alarma: no se ve ninguna persona.", prompt)
+        self.assertNotIn("{label}", prompt)
         principal = config["go2rtc"]["streams"]["frente"][0]
         self.assertEqual(principal, "rtsp://10.0.0.7:554/user={FRIGATE_FRENTE_USER}"
                                     "&password={FRIGATE_FRENTE_PASS}&channel=1&stream=0.sdp")
@@ -221,6 +230,25 @@ class QuePasoTests(unittest.TestCase):
         self.assertEqual(F.resumir([], nombres, "ayer"),
                          "No hubo detecciones ayer en la cámara del frente y la cámara del salón.")
 
+    def test_falsas_alarmas_no_cuentan(self):
+        import datetime as dt
+
+        def evento(hora, texto):
+            return {"camera": "salon", "label": "person", "start_time": dt.datetime(2026, 12, 5, hora).timestamp(),
+                    "data": {"description": texto}}
+
+        nombres = {"salon": "la cámara del salón"}
+        falsas = [evento(1, "Falsa alarma: no se ve ninguna persona."), evento(2, "«Falsa alarma: no se ve nadie.»")]
+        self.assertTrue(all(F.es_falsa_alarma(e) for e in falsas))
+        self.assertEqual(F.resumir(falsas, nombres, "anoche"),
+                         "No hubo detecciones anoche en la cámara del salón (descarté 2 falsas alarmas: "
+                         "la detección no mostraba a nadie).")
+        texto = F.resumir([*falsas, evento(3, "Una persona cruza el patio.")], nombres, "anoche")
+        self.assertTrue(texto.startswith("Anoche, en la cámara del salón detecté una persona (a las 03:00) "
+                                         "(descarté 2 falsas alarmas"))
+        self.assertNotIn("Falsa alarma", texto)
+        self.assertEqual(len(F.utiles([*falsas, evento(3, "")])), 1)
+
     def test_sin_frigate(self):
         from jarvis_app import JarvisApp
 
@@ -246,7 +274,7 @@ class CelularTests(unittest.TestCase):
         guardado = {}
         self.servidor = m.ServidorMovil(queue.Queue(), m.Vinculacion(guardado.get, guardado.__setitem__),
                                         camaras=self.servicio)
-        token = _vincular(self.servidor)
+        token = self.token = _vincular(self.servidor)
         self.pedir = lambda metodo, ruta, cuerpo=None, token=token: _pedir(self.servidor, metodo, ruta, cuerpo, token)
 
     def test_rutas(self):
@@ -270,6 +298,44 @@ class CelularTests(unittest.TestCase):
         self.assertEqual((estado, datos["error"]), (404, "No existe la cámara «patio»."))
         self.servicio.cuadro.side_effect = OSError("Frigate no responde")
         self.assertEqual(self.pedir("GET", "/api/cameras/frame?id=frente")[0], 503)
+
+    def _clip(self, rango=None, consulta=""):
+        import io
+        import tempfile
+        from pathlib import Path
+
+        archivo = Path(tempfile.mkdtemp()) / "clip.mp4"
+        archivo.write_bytes(bytes(range(100)))
+        self.servicio.ruta_clip.return_value = archivo
+        cabeceras = {"Authorization": f"Bearer {self.token}"}
+        if rango:
+            cabeceras["Range"] = rango
+        respuesta = self.servidor.manejar("GET", f"/api/cameras/event/clip?id=1.5-abc{consulta}", cabeceras, b"",
+                                          "100.64.0.5")
+        estado, tipo, cuerpo = respuesta[:3]
+        salida = io.BytesIO()
+        if callable(cuerpo):
+            cuerpo(salida)
+        return estado, (respuesta[3] if len(respuesta) > 3 else {}), salida.getvalue()
+
+    def test_clip_por_partes_para_el_streaming(self):
+        estado, cabeceras, datos = self._clip()
+        self.assertEqual((estado, len(datos), cabeceras["Accept-Ranges"], cabeceras["Content-Length"]),
+                         (200, 100, "bytes", "100"))
+        self.assertNotIn("Content-Disposition", cabeceras)
+        estado, cabeceras, datos = self._clip("bytes=10-19")
+        self.assertEqual((estado, datos, cabeceras["Content-Range"]), (206, bytes(range(10, 20)), "bytes 10-19/100"))
+        self.assertEqual(self._clip("bytes=90-")[2], bytes(range(90, 100)))
+        self.assertEqual(self._clip("bytes=-5")[2], bytes(range(95, 100)))
+        self.assertEqual(self._clip("bytes=200-")[0], 416)
+        self.servicio.ruta_clip.assert_called_with("1.5-abc")
+
+    def test_clip_para_descargar_y_sin_grabacion(self):
+        cabeceras = self._clip(consulta="&download=1")[1]
+        self.assertIn("attachment", cabeceras["Content-Disposition"])
+        self.servicio.ruta_clip.side_effect = LookupError("Esa detección no tiene video.")
+        self.assertEqual(self.pedir("GET", "/api/cameras/event/clip?id=1.5-abc"),
+                         (404, {"error": "Esa detección no tiene video."}))
 
     def test_video_en_vivo_se_reenvia_hasta_que_se_corta(self):
         import io
@@ -330,6 +396,18 @@ class ClipCelularTests(unittest.TestCase):
     def test_rechaza_ids_raros(self):
         with self.assertRaises(ValueError):
             F.clip_para_celular("x; rm -rf /")
+
+    def test_sin_grabacion_avisa_con_un_mensaje_claro(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        carpeta = Path(tempfile.mkdtemp())
+        with patch("shutil.which", return_value="docker"),                 patch("subprocess.run", return_value=subprocess.CompletedProcess([], 3, b"", b"HTTP 400")):
+            with self.assertRaises(LookupError) as error:
+                F.ruta_clip_celular("1796519349.6-abc", carpeta)
+        self.assertIn("no tiene video", str(error.exception))
+        self.assertEqual(list(carpeta.iterdir()), [])
 
 
 

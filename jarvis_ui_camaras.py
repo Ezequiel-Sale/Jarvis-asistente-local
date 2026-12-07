@@ -640,7 +640,7 @@ class Grabaciones:
             desde = dt.datetime.combine(dia, dt.time())
             eventos = jarvis_frigate.eventos_entre(desde.timestamp(), (desde + dt.timedelta(days=1)).timestamp(),
                                                    [nombre])
-            return [e for e in eventos if e.get("has_clip") and e.get("label") in jarvis_frigate.ETIQUETAS]
+            return [e for e in jarvis_frigate.utiles(eventos) if e.get("has_clip")]
 
         def hecho(resultado):
             if camara is not self.camara or dia != self.dia or self.modo != "frigate":

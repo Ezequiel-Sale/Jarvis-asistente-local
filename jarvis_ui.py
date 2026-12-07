@@ -85,6 +85,11 @@ class JarvisUIMixin:
             self.conversations_button = self._ui_button(
                 self.header_actions, "☰  CONVERSACIONES", lambda: jarvis_ui_conversaciones.alternar(self)
             )
+            import jarvis_ui_notificaciones
+
+            # Campana de notificaciones (2026-12-07): arriba a la derecha en todas las vistas.
+            self.campana = jarvis_ui_notificaciones.Campana(self.header_actions, self).pack(side="right",
+                                                                                              padx=(8, 0))
             self.compact_button = self._ui_button(self.header_actions, "▣  COMPACTO", self._enter_compact_mode)
             self.compact_button.pack(side="right", padx=(8, 0))
             # Guía de comandos de voz: visible en todas las secciones.

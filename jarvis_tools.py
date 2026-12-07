@@ -1325,11 +1325,12 @@ def crear_registro_herramientas(
         (
             "Solo lectura. Qué puede hacer Jarvis («¿qué puedes hacer?», «¿qué comandos tienes?»): "
             "abre la lista de comandos de voz y devuelve un resumen. topic, opcional, es un tema "
-            "(«monitores», «música», «recordatorios»…) para dar ejemplos de ese tema."
+            "(«monitores», «música», «recordatorios»…) para dar ejemplos de ese tema. close=true "
+            "cierra esa ventana («cerrá la ventana de comandos de voz»)."
         ),
         {
             "type": "object",
-            "properties": {"topic": {"type": "string", "maxLength": 60}},
+            "properties": {"topic": {"type": "string", "maxLength": 60}, "close": {"type": "boolean"}},
             "required": [],
             "additionalProperties": False,
         },

@@ -86,6 +86,16 @@ class OrdenesTests(unittest.TestCase):
         self.assertIsNone(d("mostrame el clima"))
         self.assertIsNone(d("prendé la luz del living"))
 
+    def test_detections(self) -> None:
+        # 2026-12-07: fue a la IA (10 s de LLM para llamar a camera_events).
+        d = jarvis_camaras.detectar
+        self.assertEqual(d("Mostrame las detecciones de la cámara del frente"),
+                         ("camera_events", {"period": "today", "camera": "frente"}))
+        self.assertEqual(d("muéstrame los eventos de ayer de la cámara 91"),
+                         ("camera_events", {"period": "yesterday", "camera": "91"}))
+        self.assertEqual(d("decime las detecciones de las cámaras"), ("camera_events", {"period": "today"}))
+        self.assertIsNone(d("mostrame los eventos del calendario"))
+
 
 class PtzTests(unittest.TestCase):
     def test_profile_with_ptz_is_preferred(self) -> None:
