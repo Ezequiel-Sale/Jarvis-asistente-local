@@ -479,7 +479,10 @@ class VistasMixin:
                 botones.append(("ES MÍO", lambda a=aparato: self._aparato_conocido(a), None))
             botones.append(("OLVIDAR", lambda a=aparato: self._olvidar_aparato(a), MUTED))
             self._fila(marco, ("🆕  " if not aparato.conocido else "●  ") + jarvis_homelab.describir_aparato(aparato),
-                       detalle=f"{visto} · MAC {aparato.mac}",
+                       detalle=f"{visto} · MAC {aparato.mac}"
+                               + (f" · se anuncia como «{aparato.descubierto}»"
+                                  if aparato.nombre and aparato.descubierto
+                                  and aparato.descubierto.casefold() != aparato.nombre.casefold() else ""),
                        color=VIOLET if not aparato.conocido else (CYAN if aparato.en_linea(ahora) else TEXT),
                        botones=tuple(botones))
 
@@ -501,7 +504,7 @@ class VistasMixin:
         from tkinter import simpledialog
 
         nombre = simpledialog.askstring("Nombre del aparato", f"¿Qué es {aparato.ip} ({aparato.mac})?",
-                                        initialvalue=aparato.nombre, parent=self.root)
+                                        initialvalue=aparato.nombre or aparato.descubierto, parent=self.root)
         if nombre and nombre.strip() and self.__dict__.get("homelab") is not None:
             self.homelab.nombrar(aparato.mac, nombre)
             self._cargar_vista("red", forzar=True)

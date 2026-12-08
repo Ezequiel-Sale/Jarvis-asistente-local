@@ -73,7 +73,7 @@ class MovilMixin:
             "internet": jarvis_disparadores.hay_internet(),
             "outages": jarvis_homelab.resumen_cortes(base.cortes(ahora - 7 * 86400), ahora),
             "speed": velocidad,
-            "devices": [{"name": a.nombre or ("Sin nombre (celular o notebook)" if a.aleatoria else "Sin nombre"),
+            "devices": [{"name": jarvis_homelab.nombre_aparato(a, corto=True),
                          "ip": a.ip, "online": a.en_linea(ahora), "new": not a.conocido} for a in base.aparatos()],
         }
 

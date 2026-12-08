@@ -12,7 +12,9 @@ en la PC y en el celular.
   de casa (/24) para que Windows pregunte por ARP quién es, y lee la tabla con ``arp -a``. Un aparato es su MAC.
   La primera vez todos quedan como conocidos (sin avisos); después, uno que nunca se vio → ``red_aparato_nuevo``.
   Las cámaras, la tele, el router y esta PC se nombran solos. Las MAC «aleatorias» (bit local) suelen ser
-  celulares o notebooks con la privacidad de wifi activada.
+  celulares o notebooks con la privacidad de wifi activada. En cada escaneo ``jarvis_identificar`` pregunta a
+  cada aparato su nombre (UPnP, NetBIOS, mDNS, DNS) y busca el fabricante de la MAC (2026-12-07): van en
+  ``descubierto`` y ``fabricante``, aparte del ``nombre`` que pone el usuario o Jarvis (que manda).
 Todo se guarda en ``homelab.db`` (junto a Jarvis, en .gitignore).
 """
 
@@ -56,6 +58,8 @@ class Aparato:
     primera: float
     ultima: float
     conocido: bool
+    descubierto: str = ""
+    fabricante: str = ""
 
     @property
     def aleatoria(self) -> bool:
@@ -81,6 +85,10 @@ class Base:
                 CREATE TABLE IF NOT EXISTS velocidades (momento REAL PRIMARY KEY, bajada REAL, subida REAL,
                                                         latencia REAL);
             """)
+            columnas = {fila[1] for fila in db.execute("PRAGMA table_info(aparatos)")}
+            for columna in ("descubierto", "fabricante"):
+                if columna not in columnas:
+                    db.execute(f"ALTER TABLE aparatos ADD COLUMN {columna} TEXT")
 
     @contextlib.contextmanager
     def _db(self):
@@ -131,32 +139,39 @@ class Base:
 
     def aparatos(self) -> list[Aparato]:
         with self._db() as db:
-            filas = db.execute("SELECT mac, ip, nombre, primera, ultima, conocido FROM aparatos").fetchall()
-        return sorted((Aparato(m, i, n or "", p, u, bool(c)) for m, i, n, p, u, c in filas),
+            filas = db.execute("SELECT mac, ip, nombre, primera, ultima, conocido, descubierto, fabricante "
+                               "FROM aparatos").fetchall()
+        return sorted((Aparato(m, i, n or "", p, u, bool(c), d or "", f or "") for m, i, n, p, u, c, d, f in filas),
                       key=lambda a: (a.conocido, tuple(int(x) for x in a.ip.split(".")) if a.ip else ()))
 
     def actualizar_aparatos(self, vistos: dict[str, str], nombres: dict[str, str], momento: float | None = None,
-                            ) -> list[Aparato]:
+                            identidades: dict[str, tuple[str, str]] | None = None) -> list[Aparato]:
         """``vistos``: {mac: ip} de este escaneo; ``nombres``: {ip o mac: nombre} de lo que Jarvis ya conoce
-        (cámaras, tele, router, esta PC; la MAC en cualquier formato). Devuelve los aparatos nunca vistos (vacío la primera vez: todo queda conocido)."""
+        (cámaras, tele, router, esta PC; la MAC en cualquier formato); ``identidades``: {mac: (nombre descubierto,
+        fabricante)} de ``jarvis_identificar`` (lo vacío no borra lo que ya se sabía). Devuelve los aparatos nunca
+        vistos (vacío la primera vez: todo queda conocido)."""
+        identidades = identidades or {}
         momento = momento or time.time()
         nombres = {normalizar_mac(k) if _ES_MAC.match(k) else k: n for k, n in nombres.items()}
         nuevos = []
         with self._lock, self._db() as db:
             primera_vez = db.execute("SELECT COUNT(*) FROM aparatos").fetchone()[0] == 0
             for mac, ip in vistos.items():
-                fila = db.execute("SELECT nombre FROM aparatos WHERE mac = ?", (mac,)).fetchone()
+                fila = db.execute("SELECT nombre, descubierto, fabricante FROM aparatos WHERE mac = ?",
+                                  (mac,)).fetchone()
                 nombre_auto = nombres.get(normalizar_mac(mac)) or nombres.get(ip, "")
+                descubierto, fabricante = identidades.get(mac, ("", ""))
                 if fila is None:
                     conocido = primera_vez or bool(nombre_auto)
-                    db.execute("INSERT INTO aparatos VALUES (?, ?, ?, ?, ?, ?)",
-                               (mac, ip, nombre_auto, momento, momento, int(conocido)))
+                    db.execute("INSERT INTO aparatos (mac, ip, nombre, primera, ultima, conocido, descubierto, "
+                               "fabricante) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                               (mac, ip, nombre_auto, momento, momento, int(conocido), descubierto, fabricante))
                     if not conocido:
-                        nuevos.append(Aparato(mac, ip, nombre_auto, momento, momento, False))
+                        nuevos.append(Aparato(mac, ip, nombre_auto, momento, momento, False, descubierto, fabricante))
                 else:
-                    nombre = fila[0] or nombre_auto
-                    db.execute("UPDATE aparatos SET ip = ?, ultima = ?, nombre = ? WHERE mac = ?",
-                               (ip, momento, nombre, mac))
+                    db.execute("UPDATE aparatos SET ip = ?, ultima = ?, nombre = ?, descubierto = ?, fabricante = ? "
+                               "WHERE mac = ?", (ip, momento, fila[0] or nombre_auto, descubierto or fila[1] or "",
+                                                 fabricante or fila[2] or "", mac))
         return nuevos
 
     def nombrar(self, mac: str, nombre: str) -> None:
@@ -244,12 +259,14 @@ class VigilanteAparatos:
     """Cada ``INTERVALO_ESCANEO`` escanea la red y publica ``("red_aparato_nuevo", Aparato)`` por cada nuevo."""
 
     def __init__(self, base: Base, publicar: Callable[[tuple], None], nombres: Callable[[], dict[str, str]],
-                 *, escanear_: Callable[[], dict[str, str]] = escanear, libre: Callable[[], bool] = lambda: True) -> None:
+                 *, escanear_: Callable[[], dict[str, str]] = escanear, libre: Callable[[], bool] = lambda: True,
+                 identificar: Callable[[dict[str, str]], dict[str, tuple[str, str]]] = lambda _vistos: {}) -> None:
         self.base = base
         self._publicar = publicar
         self._nombres = nombres
         self._escanear = escanear_
         self._libre = libre
+        self._identificar = identificar
         self._detener = threading.Event()
         self._ahora = threading.Event()
         self.ultimo: float | None = None
@@ -258,7 +275,12 @@ class VigilanteAparatos:
         vistos = self._escanear()
         if not vistos:
             return []
-        nuevos = self.base.actualizar_aparatos(vistos, self._nombres())
+        try:
+            identidades = self._identificar(vistos)
+        except Exception:
+            log.debug("Red: no pude identificar los aparatos.", exc_info=True)
+            identidades = {}
+        nuevos = self.base.actualizar_aparatos(vistos, self._nombres(), identidades=identidades)
         self.ultimo = time.time()
         for aparato in nuevos:
             log.info("Red: aparato nuevo en %s.", aparato.ip)
@@ -365,10 +387,22 @@ def texto_velocidad(bajada: float, subida: float | None, latencia: float | None)
     return texto + "."
 
 
+def nombre_aparato(a: Aparato, *, corto: bool = False) -> str:
+    """El nombre del usuario o de Jarvis, si no el descubierto, con el fabricante si suma («Router (TP-Link)»)."""
+    nombre = a.nombre or a.descubierto
+    if nombre:
+        if a.fabricante and a.fabricante.split()[0].casefold() not in nombre.casefold():
+            return f"{nombre} ({a.fabricante})"
+        return nombre
+    if a.fabricante:
+        return f"Aparato {a.fabricante}"
+    if a.aleatoria:
+        return "Sin nombre (celular o notebook)" if corto else "Aparato sin nombre (privacidad de wifi: celular o notebook)"
+    return "Sin nombre" if corto else "Aparato sin nombre"
+
+
 def describir_aparato(a: Aparato) -> str:
-    nombre = a.nombre or ("Aparato sin nombre (privacidad de wifi: celular o notebook)" if a.aleatoria
-                          else "Aparato sin nombre")
-    return f"{nombre} · {a.ip}"
+    return f"{nombre_aparato(a)} · {a.ip}"
 
 
 # --- Órdenes directas ---------------------------------------------------------------------------------------

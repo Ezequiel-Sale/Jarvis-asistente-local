@@ -44,12 +44,13 @@ class HerramientasMixin:
 
     def _iniciar_homelab(self) -> None:
         import jarvis_homelab
+        import jarvis_identificar
 
         try:
             self.homelab = jarvis_homelab.Base()
             self.homelab_aparatos = jarvis_homelab.VigilanteAparatos(
                 self.homelab, self.events.put, self._nombres_de_la_red,
-                libre=lambda: not self.__dict__.get("_jugando"))
+                libre=lambda: not self.__dict__.get("_jugando"), identificar=jarvis_identificar.identificar)
             self.homelab_aparatos.iniciar()
         except Exception:
             logging.exception("No se pudo iniciar HOME LAB.")

@@ -83,3 +83,5 @@ camaras.tmp
 @AutomationLog.txt
 notificaciones.json
 notificaciones_fotos/
+fabricantes_mac.csv
+fabricantes_mac.tmp
