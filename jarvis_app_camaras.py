@@ -71,7 +71,7 @@ class CamarasMovil:
         desde, hasta = jarvis_frigate.rango(periodo, dt.datetime.now(), 1)
         salida = []
         for evento in reversed(jarvis_frigate.eventos_entre(desde.timestamp(), hasta.timestamp(), list(nombres))):
-            etiqueta = jarvis_frigate.ETIQUETAS.get(evento.get("label", ""))
+            etiqueta = jarvis_frigate.etiqueta(evento)  # perro/gato: lo que vio el modelo de visión
             if etiqueta is None or evento.get("false_positive") or jarvis_frigate.es_falsa_alarma(evento):
                 continue
             salida.append({

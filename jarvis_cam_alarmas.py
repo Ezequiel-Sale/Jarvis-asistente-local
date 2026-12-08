@@ -62,7 +62,8 @@ EVENTOS = {
     "vehicledetect": "auto",
 }
 TEXTOS = {"persona": "Detecté una persona", "movimiento": "Detecté movimiento", "auto": "Detecté un auto",
-          "perro": "Detecté un perro", "gato": "Detecté un gato"}
+          # Perro o gato (2026-12-08): el aviso sale con lo que dice el detector, que los confunde seguido.
+          "perro": "Detecté un animal", "gato": "Detecté un animal"}
 
 
 def tipo_de_evento(evento: str) -> str | None:

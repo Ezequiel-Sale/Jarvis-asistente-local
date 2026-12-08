@@ -17,6 +17,26 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual([F.nombre_frigate(c) for c in CAMARAS], ["frente", "salon"])
         self.assertEqual(F.nombre_frigate({"nombre": "Patio 12", "ip": "10.0.0.1"}), "cam_12")
 
+    def test_detector_yolov9_si_esta_el_modelo(self):
+        """2026-12-08: YOLOv9-s si su .onnx está en config/model_cache; si no, el ssdlite de la imagen."""
+        import tempfile
+        from pathlib import Path
+
+        self.assertEqual(json.loads(F.generar_config(CAMARAS))["model"]["path"], "/openvino-model/ssdlite_mobilenet_v2.xml")
+        modelo = json.loads(F.generar_config(CAMARAS, yolo=True))["model"]
+        self.assertEqual((modelo["model_type"], modelo["width"], modelo["input_tensor"], modelo["input_dtype"]),
+                         ("yolo-generic", 320, "nchw", "float"))
+        self.assertEqual(modelo["path"], "/config/model_cache/yolov9-s-320.onnx")
+        self.assertEqual(modelo["labelmap_path"], "/labelmap/coco-80.txt")
+        carpeta = Path(tempfile.mkdtemp())
+        self.assertFalse(F.hay_yolo(carpeta))
+        F.escribir_config(CAMARAS, carpeta)
+        self.assertIn("ssdlite", (carpeta / "config" / "config.yml").read_text(encoding="utf-8"))
+        (carpeta / "config" / "model_cache").mkdir(parents=True)
+        (carpeta / "config" / "model_cache" / F.MODELO_YOLO).write_bytes(b"onnx")
+        F.escribir_config(CAMARAS, carpeta)
+        self.assertIn("yolov9-s-320.onnx", (carpeta / "config" / "config.yml").read_text(encoding="utf-8"))
+
     def test_config_sin_contraseñas_y_solo_eventos(self):
         texto = F.generar_config(CAMARAS)
         for secreto in ("usuario", "cl@ve", "cl%40ve"):
@@ -248,6 +268,36 @@ class QuePasoTests(unittest.TestCase):
                                          "(descarté 2 falsas alarmas"))
         self.assertNotIn("Falsa alarma", texto)
         self.assertEqual(len(F.utiles([*falsas, evento(3, "")])), 1)
+
+    def test_perro_o_gato_lo_decide_el_modelo_de_vision(self):
+        """2026-12-08: el detector marcó al perro de la casa como gato y la descripción decía «un gato negro»."""
+        import datetime as dt
+        import tempfile
+        from pathlib import Path
+
+        def evento(texto, label="cat"):
+            return {"camera": "frente", "label": label, "start_time": dt.datetime(2026, 12, 8, 18).timestamp(),
+                    "data": {"description": texto}}
+
+        perro = evento("Perro: Firulais está apoyado en la ventana, mirando hacia afuera.")
+        self.assertEqual(F.etiqueta(perro), "perro")
+        self.assertEqual(F.descripcion(perro), "Firulais está apoyado en la ventana, mirando hacia afuera.")
+        self.assertEqual(F.etiqueta(evento("«Gato: un gato cruza la vereda.")), "gato")
+        self.assertEqual(F.etiqueta(evento("Un gato negro se agarra a la reja.")), "gato")  # los de antes
+        self.assertEqual(F.etiqueta(evento("Perro: una persona camina.", label="person")), "persona")
+        self.assertTrue(F.es_falsa_alarma(evento("Falsa alarma: no se ve ningún animal.")))
+        self.assertIn("detecté un perro", F.resumir([perro], {"frente": "la cámara del frente"}, "hoy"))
+        # El prompt no le adelanta la respuesta y nombra a las mascotas del archivo local.
+        prompt = F.prompt_de("cat", {"Firulais": "perro"})
+        self.assertIn("decidí vos qué animal es", prompt)
+        self.assertIn("Firulais (un perro)", prompt)
+        self.assertNotIn("Firulais", F.prompt_de("person", {"Firulais": "perro"}))
+        carpeta = Path(tempfile.mkdtemp())
+        self.assertEqual(F.leer_mascotas(carpeta), {})
+        (carpeta / F.ARCHIVO_MASCOTAS).write_text('{"Firulais": "Perro", "Nemo": "pez"}', encoding="utf-8")
+        self.assertEqual(F.leer_mascotas(carpeta), {"Firulais": "perro"})
+        config = json.loads(F.generar_config([], F.leer_mascotas(carpeta)))
+        self.assertIn("Firulais", config["objects"]["genai"]["object_prompts"]["dog"])
 
     def test_sin_frigate(self):
         from jarvis_app import JarvisApp

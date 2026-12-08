@@ -63,8 +63,43 @@ NOMBRES_DESCRIPCION = {"person": ("una persona", "ninguna persona"), "car": ("un
 FALSA_ALARMA = "Falsa alarma"
 
 
-def prompt_de(objeto: str) -> str:
+# Perros y gatos (2026-12-08, pedido del usuario: el perro de la casa salía como «un gato negro»). El detector los
+# confunde seguido y el prompt le decía al modelo de visión que era un gato, que lo confirmaba. Ahora decide el
+# modelo y empieza la respuesta con lo que vio (``ANIMALES``); Jarvis corrige la etiqueta con eso (``etiqueta``).
+ANIMALES = {"perro": "dog", "gato": "cat"}
+# Las mascotas de la casa ({"Firulais": "perro"}), en un archivo propio fuera del repositorio (``leer_mascotas``).
+ARCHIVO_MASCOTAS = "mascotas.json"
+
+
+def leer_mascotas(carpeta: Path = CARPETA) -> dict[str, str]:
+    try:
+        datos = json.loads((carpeta / ARCHIVO_MASCOTAS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(datos, dict):
+        return {}
+    return {str(nombre): str(animal).casefold() for nombre, animal in datos.items()
+            if str(animal).casefold() in ANIMALES}
+
+
+def _texto_mascotas(mascotas: dict[str, str]) -> str:
+    if not mascotas:
+        return ""
+    lista = ", ".join(f"{nombre} ({'un perro' if animal == 'perro' else 'un gato'})" for nombre, animal in mascotas.items())
+    return (f" En la casa viven: {lista}. Si el animal está de este lado de la reja, adentro o en el patio, es "
+            f"uno de ellos: llamalo por su nombre; si está en la calle, es otro.")
+
+
+def prompt_de(objeto: str, mascotas: dict[str, str] | None = None) -> str:
     que, ninguno = NOMBRES_DESCRIPCION[objeto]
+    if objeto in ANIMALES.values():
+        return (f"Sos el sistema de vigilancia de una casa. Las imágenes son de la cámara «{{camera}}» y muestran algo "
+                f"que el detector marcó como {que}, pero el detector confunde seguido perros y gatos. Mirá bien la "
+                f"forma de la cabeza, el hocico, las orejas y el tamaño y decidí vos qué animal es."
+                f"{_texto_mascotas(mascotas or {})} Empezá la respuesta con «Perro:» o «Gato:» y después describí "
+                f"en una sola oración, en español rioplatense, qué está haciendo y por dónde va, sin inventar lo que "
+                f"no se ve. Si no se ve ningún perro ni gato, respondé solo: «{FALSA_ALARMA}: no se ve ningún "
+                f"animal.» No describas la casa ni la calidad de la imagen.")
     return (f"Sos el sistema de vigilancia de una casa. Las imágenes son de la cámara «{{camera}}» y muestran algo "
             f"que el detector marcó como {que}. Si en las imágenes no se ve claramente {que}, respondé solo: "
             f"«{FALSA_ALARMA}: no se ve {ninguno}.» Si se ve, describí en una sola oración, en español "
@@ -109,7 +144,28 @@ def variables(camaras: list[dict]) -> dict[str, str]:
     return datos
 
 
-def generar_config(camaras: list[dict]) -> str:
+# Detector (2026-12-08, prueba con 60 clips reales y decisión del usuario): YOLOv9-s a 320 px detectó más
+# personas que el ssdlite de la imagen (35 contra 31 de 42), no inventó gatos (el ssdlite, 4) ni tomó el caño del
+# salón por persona; 32 ms por recorte contra 11, en el procesador. El .onnx no viene con Frigate: se arma con la
+# receta de su guía (Docker, repositorio de YOLOv9) y queda en ``config/model_cache``. Si falta, el de siempre.
+MODELO_YOLO = "yolov9-s-320.onnx"
+MODELO_SSDLITE = {
+    "width": 300, "height": 300, "input_tensor": "nhwc", "input_pixel_format": "bgr",
+    "path": "/openvino-model/ssdlite_mobilenet_v2.xml",
+    "labelmap_path": "/openvino-model/coco_91cl_bkgr.txt",
+}
+MODELO_YOLOV9 = {
+    "model_type": "yolo-generic", "width": 320, "height": 320, "input_tensor": "nchw", "input_dtype": "float",
+    "path": f"/config/model_cache/{MODELO_YOLO}",
+    "labelmap_path": "/labelmap/coco-80.txt",  # YOLO usa las 80 clases de COCO, no las 91 del ssdlite
+}
+
+
+def hay_yolo(carpeta: Path = CARPETA) -> bool:
+    return (carpeta / "config" / "model_cache" / MODELO_YOLO).is_file()
+
+
+def generar_config(camaras: list[dict], mascotas: dict[str, str] | None = None, yolo: bool = False) -> str:
     """El config.yml de Frigate (JSON, que también es YAML válido) sin contraseñas."""
     config = {
         # Sin «version», Frigate la «migra» desde 0.14 en cada arranque, la reescribe y vaciaba la parte de
@@ -117,17 +173,13 @@ def generar_config(camaras: list[dict]) -> str:
         "version": "0.18-0",
         "mqtt": {"enabled": False},
         "detectors": {"ov": {"type": "openvino", "device": "CPU"}},
-        "model": {
-            "width": 300, "height": 300, "input_tensor": "nhwc", "input_pixel_format": "bgr",
-            "path": "/openvino-model/ssdlite_mobilenet_v2.xml",
-            "labelmap_path": "/openvino-model/coco_91cl_bkgr.txt",
-        },
+        "model": dict(MODELO_YOLOV9 if yolo else MODELO_SSDLITE),
         "objects": {"track": list(OBJETOS),
                     "filters": {objeto: dict(valores) for objeto, valores in FILTROS.items()},
                     # Sin la foto entera: las miniaturas recortadas del objeto (en la foto entera, un cuadro
                     # chico se perdía y el modelo describía otra cosa).
                     "genai": {"enabled": True, "use_snapshot": False, "prompt": PROMPT_DESCRIPCION,
-                              "object_prompts": {objeto: prompt_de(objeto) for objeto in OBJETOS},
+                              "object_prompts": {objeto: prompt_de(objeto, mascotas) for objeto in OBJETOS},
                               "objects": list(OBJETOS)}},
         "genai": {"jarvis": {"provider": "ollama", "base_url": OLLAMA_DESDE_DOCKER, "model": MODELO_VISION,
                              "roles": ["descriptions"]}},
@@ -173,7 +225,10 @@ def escribir_config(camaras: list[dict], carpeta: Path = CARPETA) -> Path:
     (carpeta / "config").mkdir(parents=True, exist_ok=True)
     (carpeta / "media").mkdir(parents=True, exist_ok=True)
     ruta = carpeta / "config" / "config.yml"
-    nuevo = generar_config(camaras)
+    yolo = hay_yolo(carpeta)
+    if not yolo:
+        log.info("Frigate: no está %s en config/model_cache; uso el detector de la imagen (ssdlite).", MODELO_YOLO)
+    nuevo = generar_config(camaras, leer_mascotas(carpeta), yolo)
     if not ruta.is_file() or ruta.read_text(encoding="utf-8") != nuevo:
         ruta.write_text(nuevo, encoding="utf-8")
     return ruta
@@ -479,9 +534,33 @@ def eventos_entre(desde: float, hasta: float, camaras: list[str] | None = None, 
     return sorted(datos, key=lambda e: e.get("start_time") or 0)
 
 
-def descripcion(evento: dict) -> str:
+def _descripcion_cruda(evento: dict) -> str:
     datos = evento.get("data") or {}
     return " ".join(str(datos.get("description") or evento.get("description") or "").split())
+
+
+_ANIMAL_DICHO = re.compile(r"^[«\"'\s*]*(?P<animal>perro|gato)\s*[:.\-–]\s*", re.IGNORECASE)
+
+
+def descripcion(evento: dict) -> str:
+    """La descripción del modelo de visión, sin el «Perro:» / «Gato:» con que empieza la de los animales."""
+    texto = _descripcion_cruda(evento)
+    dicho = _ANIMAL_DICHO.match(texto)
+    if dicho is None:
+        return texto
+    resto = texto[dicho.end():]
+    return resto[:1].upper() + resto[1:]
+
+
+def etiqueta(evento: dict) -> str | None:
+    """«persona», «auto», «perro» o «gato»: la del detector, salvo en los animales, donde manda lo que vio el
+    modelo de visión («Perro: Firulais está…» con el detector diciendo gato)."""
+    propia = ETIQUETAS.get(evento.get("label", ""))
+    if propia in ANIMALES:
+        dicho = _ANIMAL_DICHO.match(_descripcion_cruda(evento))
+        if dicho is not None:
+            return dicho.group("animal").casefold()
+    return propia
 
 
 def es_falsa_alarma(evento: dict) -> bool:
@@ -511,10 +590,10 @@ def resumir(eventos: list[dict], nombres: dict[str, str], periodo_texto: str) ->
     for camara in sorted({e["camera"] for e in utiles_}):
         de_esta = [e for e in utiles_ if e["camera"] == camara]
         conteo = []
-        for clave, etiqueta in ETIQUETAS.items():
-            n = sum(1 for e in de_esta if e.get("label") == clave)
+        for nombre_etiqueta in ETIQUETAS.values():
+            n = sum(1 for e in de_esta if etiqueta(e) == nombre_etiqueta)
             if n:
-                singular, plural = ARTICULOS[etiqueta]
+                singular, plural = ARTICULOS[nombre_etiqueta]
                 conteo.append(singular if n == 1 else f"{plural} {n} veces")
         hora = lambda e: dt.datetime.fromtimestamp(e["start_time"]).strftime("%H:%M")  # noqa: E731
         rango_horas = (f" (a las {hora(de_esta[0])})" if len(de_esta) == 1
@@ -524,7 +603,7 @@ def resumir(eventos: list[dict], nombres: dict[str, str], periodo_texto: str) ->
     detalle = []
     for evento in utiles_[-MAX_DETALLE:]:
         momento = dt.datetime.fromtimestamp(evento["start_time"]).strftime("%H:%M")
-        que = descripcion(evento) or ETIQUETAS[evento["label"]].capitalize() + " (sin descripción todavía)."
+        que = descripcion(evento) or (etiqueta(evento) or "algo").capitalize() + " (sin descripción todavía)."
         detalle.append(f"- {momento}, {nombres.get(evento['camera'], evento['camera'])}: {que}")
     if len(utiles_) > MAX_DETALLE:
         detalle.insert(0, f"Las últimas {MAX_DETALLE}:")

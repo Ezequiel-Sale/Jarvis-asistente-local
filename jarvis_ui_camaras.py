@@ -548,7 +548,7 @@ class Grabaciones:
                             highlightbackground=t.BORDER)
             fila.pack(fill="x", pady=(0, 6), padx=(0, 6))
             cuando = dt.datetime.fromtimestamp(evento["start_time"])
-            que = jarvis_frigate.ETIQUETAS.get(evento.get("label", ""), "algo").capitalize()
+            que = (jarvis_frigate.etiqueta(evento) or "algo").capitalize()
             arriba = tk.Label(fila, text=f"{cuando:%H:%M:%S}  ·  {que.upper()}", bg=t.PANEL_LIGHT, fg=t.CYAN,
                               font=("Consolas", 9, "bold"), anchor="w")
             arriba.pack(fill="x")
@@ -695,7 +695,7 @@ class Grabaciones:
         self._foto = None
         self.video.configure(image="", text="Cargando…")
         cuando = dt.datetime.fromtimestamp(evento["start_time"])
-        que = jarvis_frigate.ETIQUETAS.get(evento.get("label", ""), "algo").capitalize()
+        que = (jarvis_frigate.etiqueta(evento) or "algo").capitalize()
         self.titulo.configure(text=f"{self.camara['nombre']}  ·  {cuando:%d/%m %H:%M:%S}  ·  {que} (Frigate)",
                               fg=t.TEXT)
 
@@ -777,7 +777,7 @@ def describir_deteccion(evento: dict) -> str:
     import jarvis_frigate
 
     cuando = dt.datetime.fromtimestamp(evento["start_time"])
-    que = jarvis_frigate.ETIQUETAS.get(evento.get("label", ""), "algo").capitalize()
+    que = (jarvis_frigate.etiqueta(evento) or "algo").capitalize()
     texto = jarvis_frigate.descripcion(evento)
     linea = f"{cuando:%H:%M:%S}  {que}"
     return f"{linea}  · {texto[:70]}{'…' if len(texto) > 70 else ''}" if texto else linea
