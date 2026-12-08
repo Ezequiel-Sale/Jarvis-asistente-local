@@ -254,6 +254,7 @@ class Inicio:
         self._icono_color = ""
         self._datos = None
         self._iconos_tarjetas: list[tuple[tk.Label, str]] = []
+        self.retirada = False
 
         lienzo = tk.Canvas(page, bg=t.BG, highlightthickness=0, bd=0)
         lienzo.pack(fill="both", expand=True)
@@ -702,8 +703,8 @@ class Inicio:
 
     def reloj(self) -> None:
         reloj = getattr(self.app, "home_clock", None)
-        if reloj is None or not reloj.winfo_exists():
-            return
+        if reloj is None or not reloj.winfo_exists() or self.retirada:
+            return  # (2026-12-07) la vista vieja, rehecha por un cambio de escala, deja de andar
         import jarvis_dashboard
 
         ahora = datetime.now()

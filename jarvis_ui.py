@@ -398,7 +398,7 @@ class JarvisUIMixin:
             if anterior is not None:
                 logging.info("DPI de la ventana: %s → %s (fuentes y barra lateral reajustadas).", anterior, dpi)
 
-        SECCIONES_A_REHACER = ("chat", "juegos", "rutinas", "tele")
+        SECCIONES_A_REHACER = ("inicio", "chat", "juegos", "rutinas", "tele")
 
         def _rehacer_por_dpi(self) -> None:
             """Lo que se mide en píxeles al armarse, de nuevo con la escala nueva (2026-12-03: al 300 % las
@@ -420,8 +420,11 @@ class JarvisUIMixin:
                     self._fit_chat_text()
                     # Al volver a un monitor de menos escala el chat quedaba «mirando» más allá del final
                     # (en blanco): se recalcula su área, también cuando los textos terminan de reacomodarse.
-                    for espera in (60, 700, 1500):
-                        self.root.after(espera, self._reacomodar_chat)
+                    # 2026-12-07: a tiempos fijos no alcanzaba (los textos terminaban de reacomodarse después
+                    # y el marco quedaba con 660 a 5000 px vacíos al final): se mira un rato y se corrige
+                    # cada vez que el marco no coincide con lo que pide.
+                    self.root.after(60, self._reacomodar_chat)
+                    self.root.after(300, lambda: self._vigilar_alto_chat(self.VUELTAS_ALTO_CHAT))
                 elif nombre == "juegos":
                     lista = self.__dict__.get("games_list")
                     if lista is not None and lista.winfo_exists():
@@ -439,6 +442,19 @@ class JarvisUIMixin:
                         panel._columnas = 0
                         panel._dibujar()  # de nuevo: íconos y medidas con la escala nueva
                         self._reacomodar_lienzo(panel.canvas)
+                elif nombre == "inicio":
+                    # 2026-12-07: con la tele (300 %) como monitor principal Jarvis arranca a 288 DPI y pasa
+                    # a su monitor: Inicio quedaba con las medidas de la tele (reloj encima del saludo).
+                    pagina = self.__dict__.get("_pages", {}).get("inicio")
+                    anterior = self.__dict__.get("_vista_inicio")
+                    if pagina is not None and anterior is not None:
+                        datos = getattr(anterior, "_datos", None)
+                        anterior.retirada = True  # su reloj deja de andar
+                        for hijo in pagina.winfo_children():
+                            hijo.destroy()
+                        self._build_home_page(pagina)
+                        if datos is not None:
+                            self._vista_inicio.pintar(datos)
                 elif nombre == "tele":
                     pagina = self.__dict__.get("_pages", {}).get("tele")
                     if pagina is not None and self.__dict__.get("_render_tv_apps") is not None:
@@ -479,6 +495,22 @@ class JarvisUIMixin:
             arriba, abajo = lienzo.yview()
             if abajo >= 1.0 and arriba > 0:
                 lienzo.yview_moveto(1.0)
+
+        VUELTAS_ALTO_CHAT = 20  # cada 300 ms: 6 s después del cambio de escala
+
+        def _vigilar_alto_chat(self, restantes: int) -> None:
+            """Tk no achica el marco de los mensajes (ventana de un lienzo con alto 0 = «el que pida») cuando
+            su contenido se encoge después de un DPI alto: si no coinciden, ``_reacomodar_chat``."""
+            mensajes = self.__dict__.get("messages")
+            try:
+                if mensajes is None or not mensajes.winfo_exists():
+                    return
+                if mensajes.winfo_height() != mensajes.winfo_reqheight():
+                    self._reacomodar_chat()
+            except tk.TclError:
+                return
+            if restantes > 1:
+                self.root.after(300, lambda: self._vigilar_alto_chat(restantes - 1))
 
         def _reacomodar_chat(self) -> None:
             """Tras pasar por un DPI alto, el marco de los mensajes se quedaba con el alto grande (Tk no lo

@@ -96,6 +96,33 @@ class DpiTests(unittest.TestCase):
         self.assertEqual(region[3], self.vista.messages.winfo_reqheight())
         self.assertEqual(self.vista.chat_canvas.yview()[1], 1.0)
 
+    def test_chat_height_is_watched_until_it_matches(self) -> None:
+        """2026-12-07: al volver de la tele (monitor 3 como principal) el marco quedaba más alto que su
+        contenido después de los reajustes a tiempo fijo y el chat se veía vacío."""
+        mensajes = Mock()
+        mensajes.winfo_exists.return_value = True
+        alturas = iter([(4116, 3456), (3456, 3456)])
+        actual = {}
+
+        def alto():
+            actual["par"] = next(alturas, (3456, 3456))
+            return actual["par"][0]
+
+        mensajes.winfo_height.side_effect = alto
+        mensajes.winfo_reqheight.side_effect = lambda: actual["par"][1]
+        self.vista.messages = mensajes
+        self.vista._reacomodar_chat = Mock()
+        programadas = []
+        self.vista.root = Mock()
+        self.vista.root.after.side_effect = lambda ms, f: programadas.append(f)
+        self.vista._vigilar_alto_chat(3)
+        self.vista._reacomodar_chat.assert_called_once()
+        programadas.pop()()
+        programadas.pop()()
+        self.assertEqual(programadas, [])  # tres vueltas y termina
+        self.vista._reacomodar_chat.assert_called_once()  # ya coincidía: no lo vuelve a tocar
+        self.vista.root = self.root
+
     def test_only_the_visible_section_is_rebuilt_at_once(self) -> None:
         """2026-12-03 (fluidez): al cambiar de escala se rehace solo la sección a la vista; las demás, al entrar."""
         self.vista._show_page("chat")
@@ -107,6 +134,25 @@ class DpiTests(unittest.TestCase):
         self.vista._show_page("tele")
         self.assertNotIn("tele", pendientes)
         self.vista._aplicar_dpi(96)
+
+    def test_home_is_rebuilt_with_the_new_scale(self) -> None:
+        """2026-12-07: con la tele como monitor principal Jarvis arranca a 288 DPI y pasa a su monitor; Inicio
+        quedaba con las medidas de la tele (el reloj encima del saludo)."""
+        self.vista._show_page("inicio")
+        vieja = self.vista._vista_inicio
+        self.assertAlmostEqual(vieja.e, 1, places=1)
+        self.vista._dpi_aplicado = 96
+        self.vista._aplicar_dpi(288)
+        nueva = self.vista._vista_inicio
+        self.assertIsNot(nueva, vieja)
+        self.assertAlmostEqual(nueva.e, 3, places=1)
+        self.assertNotIn("inicio", self.vista._paginas_por_rehacer)
+        self.assertTrue(self.vista.home_clock.winfo_exists())
+        self.assertNotIn("--", self.vista.home_clock.cget("text"))  # el reloj de la vista nueva anda
+        self.assertTrue(vieja.retirada)
+        vieja.reloj()  # el reloj de la vista vieja ya no anda (no toca lo destruido)
+        self.vista._aplicar_dpi(96)
+        self.assertAlmostEqual(self.vista._vista_inicio.e, 1, places=1)
 
     def test_title_bar_mode_is_set_before_the_window(self) -> None:
         """2026-11-30: la barra del título quedaba con la escala del arranque (per-monitor v1)."""
