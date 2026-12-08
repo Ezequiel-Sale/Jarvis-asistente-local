@@ -1643,6 +1643,8 @@ class JarvisApp(
 
     def _finish_close(self) -> None:
         self._closing_finished = True
+        logging.info("Servicios detenidos; se cierra la ventana.")
+        _vigia_de_salida(core.APP_DIR / "logs" / "salida_trabada.txt")
         self.tray_icon.stop()
         self.root.destroy()
 
@@ -1676,6 +1678,9 @@ class JarvisApp(
             logging.exception("Tampoco se pudo recuperar del error del evento.")
 
 
+SALIDA_MAXIMA = 10.0
+
+
 def _vigia_de_arranque(destino: Path, segundos: float = 90.0):
     """Si el arranque no termina en ``segundos``, ``faulthandler`` escribe en ``destino`` dónde estaba
     cada hilo. Devuelve la función que lo apaga (se llama cuando la ventana ya respondió)."""
@@ -1696,6 +1701,58 @@ def _vigia_de_arranque(destino: Path, segundos: float = 90.0):
         archivo.close()
 
     return apagar
+
+
+def _vigia_de_salida(destino: Path, segundos: float = SALIDA_MAXIMA, *, vigia=None) -> bool:
+    """2026-12-07: al instalar, Jarvis tardó más de un minuto en desaparecer después de detener Docker (la
+    ventana ya cerrada, algo de Python o de una librería sin terminar). Si el proceso sigue vivo ``segundos``
+    después, ``faulthandler`` escribe en ``destino`` dónde estaba cada hilo y lo termina: ya no queda nada
+    que guardar (servicios detenidos, la base y los JSON se escriben al momento)."""
+    if vigia is None:
+        import faulthandler
+
+        vigia = faulthandler.dump_traceback_later
+    try:
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        archivo = destino.open("w", encoding="utf-8")
+        archivo.write(f"Cierre del {time.strftime('%Y-%m-%d %H:%M:%S')}: si hay pilas abajo, la salida se "
+                      f"trabó más de {segundos:.0f} s y se forzó.\n")
+        archivo.flush()
+        vigia(segundos, exit=True, file=archivo)
+        return True
+    except (OSError, RuntimeError, ValueError):
+        logging.debug("No se pudo poner el vigía de la salida.", exc_info=True)
+        return False
+
+
+def _terminar_proceso(*, kernel32=None, sensores=None, apagar_registro=logging.shutdown) -> None:
+    """Con la ventana cerrada y todo detenido, termina el proceso enseguida.
+
+    2026-12-07 (pilas de ``_vigia_de_salida``): la salida de Python quedaba en ``pythonnet.unload`` (el .NET de
+    los sensores de LibreHardwareMonitor) y, aun con ``_exit``, Windows esperaba a que .NET se despidiera: de
+    9 s a más de un minuto con el proceso vivo (y el instalador o «reiniciá Jarvis» esperando).
+    ``TerminateProcess`` no pasa por eso; antes se cierran los sensores y se vuelca el registro."""
+    import ctypes
+    from ctypes import wintypes
+
+    if sensores is None:
+        import jarvis_hardware
+
+        sensores = jarvis_hardware.sensores
+    try:
+        sensores.cerrar()
+    except Exception:
+        logging.debug("No se pudieron cerrar los sensores.", exc_info=True)
+    logging.info("Ventana cerrada; termina el proceso.")
+    apagar_registro()
+    try:
+        if kernel32 is None:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            kernel32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+        kernel32.TerminateProcess(kernel32.GetCurrentProcess(), 0)
+    except Exception:
+        pass  # sigue la salida normal de Python (lenta, pero sale)
 
 
 def dpi_por_monitor() -> bool:
@@ -1774,10 +1831,14 @@ def main() -> None:
     app = JarvisApp(root, icon_path)
     root.after(2000, vigia)  # ya arrancó: se apaga el vigía
     instance.start_listener(lambda: app.events.put(("tray_show",)))
+    app_cerrada = False
     try:
         root.mainloop()
+        app_cerrada = app._closing_finished
     finally:
         instance.release()
+        if app_cerrada:
+            _terminar_proceso()
 
 
 if __name__ == "__main__":

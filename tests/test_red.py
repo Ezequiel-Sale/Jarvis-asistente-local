@@ -108,6 +108,47 @@ class VigiaArranqueTests(unittest.TestCase):
             self.assertNotIn("Thread 0x", destino.read_text(encoding="utf-8"))
         faulthandler.cancel_dump_traceback_later()
 
+    def test_exit_watchdog_forces_the_exit_with_stacks(self):
+        """2026-12-07: la salida se trababa más de un minuto; el vigía la termina y deja las pilas."""
+        import tempfile
+
+        from jarvis_app import SALIDA_MAXIMA, _vigia_de_salida
+
+        llamadas = []
+
+        def vigia(segundos, *, exit, file):
+            llamadas.append((segundos, exit))
+            file.close()  # el de verdad lo deja abierto hasta que termina el proceso
+
+        with tempfile.TemporaryDirectory() as carpeta:
+            destino = Path(carpeta) / "logs" / "salida_trabada.txt"
+            self.assertTrue(_vigia_de_salida(destino, vigia=vigia))
+            self.assertEqual(llamadas, [(SALIDA_MAXIMA, True)])
+            self.assertIn("la salida se trabó", destino.read_text(encoding="utf-8"))
+
+
+    def test_after_a_clean_close_the_process_ends_without_waiting_for_dotnet(self):
+        """2026-12-07: la salida esperaba a .NET (pythonnet.unload) de 9 s a más de un minuto."""
+        from jarvis_app import _terminar_proceso
+
+        orden = []
+        kernel32 = Mock()
+        kernel32.GetCurrentProcess.return_value = -1
+        kernel32.TerminateProcess.side_effect = lambda h, c: orden.append(("terminar", h, c))
+        sensores = Mock()
+        sensores.cerrar.side_effect = lambda: orden.append(("sensores",))
+        _terminar_proceso(kernel32=kernel32, sensores=sensores, apagar_registro=lambda: orden.append(("registro",)))
+        self.assertEqual(orden, [("sensores",), ("registro",), ("terminar", -1, 0)])
+
+    def test_a_failing_sensor_close_still_ends_the_process(self):
+        from jarvis_app import _terminar_proceso
+
+        kernel32 = Mock()
+        sensores = Mock()
+        sensores.cerrar.side_effect = RuntimeError("driver")
+        _terminar_proceso(kernel32=kernel32, sensores=sensores, apagar_registro=lambda: None)
+        kernel32.TerminateProcess.assert_called_once()
+
 
 class CargaNativaTests(unittest.TestCase):
     def test_the_three_native_loads_take_turns(self):
