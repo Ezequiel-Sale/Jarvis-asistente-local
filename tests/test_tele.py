@@ -248,6 +248,21 @@ class ControlTests(unittest.TestCase):
         for oido in ("triple ey", "triplay", "triple A"):
             self.assertEqual(self.control.abrir_app(oido), "Tripley")
         self.assertEqual(remoto.apps, ["https://www.netflix.com/title"])
+        # 2026-12-08: «Pon triple A en la tele» se tomaba como mover una ventana a la tele (que no era monitor).
+        self.addCleanup(tv.anotar_apps, ())
+        self.assertEqual(tv.detectar("Pon triple A en la tele"), ("tv_open_app", {"app": "Tripley"}))
+        self.assertIsNone(tv.detectar("pon Brave en la tele"))  # no es app de la tele: sigue siendo mover la ventana
+
+    def test_put_app_on_tv_only_for_known_apps(self) -> None:
+        """«Pon TryPlay en la tele» como lo oye Whisper; con nombres que no son de la tele, nada."""
+        self.addCleanup(tv.anotar_apps, ())
+        tv.anotar_apps(["TryPlay", "Red Bull TV", "Proton VPN"])
+        for frase in ("Pon triple A en la tele", "Pon TripPlay en la tele", "Pon 3Play en la tele",
+                      "ponele TryPlay en la tele"):
+            self.assertEqual(tv.detectar(frase), ("tv_open_app", {"app": "TryPlay"}), frase)
+        for frase in ("pon Discord en la tele", "pon Brave en la tele", "pon el monitor 2 en la tele"):
+            self.assertIsNone(tv.detectar(frase), frase)
+        self.assertEqual(tv.detectar("pon Netflix en la tele"), ("tv_open_app", {"app": "netflix"}))  # la lista fija
 
     def test_measures_how_long_network_standby_lasts(self) -> None:
         """Apagada a las 0 h, sigue en la red un rato y después deja de responder: se anota."""

@@ -408,6 +408,7 @@ class ControlTV:
         self.estado = EstadoTV()
         self._config = self._leer_config()
         self._aplicar_config()
+        self._anotar_nombres()
         self._apagada_desde = self._config.get("reposo_desde")  # sobrevive a reiniciar Jarvis
 
     # --- configuración -------------------------------------------------------
@@ -429,6 +430,11 @@ class ControlTV:
     def _guardar_config(self) -> None:
         self._carpeta.mkdir(parents=True, exist_ok=True)
         (self._carpeta / ARCHIVO_CONFIG).write_text(json.dumps(self._config, ensure_ascii=False), encoding="utf-8")
+        self._anotar_nombres()
+
+    def _anotar_nombres(self) -> None:
+        """Los nombres de las apps conocidas, para que ``detectar`` reconozca «pon TryPlay en la tele»."""
+        anotar_apps(self._nombrar(p) for p in self._paquetes_conocidos())
 
     def _aplicar_config(self) -> None:
         self.estado.host = str(self._config.get("host") or "")
@@ -853,23 +859,12 @@ class ControlTV:
     def _app_parecida(self, texto: str, minimo: float = 0.8) -> str | None:
         """Nombre de app que suena como ``texto`` (Whisper oye «Tripley» como «triple ey», «triplay» o
         «triple A»), si hay uno claro; con la misma clave fonética que las ventanas («Cloudy» → Claude)."""
-        from difflib import SequenceMatcher
-
-        from jarvis_windows import clave_fonetica
-
-        buscado = clave_fonetica(texto)
-        if len(buscado) < 3:
-            return None
         nombres = {nombre for nombre, _enlace in APPS.values()}
         nombres |= {self._nombrar(p) for p in self._paquetes_conocidos()}
-        puntajes = sorted(((SequenceMatcher(None, buscado, clave_fonetica(n)).ratio(), n) for n in nombres),
-                          reverse=True)
-        if not puntajes or puntajes[0][0] < minimo:
-            return None
-        if len(puntajes) > 1 and puntajes[1][0] >= puntajes[0][0] - 0.05:
-            return None  # dos parecidas por igual: mejor no adivinar
-        logging.info("«%s» se tomó como la app %s de la tele (nombre parecido).", texto, puntajes[0][1])
-        return puntajes[0][1]
+        elegida = app_parecida(texto, nombres, minimo)
+        if elegida is not None:
+            logging.info("«%s» se tomó como la app %s de la tele (nombre parecido).", texto, elegida)
+        return elegida
 
     def abrir_app(self, app: str) -> str:
         """Enlace web por el protocolo del control; un paquete, por ADB (la TCL rechaza abrir
@@ -1046,7 +1041,38 @@ def _normalizar(texto: str) -> str:
 _TELE = r"(?:la\s+)?(?:tele|tv|teve|televisor|television|smart\s*tv)"
 _EN_TELE = rf"(?:\s+(?:de|a|en|para)\s+{_TELE})"
 _NUM = r"(?P<n>\d{1,3})"
-_PATRONES: list[tuple[re.Pattern, Callable[[re.Match], tuple[str, dict]]]] = []
+_PATRONES: list[tuple[re.Pattern, Callable[[re.Match], tuple[str, dict] | None]]] = []
+
+# Nombres de las apps que la tele conoce (instaladas y aprendidas), los anota ``TV`` (2026-12-08: «pon TryPlay
+# en la tele» se tomaba como mover una ventana a la tele, que no estaba como monitor, y fallaba).
+_nombres_apps: tuple[str, ...] = ()
+# Los números como suenan en inglés, que es como se llaman las apps (Whisper oye «TryPlay» como «3Play»).
+_NUMEROS_EN_INGLES = {"1": "wan", "2": "tu", "3": "tri", "4": "for"}
+
+
+def anotar_apps(nombres) -> None:
+    global _nombres_apps
+    _nombres_apps = tuple(dict.fromkeys(n for n in nombres if n))
+
+
+def app_parecida(texto: str, nombres, minimo: float = 0.8) -> str | None:
+    """El nombre de ``nombres`` que suena como ``texto`` (Whisper oye «TryPlay» como «triple A», «TripPlay» o
+    «3Play»), si hay uno claro; con la clave fonética de las ventanas («Cloudy» → Claude)."""
+    from difflib import SequenceMatcher
+
+    from jarvis_windows import clave_fonetica
+
+    texto = re.sub(r"\d", lambda m: _NUMEROS_EN_INGLES.get(m.group(), m.group()), texto)
+    buscado = clave_fonetica(texto)
+    if len(buscado) < 3:
+        return None
+    puntajes = sorted(((SequenceMatcher(None, buscado, clave_fonetica(n)).ratio(), n) for n in set(nombres)),
+                      reverse=True)
+    if not puntajes or puntajes[0][0] < minimo:
+        return None
+    if len(puntajes) > 1 and puntajes[1][0] >= puntajes[0][0] - 0.05:
+        return None  # dos parecidas por igual: mejor no adivinar
+    return puntajes[0][1]
 
 
 def _frase(patron: str):
@@ -1142,6 +1168,14 @@ def _app_libre(m):
     return "tv_open_app", {"app": m.group("app")}
 
 
+@_frase(rf"^(?:pon|pone|ponme|ponele)\s+(?:el\s+|la\s+)?(?P<app>[a-z0-9][a-z0-9 ]{{1,30}}?)\s+(?:en|de)\s+{_TELE}$")
+def _poner_app(m):
+    """«Pon TryPlay en la tele»: solo si es una app que la tele conoce; si no, «pon Brave en la tele» sigue siendo
+    mover la ventana (``jarvis_commands.detectar_mover_ventana``)."""
+    app = app_parecida(m.group("app"), _nombres_apps)
+    return ("tv_open_app", {"app": app}) if app else None
+
+
 def detectar(texto: str) -> tuple[str, dict[str, object]] | None:
     """«Prende la tele», «sube el volumen de la tele 10», «abre Netflix en la tele»,
     «pon la tele en HDMI 2», «pausa la tele»… (solo con «tele/TV/televisor» en la frase)."""
@@ -1153,5 +1187,7 @@ def detectar(texto: str) -> tuple[str, dict[str, object]] | None:
     for patron, funcion in _PATRONES:
         coincidencia = patron.fullmatch(consulta)
         if coincidencia:
-            return funcion(coincidencia)
+            resultado = funcion(coincidencia)
+            if resultado is not None:
+                return resultado
     return None
