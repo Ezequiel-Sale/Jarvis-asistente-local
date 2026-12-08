@@ -154,6 +154,25 @@ class DpiTests(unittest.TestCase):
         self.vista._aplicar_dpi(96)
         self.assertAlmostEqual(self.vista._vista_inicio.e, 1, places=1)
 
+    def test_tk_scale_reset_by_windows_is_corrected(self) -> None:
+        """2026-12-08: al apagarse y volver la tele (WM_DISPLAYCHANGE), Windows le devolvía a Tk la escala de la
+        tele con la ventana en un monitor al 100 %: Cámaras salía al triple y el vigilante no lo notaba."""
+        import jarvis_theme
+
+        self.vista._dpi_aplicado = 96
+        self.vista._dpi_ventana = lambda: 96
+        self.vista._camaras = Mock(return_value=Mock(camaras=[]))
+        vieja = self.vista._vista_camaras
+        self.root.tk.call("tk", "scaling", 288 / 72)  # lo que hace Windows
+        with patch.object(jarvis_theme, "_actual", "nebula"):
+            self.vista._show_page("camaras")
+            self.vista._vigilar_dpi()
+        self.assertAlmostEqual(float(self.root.winfo_fpixels("1i")), 96, delta=1)
+        nueva = self.vista._vista_camaras
+        self.assertIsNot(nueva, vieja)
+        familia, tamano = self.root.tk.splitlist(nueva.b_avisos.cget("font"))[:2]
+        self.assertEqual((familia, tamano), ("Bahnschrift SemiBold", "-11"))  # en píxeles, a 96 DPI
+
     def test_title_bar_mode_is_set_before_the_window(self) -> None:
         """2026-11-30: la barra del título quedaba con la escala del arranque (per-monitor v1)."""
         import inspect

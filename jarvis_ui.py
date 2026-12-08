@@ -344,8 +344,17 @@ class JarvisUIMixin:
                 if not self.root.winfo_exists():
                     return
                 dpi = self._dpi_ventana()
-                if dpi != self.__dict__.get("_dpi_aplicado"):
+                aplicado = self.__dict__.get("_dpi_aplicado")
+                if dpi != aplicado:
                     self._aplicar_dpi(dpi)
+                elif abs(float(self.root.winfo_fpixels("1i")) - dpi) > 1:
+                    # 2026-12-08: un cambio de pantallas de Windows (WM_DISPLAYCHANGE: la tele que se apaga y
+                    # vuelve) le devuelve a Tk la escala del monitor principal (la tele, 288 DPI) aunque la
+                    # ventana siga en un monitor al 100 %: lo que se armaba después salía al triple (Cámaras).
+                    logging.info("La escala de Tk se desfasó (%.0f DPI con la ventana a %s): se corrige.",
+                                 float(self.root.winfo_fpixels("1i")), dpi)
+                    self._aplicar_dpi(dpi)
+                    self._rehacer_por_dpi()  # lo armado con la escala equivocada
             except Exception:
                 logging.exception("No se pudo ajustar la ventana al DPI del monitor.")
             self.root.after(self.INTERVALO_DPI_MS, self._vigilar_dpi)
@@ -398,7 +407,7 @@ class JarvisUIMixin:
             if anterior is not None:
                 logging.info("DPI de la ventana: %s → %s (fuentes y barra lateral reajustadas).", anterior, dpi)
 
-        SECCIONES_A_REHACER = ("inicio", "chat", "juegos", "rutinas", "tele")
+        SECCIONES_A_REHACER = ("inicio", "chat", "juegos", "rutinas", "tele", "camaras")
 
         def _rehacer_por_dpi(self) -> None:
             """Lo que se mide en píxeles al armarse, de nuevo con la escala nueva (2026-12-03: al 300 % las
@@ -464,6 +473,27 @@ class JarvisUIMixin:
                         refrescar = getattr(self, "_refresh_tv_views", None)
                         if callable(refrescar):
                             refrescar()
+                elif nombre == "camaras":
+                    # 2026-12-08: el panel PTZ, las tarjetas y la lista de grabaciones se miden en píxeles.
+                    pagina = self.__dict__.get("_pages", {}).get("camaras")
+                    anterior = self.__dict__.get("_vista_camaras")
+                    if pagina is not None and anterior is not None:
+                        a_la_vista = self.__dict__.get("_current_page") == "camaras"
+                        ampliada, en_grabaciones = anterior.ampliada, anterior._en_grabaciones
+                        anterior.salir()
+                        for hijo in pagina.winfo_children():
+                            hijo.destroy()
+                        self._build_cameras_page(pagina)
+                        nueva = self._vista_camaras
+                        nueva.ampliada = ampliada
+                        if a_la_vista:
+                            if en_grabaciones:
+                                nueva.alternar_grabaciones(True)
+                            nueva.entrar()
+                if nombre in ("inicio", "tele", "camaras"):
+                    pagina = self.__dict__.get("_pages", {}).get(nombre)
+                    if pagina is not None:
+                        self._contornear(pagina)  # la letra de los botones del tema en lo recién armado
             except Exception:
                 logging.exception("No se pudo rearmar la sección %s con la escala nueva.", nombre)
                 return
@@ -1727,7 +1757,11 @@ class JarvisUIMixin:
                         if original is None:
                             original = widget._jarvis_fuente = widget.cget("font")
                         tamano = abs(int(tkfont.Font(root=widget, font=original).actual("size")))
-                        widget.configure(font=(familia, tamano))  # más grande cortaba AJUSTES abajo
+                        # En píxeles del DPI aplicado (2026-12-08): en puntos dependía de la escala de Tk, que
+                        # Windows puede cambiar por su cuenta (botones de Cámaras al triple).
+                        dpi = self.__dict__.get("_dpi_aplicado")
+                        widget.configure(font=(familia, -max(1, round(tamano * dpi / 72)) if dpi else tamano))
+                        # (más grande cortaba AJUSTES abajo)
                     elif original is not None:
                         widget.configure(font=original)
                         del widget._jarvis_fuente
