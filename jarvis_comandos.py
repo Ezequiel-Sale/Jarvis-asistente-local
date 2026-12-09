@@ -155,6 +155,8 @@ CATALOGO: tuple[Seccion, ...] = (
         "hip-hop, latina (cumbia), jazz, clásica, acústica, juegos, películas, parlantes chicos y, para el micrófono, "
         "sin zumbido y voz de radio."),
        ("¿Cómo está el ecualizador del micrófono?", "La ganancia y cuánto están los graves, medios y agudos."),
+       ("Evitá la saturación de los auriculares / Que no sature",
+        "Baja la ganancia lo justo para que no se recorte el sonido (ese ruido «roto»); subí el volumen de Windows."),
        ("Abrí el ecualizador", "La sección Sonido, con las 15 bandas para mover a mano.")),
     _s("🖥", "Monitores",
        ("Desactiva el monitor 3", "Apaga esa pantalla para Windows."),

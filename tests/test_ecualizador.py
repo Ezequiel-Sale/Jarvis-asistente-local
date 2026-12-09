@@ -125,6 +125,25 @@ class AjustesTests(_Base):
         with self.assertRaises(eq.ErrorEcualizador):
             self.eq.aplicar("tele", "status")
 
+    def test_saturacion(self):
+        """2026-12-09: «siento un ruido, como de saturación»: ganancia +20, Loudness (+6) y el ejemplo de Equalizer
+        APO (+4) pasaban de 0 dB. ``pico`` lo calcula y «sin_saturar» deja la ganancia justa, sin el ejemplo."""
+        (self.carpeta / "example.txt").write_text(
+            "Filter  1: ON  PK       Fc    20,0 Hz  Gain   4,0 dB  Q  1,00\n"
+            "Filter  2: ON  PK       Fc    45,0 Hz  Gain   2,0 dB  Q  1,00\nFilter  3: OFF None\n", encoding="utf-8")
+        ajuste = self.eq.aplicar("auriculares", "preset", preset="loudness")
+        self.assertEqual(self.eq.refuerzo_incluido(ajuste), 4.0)
+        self.assertEqual(self.eq.pico(ajuste), 20 + 6 + 4)
+        self.assertIn("Puede saturar (hasta +30 dB", eq.resumen("auriculares", ajuste, None, self.eq.pico(ajuste)))
+        ajuste = self.eq.aplicar("auriculares", "sin_saturar")
+        self.assertEqual((ajuste.ganancia, ajuste.extra), (-6.0, []))
+        self.assertEqual(self.eq.pico(ajuste), 0.0)
+        self.assertEqual(eq.leer_ajuste((self.carpeta / "jarvis-auriculares.txt").read_text(encoding="utf-8")).ganancia,
+                         -6.0)
+        self.assertNotIn("Puede saturar", eq.resumen("auriculares", ajuste, None, 0.0))
+        plano = self.eq.aplicar("microfono", "sin_saturar")  # bandas en 0: queda en 0 dB
+        self.assertEqual(plano.ganancia, 0.0)
+
     def test_resumen(self):
         ajuste = self.eq.aplicar("auriculares", "set", zona="graves", db=3)
         texto = eq.resumen("auriculares", ajuste, _equipos()["auriculares"])
@@ -166,6 +185,8 @@ class FrasesTests(unittest.TestCase):
             "Poné el ecualizador del micrófono en sin zumbido": {"device": "microfono", "action": "preset",
                                                                 "preset": "sin_zumbido"},
             "¿Cómo está el ecualizador del micrófono?": {"device": "microfono", "action": "status"},
+            "Evitá la saturación de los auriculares": {"device": "auriculares", "action": "sin_saturar"},
+            "que no sature": {"device": "actual", "action": "sin_saturar"},
         }
         for frase, argumentos in casos.items():
             self.assertEqual(eq.detectar(frase), ("audio_equalizer", argumentos), frase)
@@ -295,6 +316,14 @@ class VistaTests(unittest.TestCase):
         self.assertEqual(app._sonido_ejecutar.call_args.args[0],
                          {"device": "auriculares", "action": "preset", "preset": "rock"})
         self.assertFalse(panel.abierto)
+        # Ganancia +20 con graves en +6 (y +4 de un archivo incluido): aviso de saturación y botón para evitarla.
+        vista.pintar("auriculares", eq.Ajuste(20, [float(v) for v in eq.PRESETS["loudness"]]), _equipos(), 4.0)
+        self.assertTrue(vista.aviso_saturacion.winfo_manager())
+        self.assertIn("+30 dB", vista.texto_saturacion.cget("text"))
+        vista.b_sin_saturar.invoke()
+        self.assertEqual(app._sonido_ejecutar.call_args.args[0], {"device": "auriculares", "action": "sin_saturar"})
+        vista.pintar("auriculares", eq.Ajuste(-6, [float(v) for v in eq.PRESETS["loudness"]]), _equipos(), 0.0)
+        self.assertFalse(vista.aviso_saturacion.winfo_manager())
         vista.elegir("parlantes")
         vista.pintar("parlantes", eq.Ajuste(), _equipos())
         self.assertIn("no está activado", vista.estado.cget("text"))

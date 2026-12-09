@@ -414,9 +414,36 @@ class Ecualizador:
                     raise ErrorEcualizador(f"No conozco la zona «{zona}».")
             elif bandas is None and ganancia is None:
                 raise ErrorEcualizador("Decime qué cambiar: graves, medios, agudos o la ganancia.")
+        elif accion == "sin_saturar":
+            # La ganancia justa para que el refuerzo más alto quede en 0 dB, y sin el refuerzo de graves de ejemplo
+            # de Equalizer APO (``example.txt``, que viene en su configuración inicial).
+            nuevo.extra = [linea for linea in nuevo.extra if linea.replace(" ", "").lower() != "include:example.txt"]
+            nuevo.ganancia = -(max(0.0, max(nuevo.bandas)) + self.refuerzo_incluido(nuevo))
         elif accion != "status":
             raise ErrorEcualizador(f"Acción desconocida: {accion}.")
         return self.guardar(clave, nuevo) if accion != "status" else actual
+
+    # --- Saturación (2026-12-09, pedido del usuario: «siento un ruido, como de saturación») ---------------
+
+    def refuerzo_incluido(self, ajuste: Ajuste) -> float:
+        """El refuerzo más alto de los filtros de otros archivos que incluye (p. ej. ``example.txt``: +4 dB)."""
+        maximo = 0.0
+        for linea in ajuste.extra:
+            orden, _, nombre = linea.partition(":")
+            if orden.strip().lower() != "include":
+                continue
+            try:
+                texto = (self.carpeta / nombre.strip()).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for filtro in re.finditer(r"(?im)^\s*filter[^:]*:\s*on\b.*?gain\s+(-?\d+(?:[.,]\d+)?)\s*db", texto):
+                maximo = max(maximo, _numero(filtro.group(1)))
+        return maximo
+
+    def pico(self, ajuste: Ajuste) -> float:
+        """Cuánto puede subir la señal en el punto más reforzado: ganancia + banda más alta + filtros incluidos.
+        Por encima de 0 dB, lo que suena fuerte se recorta (saturación digital)."""
+        return ajuste.ganancia + max(0.0, max(ajuste.bandas)) + self.refuerzo_incluido(ajuste)
 
     def abrir_editor(self) -> None:
         self._abrir("Editor.exe")
@@ -458,14 +485,18 @@ def _signo(valor: float) -> str:
     return f"{valor:+g}".replace(".", ",") if valor else "0"
 
 
-def resumen(clave: str, ajuste: Ajuste, equipo: Equipo | None) -> str:
-    """«Auriculares: ganancia +20 dB; graves +3, medios 0, agudos −1,5 dB (promedios).»"""
+def resumen(clave: str, ajuste: Ajuste, equipo: Equipo | None, pico: float | None = None) -> str:
+    """«Auriculares: ganancia +20 dB; graves +3, medios 0, agudos −1,5 dB (promedios).» Con ``pico`` por encima de
+    0 dB, el aviso de que puede saturar."""
     definicion = _definicion(clave)
     partes = []
     for zona in ("graves", "medios", "agudos"):
         valores = [g for f, g in zip(BANDAS, ajuste.bandas) if f in ZONAS[zona]]
         partes.append(f"{zona} {_signo(round(sum(valores) / len(valores) * 2) / 2)}")
     texto = f"{definicion.nombre}: ganancia {_signo(ajuste.ganancia)} dB; {', '.join(partes)} dB."
+    if pico is not None and pico > 0:
+        texto += (f" Puede saturar (hasta {_signo(pico)} dB por encima del máximo): decime «evitá la saturación» o "
+                  "bajá la ganancia y subí el volumen de Windows.")
     if equipo is None:
         texto += " No encuentro ese dispositivo conectado."
     elif not equipo.con_apo:
@@ -521,12 +552,19 @@ _ESTADO = (re.compile(rf"^(?:como\s+esta|como\s+tengo|que\s+tiene|que\s+tengo\s+
                       rf"{_DE_DISP}$"),
            re.compile(rf"^(?:cual\s+es|como\s+esta)\s+la\s+ganancia{_DE_DISP}$"))
 _TOMAR = re.compile(r"^(?:usa|volve\s+a\s+usar|recupera)\s+(?:los\s+)?ajustes\s+de\s+jarvis\s+en\s+el\s+ecualizador$")
+# «Evitá la saturación de los auriculares», «sacá la saturación», «que no sature el sonido» (2026-12-09).
+_SIN_SATURAR = re.compile(rf"^(?:(?:evita|evitar|saca|sacale|saca|quita|quitale|corregi|arregla)\s+(?:la\s+)?"
+                          rf"saturacion|que\s+no\s+sature(?:\s+el\s+sonido)?|no\s+satures){_DE_DISP}$")
 
 
 def detectar(texto: str) -> tuple[str, dict[str, object]] | None:
     """«Subí los graves de los auriculares», «bajá los agudos 2 dB», «subí la ganancia del micrófono a 10»,
-    «poné el ecualizador de los parlantes en plano», «¿cómo está el ecualizador del micrófono?»."""
+    «poné el ecualizador de los parlantes en plano», «¿cómo está el ecualizador del micrófono?»,
+    «evitá la saturación de los auriculares»."""
     consulta = _normalizar(texto)
+    if (m := _SIN_SATURAR.fullmatch(consulta)) is not None:
+        return "audio_equalizer", {"device": _DISPOSITIVO_DICHO.get(m.group("disp") or "", "actual"),
+                                   "action": "sin_saturar"}
     if not re.search(rf"\b(?:{_ZONA_RE}|ecualizador|eq)\b", consulta):
         return None
     if _TOMAR.fullmatch(consulta):

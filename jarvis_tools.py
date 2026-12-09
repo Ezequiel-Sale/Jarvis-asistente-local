@@ -319,13 +319,13 @@ def _registrar_sonido(registry: ToolRegistry, host: ToolEventHost, verificadores
         "salida de sonido en uso). action: status (cómo está), preset (preset: un ajuste listo, p. ej. plano, "
         "mas_graves, voz_clara, rock, latina, juegos o peliculas), adjust (suma db a zone: graves, medios, agudos, todo o "
         "ganancia) o set (pone zone en "
-        "db; o preamp_db y/o bands, las 15 bandas de 25 Hz a 16 kHz). Ganancia entre -30 y 30 dB, bandas entre -15 y "
-        "15 dB.",
+        "db; o preamp_db y/o bands, las 15 bandas de 25 Hz a 16 kHz) o sin_saturar (baja la ganancia lo justo para que "
+        "no sature y quita el refuerzo de ejemplo). Ganancia entre -30 y 30 dB, bandas entre -15 y 15 dB.",
         {
             "type": "object",
             "properties": {
                 "device": {"type": "string", "enum": ["actual", *eq.POR_CLAVE]},
-                "action": {"type": "string", "enum": ["status", "preset", "adjust", "set"]},
+                "action": {"type": "string", "enum": ["status", "preset", "adjust", "set", "sin_saturar"]},
                 "preset": {"type": "string", "enum": list(eq.PRESETS)},
                 "zone": {"type": "string", "enum": [*eq.ZONAS, "ganancia"]},
                 "db": {"type": "number", "minimum": -30, "maximum": 30},

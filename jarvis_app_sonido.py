@@ -41,9 +41,12 @@ class SonidoMixin:
         self._eq_ultima_clave = clave
         self.events.put(("sonido_refrescar", clave))
         equipo = ecualizador.equipos().get(clave)
-        texto = eq.resumen(clave, ajuste, equipo)
+        texto = eq.resumen(clave, ajuste, equipo, ecualizador.pico(ajuste))
         if action == "status":
             return texto
+        if action == "sin_saturar":
+            return (f"Listo: ganancia en {eq._signo(ajuste.ganancia)} dB para que no sature. Si queda bajo, subí el "
+                    "volumen de Windows. " + texto)
         if action == "preset":
             texto = f"Listo, en «{eq.NOMBRES_PRESET[preset]}». " + texto
         elif ajuste.ganancia == antes.ganancia and ajuste.bandas == antes.bandas:
@@ -73,7 +76,8 @@ class SonidoMixin:
                     self.tool_registry.execute("audio_equalizer", {"device": clave, "action": "status"},
                                                confirmed=True, origin="control")
                 equipos = ecualizador.equipos(refrescar=preparar)
-                self.events.put(("sonido_datos", clave, ecualizador.ajuste(clave), equipos))
+                ajuste = ecualizador.ajuste(clave)
+                self.events.put(("sonido_datos", clave, ajuste, equipos, ecualizador.refuerzo_incluido(ajuste)))
             except Exception as error:
                 logging.info("Ecualizador: no pude leer %s (%s).", clave, error)
                 self.events.put(("sonido_error", str(error)))
@@ -87,6 +91,6 @@ class SonidoMixin:
         if evento[0] == "sonido_refrescar":
             vista.refrescar(evento[1])
         elif evento[0] == "sonido_datos":
-            vista.pintar(evento[1], evento[2], evento[3])
+            vista.pintar(evento[1], evento[2], evento[3], *evento[4:])
         elif evento[0] == "sonido_error":
             vista.mostrar_error(evento[1])

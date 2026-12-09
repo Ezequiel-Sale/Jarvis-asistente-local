@@ -434,6 +434,16 @@ class VistaSonido:
         self.nota_ganancia = tk.Label(lateral, text="", bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 8),
                                       justify="center", wraplength=round(130 * e))
         self.nota_ganancia.pack(side="bottom", pady=(6, 0))
+        # Saturación (2026-12-09, pedido del usuario: «siento un ruido, como de saturación»): si la ganancia más el
+        # refuerzo más alto pasan de 0 dB, aviso en rojo y un botón que deja la ganancia justa.
+        self.aviso_saturacion = tk.Frame(lateral, bg=t.PANEL)
+        self.texto_saturacion = tk.Label(self.aviso_saturacion, text="", bg=t.PANEL, fg=t.ERROR,
+                                         font=("Segoe UI", 8, "bold"), justify="center", wraplength=round(130 * e))
+        self.texto_saturacion.pack()
+        self.b_sin_saturar = kit.boton(self.aviso_saturacion, "EVITAR SATURACIÓN", self._sin_saturar,
+                                       fg="ERROR", pady=6)
+        self.b_sin_saturar.pack(fill="x", pady=(4, 0))
+        self._refuerzo_incluido = 0.0
         self.ganancia = FaderMaestro(lateral, self._movido, e)
         self.ganancia.lienzo.pack(fill="y", expand=True)
 
@@ -477,10 +487,11 @@ class VistaSonido:
         if clave == self.clave and self._pendiente is None and self.page.winfo_exists():
             self.app._sonido_cargar(clave)
 
-    def pintar(self, clave: str, ajuste: eq.Ajuste, equipos: dict) -> None:
+    def pintar(self, clave: str, ajuste: eq.Ajuste, equipos: dict, refuerzo_incluido: float = 0.0) -> None:
         if clave != self.clave or not self.page.winfo_exists():
             return
         self.equipos = equipos
+        self._refuerzo_incluido = refuerzo_incluido
         self.ganancia.poner(ajuste.ganancia)
         self.faders.poner(ajuste.bandas)
         self._pintar_valores()
@@ -504,6 +515,17 @@ class VistaSonido:
         self.preset_actual.set(coincide)  # la marca del menú
         self.selector.configure(text=(eq.NOMBRES_PRESET[coincide] if coincide else "Personalizado").upper() + "  ▾",
                                 fg=kit.color("ORB_BRIGHT") if coincide else kit.color("MUTED"))
+        pico = valor + max(0.0, max(actual)) + self._refuerzo_incluido  # lo mismo que Ecualizador.pico
+        if pico > 0:
+            self.texto_saturacion.configure(text=f"PUEDE SATURAR\n{_db(pico)} dB por encima del máximo")
+            if not self.aviso_saturacion.winfo_manager():
+                self.aviso_saturacion.pack(side="bottom", fill="x", pady=(6, 0), after=self.nota_ganancia)
+        elif self.aviso_saturacion.winfo_manager():
+            self.aviso_saturacion.pack_forget()
+
+    def _sin_saturar(self) -> None:
+        self._escribir_pendiente()
+        self.app._sonido_ejecutar({"device": self.clave, "action": "sin_saturar"})
 
     def _abrir_menu(self) -> None:
         """El selector de ajustes listos, justo debajo del botón (si ya está abierto, lo cierra)."""
