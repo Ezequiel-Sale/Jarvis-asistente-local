@@ -107,18 +107,31 @@ def cerrar_botones(*, listar=listar_botones, user32=None, dormir=time.sleep) -> 
 
 
 _IDM = r"(?:(?:del?\s+)?(?:idm|internet\s+download\s+manager|i\s*d\s*m|el\s+descargador|descargador))"
-_ORDEN = re.compile(
+_VERBO = (
     r"^(?:jarvis\s+)?(?:cierra|cerra|cerrame|cierrame|cerrar|quita|quitame|quitar|saca|sacame|sacar|oculta|ocultar|"
     r"esconde|esconder|borra|borrar|elimina|eliminar)\s+"
-    r"(?:los\s+|las\s+|el\s+|esos\s+|esas\s+|estos\s+|todos\s+los\s+)?"
-    r"(?:botones|botoncitos|iconos|iconitos|cuadritos|flechitas|paneles|boton|icono|panel)\s+"
+    r"(?:los\s+|las\s+|el\s+|esos\s+|esas\s+|estos\s+|todos\s+los\s+)?")
+_ORDEN = re.compile(
+    _VERBO + r"(?:botones|botoncitos|iconos|iconitos|cuadritos|flechitas|paneles|boton|icono|panel)\s+"
     rf"{_IDM}(?:\s+(?:de|del|en)\s+(?:la\s+|el\s+)?(?:pantalla|monitor|navegador|brave)(?:\s+\w+)?)?$")
+# «monitor 3 cerrar los botones» (2026-12-07, fue a la IA): sin nombrar IDM, «los botones» con un monitor
+# o la pantalla dicho delante o detrás. Solo «cerrá los botones», sin más, sigue sin ser esta orden.
+_PREFIJO_MONITOR = re.compile(r"^(?:jarvis\s+)?(?:en\s+)?(?:el\s+|la\s+)?(?:monitor|pantalla)\s+\w+\s+")
+_BOTONES = re.compile(_VERBO + r"(?:botones|botoncitos)$")
+_BOTONES_EN_MONITOR = re.compile(
+    _VERBO + r"(?:botones|botoncitos)\s+(?:de|del|en)\s+(?:la\s+|el\s+)?(?:pantalla|monitor)(?:\s+\w+)?$")
 
 
 def detectar(texto: str) -> tuple[str, dict] | None:
     """«Cerrá los botones de IDM», «quitá los íconos del Internet Download Manager»."""
     from jarvis_commands import _normalizar_consulta
 
-    if _ORDEN.fullmatch(_normalizar_consulta(texto)):
+    consulta = _normalizar_consulta(texto)
+    if _ORDEN.fullmatch(consulta) or _BOTONES_EN_MONITOR.fullmatch(consulta):
         return "close_idm_buttons", {}
+    prefijo = _PREFIJO_MONITOR.match(consulta)
+    if prefijo is not None:
+        resto = consulta[prefijo.end():]
+        if _ORDEN.fullmatch(resto) or _BOTONES.fullmatch(resto) or _BOTONES_EN_MONITOR.fullmatch(resto):
+            return "close_idm_buttons", {}
     return None

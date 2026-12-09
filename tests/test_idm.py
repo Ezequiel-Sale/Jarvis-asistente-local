@@ -11,10 +11,13 @@ class FrasesTests(unittest.TestCase):
         for frase in ("Cerrá los botones de IDM", "quitá los íconos del Internet Download Manager",
                       "cierra esos iconos del internet download manager", "Cierra los iconos de I D M.",
                       "Cerrar los botones del IDM", "Cerrar los botones del IDM del monitor 3",
-                      "quitá los botones de idm de la pantalla"):
+                      "quitá los botones de idm de la pantalla",
+                      "monitor 3 cerrar los botones",  # 2026-12-07, fue a la IA
+                      "en el monitor 2 cerrá los botones de IDM", "cerrá los botones del monitor 3"):
             with self.subTest(frase=frase):
                 self.assertEqual(I.detectar(frase), ("close_idm_buttons", {}))
-        for frase in ("cierra idm", "cerrá los botones", "abrí internet download manager"):
+        for frase in ("cierra idm", "cerrá los botones", "abrí internet download manager",
+                      "monitor 3 cerrá los iconos", "monitor 3 cierra brave"):
             with self.subTest(frase=frase):
                 self.assertIsNone(I.detectar(frase))  # «cierra IDM» cierra el programa, no los botones
 
