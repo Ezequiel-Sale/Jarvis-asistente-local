@@ -13,6 +13,7 @@ import jarvis_claude
 import jarvis_camaras
 import jarvis_actualizar
 import jarvis_docker
+import jarvis_ecualizador
 import jarvis_homelab
 import jarvis_idm
 import jarvis_oraculo
@@ -114,6 +115,7 @@ class OrdenesMixin:
             return bool(jarvis_claude.detectar(texto) or detectar_comando_gestos(texto) or detectar_navegacion(texto)
                         or detectar_modo_continuo(texto) is not None or detectar_comando_escucha(texto) is not None
                         or jarvis_tv.detectar(texto) or jarvis_apuntar.detectar(texto)
+                        or jarvis_ecualizador.detectar(texto)
                         or jarvis_ajustes.detectar(texto) or jarvis_doctor.detectar(texto)
                         or jarvis_gestor_archivos.detectar(texto) or jarvis_winget.detectar(texto)
                         or jarvis_whatsapp.detectar(texto) or jarvis_correo.detectar(texto)
@@ -388,6 +390,7 @@ class OrdenesMixin:
                   or jarvis_docker.detectar(text)  # «reiniciá Frigate», «¿qué contenedores están andando?»
                   or jarvis_oraculo.detectar(text)  # «¿dónde anoté…?», «buscá en mis documentos…»
                   or jarvis_homelab.detectar(text)  # «¿qué velocidad tiene internet?», «¿cómo está la red?»
+                  or jarvis_ecualizador.detectar(text)  # «subí los graves de los auriculares»
                   or jarvis_red.detectar(text)  # «desactiva el cable Internet» (siempre pregunta)
                   or jarvis_ajustes.detectar(text)  # «desactivá la luz nocturna», «sacá Discord del inicio»
                   or jarvis_doctor.detectar(text)  # «¿por qué se colgó la PC?», «¿están sanos los discos?»
@@ -626,6 +629,7 @@ class OrdenesMixin:
             ajuste = (jarvis_actualizar.detectar(transcript)  # antes que winget
                       or jarvis_docker.detectar(transcript) or jarvis_oraculo.detectar(transcript)
                       or jarvis_homelab.detectar(transcript)
+                      or jarvis_ecualizador.detectar(transcript)  # «subí los graves de los auriculares»
                       or jarvis_red.detectar(transcript)  # «desactiva el cable Internet»
                       or jarvis_ajustes.detectar(transcript) or jarvis_doctor.detectar(transcript)
                       or jarvis_gestor_archivos.detectar(transcript) or jarvis_winget.detectar(transcript)
@@ -1039,6 +1043,7 @@ class OrdenesMixin:
         "update_jarvis": "CORRIENDO LOS TESTS Y COMPILANDO…",
         "search_knowledge": "BUSCANDO EN TUS DOCUMENTOS…",
         "internet_speed": "MIDIENDO LA VELOCIDAD DE INTERNET…",
+        "audio_equalizer": "AJUSTANDO EL ECUALIZADOR…",
         "set_system_volume": "AJUSTANDO VOLUMEN…",
         "autopilot": "🧭 MANEJANDO LA PC · ESC O MOVER EL MOUSE LO FRENA",
         "ask_document": "LEYENDO EL DOCUMENTO…",

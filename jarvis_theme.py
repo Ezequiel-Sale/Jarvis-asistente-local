@@ -125,7 +125,10 @@ _OPCIONES = (
 
 
 def _cambiar(valor: object, mapa: dict[str, str]) -> str | None:
-    return mapa.get(str(valor).upper()) if isinstance(valor, str) and valor.startswith("#") else None
+    # Un ``tk.Menu`` devuelve sus colores como ``Tcl_Obj``, no como texto (2026-12-09: el desplegable de la sección
+    # Sonido quedaba con los colores del tema anterior).
+    texto = str(valor) if valor is not None else ""
+    return mapa.get(texto.upper()) if texto.startswith("#") else None
 
 
 def recolorear(raiz: tk.Misc, mapa: dict[str, str]) -> int:

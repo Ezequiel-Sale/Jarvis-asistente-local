@@ -104,7 +104,7 @@ class JarvisUIMixin:
             pages.grid_rowconfigure(0, weight=1)
             pages.grid_columnconfigure(0, weight=1)
             self._pages: dict[str, tk.Frame] = {}
-            for nombre in ("inicio", "chat", "rutinas", "juegos", "tele", "camaras", "claude", *VISTAS, "ajustes"):
+            for nombre in ("inicio", "chat", "rutinas", "juegos", "tele", "camaras", "sonido", "claude", *VISTAS, "ajustes"):
                 pagina = tk.Frame(pages, bg=BG)
                 pagina.grid(row=0, column=0, sticky="nsew")
                 self._pages[nombre] = pagina
@@ -115,6 +115,7 @@ class JarvisUIMixin:
             self._build_tv_page(self._pages["tele"])
             self._build_claude_page(self._pages["claude"])
             self._build_cameras_page(self._pages["camaras"])
+            self._build_sound_page(self._pages["sonido"])
             self._build_vistas(self._pages)  # sistema, programas, mensajes y tareas (jarvis_ui_vistas)
             self._current_page = ""
             self._show_page("inicio")  # el panel de inicio es la primera página
@@ -305,7 +306,7 @@ class JarvisUIMixin:
             self._nav_textos: dict[str, str] = {}  # con su símbolo; el tema «Nébula» usa íconos de línea
             for nombre, texto in (("inicio", "⌂   INICIO"), ("chat", "▤   CHAT"), ("rutinas", "⏱   RUTINAS"),
                                   ("juegos", "🎮   JUEGOS"), ("tele", "📺   TELE"),
-                                  ("camaras", "◉   CÁMARAS"), ("claude", "✳   CLAUDE"),
+                                  ("camaras", "◉   CÁMARAS"), ("sonido", "♫   SONIDO"), ("claude", "✳   CLAUDE"),
                                   *BOTONES_VISTAS,
                                   ("ajustes", "⚙   AJUSTES")):
                 self._nav_textos[nombre] = texto
@@ -407,7 +408,7 @@ class JarvisUIMixin:
             if anterior is not None:
                 logging.info("DPI de la ventana: %s → %s (fuentes y barra lateral reajustadas).", anterior, dpi)
 
-        SECCIONES_A_REHACER = ("inicio", "chat", "juegos", "rutinas", "tele", "camaras")
+        SECCIONES_A_REHACER = ("inicio", "chat", "juegos", "rutinas", "tele", "camaras", "sonido")
 
         def _rehacer_por_dpi(self) -> None:
             """Lo que se mide en píxeles al armarse, de nuevo con la escala nueva (2026-12-03: al 300 % las
@@ -490,7 +491,20 @@ class JarvisUIMixin:
                             if en_grabaciones:
                                 nueva.alternar_grabaciones(True)
                             nueva.entrar()
-                if nombre in ("inicio", "tele", "camaras"):
+                elif nombre == "sonido":
+                    # 2026-12-09: el largo de las barras del ecualizador se mide en píxeles.
+                    pagina = self.__dict__.get("_pages", {}).get("sonido")
+                    anterior = self.__dict__.get("_vista_sonido")
+                    if pagina is not None and anterior is not None:
+                        clave = anterior.clave
+                        for hijo in pagina.winfo_children():
+                            hijo.destroy()
+                        self._build_sound_page(pagina)
+                        self._vista_sonido.clave = clave
+                        self._vista_sonido._pintar_chips()
+                        if self.__dict__.get("_current_page") == "sonido":
+                            self._vista_sonido.entrar()
+                if nombre in ("inicio", "tele", "camaras", "sonido"):
                     pagina = self.__dict__.get("_pages", {}).get(nombre)
                     if pagina is not None:
                         self._contornear(pagina)  # la letra de los botones del tema en lo recién armado
@@ -677,7 +691,7 @@ class JarvisUIMixin:
             return f"Listo: reajusté a Jarvis al monitor donde está (escala {round(dpi / 96 * 100)} %)."
 
         _PAGE_TITLES = {"inicio": "INICIO", "chat": "CHAT", "rutinas": "RUTINAS Y AUTOMATIZACIONES",
-                        "juegos": "JUEGOS", "tele": "TELEVISOR", "camaras": "CÁMARAS",
+                        "juegos": "JUEGOS", "tele": "TELEVISOR", "camaras": "CÁMARAS", "sonido": "SONIDO",
                         "claude": "CLAUDE CODE", "ajustes": "AJUSTES",
                         **TITULOS_VISTAS}
 
@@ -790,6 +804,8 @@ class JarvisUIMixin:
             al_cambiar = getattr(self, "_camaras_al_cambiar_pagina", None)
             if callable(al_cambiar):
                 al_cambiar(anterior, nombre)  # el video de las cámaras corre solo con la sección a la vista
+            if nombre == "sonido" and self.__dict__.get("_vista_sonido") is not None:
+                self._vista_sonido.entrar()  # lee el ajuste actual (pudo cambiar en el Editor de Equalizer APO)
             if nombre in VISTAS:
                 self._cargar_vista(nombre)
 
@@ -1382,6 +1398,12 @@ class JarvisUIMixin:
             import jarvis_ui_camaras
 
             jarvis_ui_camaras.construir(self, page)
+
+        def _build_sound_page(self, page: tk.Frame) -> None:
+            """Ecualizador de Equalizer APO (2026-12-09), en ``jarvis_ui_sonido.construir``."""
+            import jarvis_ui_sonido
+
+            jarvis_ui_sonido.construir(self, page)
 
         def _build_claude_page(self, page: tk.Frame) -> None:
             """Claude Code a través de Jarvis (2026-12-02), en ``jarvis_ui_claude.construir``."""

@@ -1509,6 +1509,7 @@ SECCIONES = {
     "juegos": ("juegos", "biblioteca de juegos", "mis juegos"),
     "tele": ("tele", "television", "televisor", "tv", "control de la tele", "control remoto"),
     "camaras": ("camaras", "camara", "camaras de seguridad", "seguridad", "sentinel"),
+    "sonido": ("sonido", "ecualizador", "ecualizacion", "equalizer", "equalizer apo"),
     "ajustes": ("ajustes", "configuracion", "opciones", "preferencias", "settings"),
     "sistema": ("sistema", "salud de la pc", "estado de la pc", "doctor", "ajustes de windows"),
     "programas": ("programas", "actualizaciones", "aplicaciones", "programas de inicio"),

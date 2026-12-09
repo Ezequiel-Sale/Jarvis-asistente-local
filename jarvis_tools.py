@@ -33,6 +33,7 @@ class ToolEventHost(Protocol):
     def _tool_set_system_volume(self, percentage: int) -> str: ...
     def _tool_set_output_device(self, device: str) -> str: ...
     def _tool_set_jarvis_audio(self, enabled: bool) -> str: ...
+    def _tool_audio_equalizer(self, **argumentos) -> str: ...
 
     def _tool_pause_listening(self, seconds: int = 60) -> str: ...
 
@@ -305,6 +306,43 @@ def _registrar_winget(registry: ToolRegistry) -> None:
         "update_programs", "Actualiza un programa con winget (name) o todos (name: all).", nombre,
         jarvis_winget.actualizar, risk=ToolRisk.HIGH, requires_confirmation=True, label="Actualizar programas",
         timeout_seconds=jarvis_winget.TIEMPO_INSTALAR * 3,
+    )
+
+
+def _registrar_sonido(registry: ToolRegistry, host: ToolEventHost, verificadores: Mapping[str, Verificador]) -> None:
+    """Ecualizador de Equalizer APO (2026-12-09): ganancia y 15 bandas por dispositivo (jarvis_ecualizador)."""
+    import jarvis_ecualizador as eq
+
+    registry.register(
+        "audio_equalizer",
+        "Ecualizador de Equalizer APO de los auriculares, el micrófono o los parlantes (device; «actual» = la "
+        "salida de sonido en uso). action: status (cómo está), preset (preset: un ajuste listo, p. ej. plano, "
+        "mas_graves, voz_clara, rock, latina, juegos o peliculas), adjust (suma db a zone: graves, medios, agudos, todo o "
+        "ganancia) o set (pone zone en "
+        "db; o preamp_db y/o bands, las 15 bandas de 25 Hz a 16 kHz). Ganancia entre -30 y 30 dB, bandas entre -15 y "
+        "15 dB.",
+        {
+            "type": "object",
+            "properties": {
+                "device": {"type": "string", "enum": ["actual", *eq.POR_CLAVE]},
+                "action": {"type": "string", "enum": ["status", "preset", "adjust", "set"]},
+                "preset": {"type": "string", "enum": list(eq.PRESETS)},
+                "zone": {"type": "string", "enum": [*eq.ZONAS, "ganancia"]},
+                "db": {"type": "number", "minimum": -30, "maximum": 30},
+                "preamp_db": {"type": "number", "minimum": eq.GANANCIA_MIN, "maximum": eq.GANANCIA_MAX},
+                "bands": {"type": "array", "items": {"type": "number", "minimum": eq.BANDA_MIN,
+                                                     "maximum": eq.BANDA_MAX},
+                          "minItems": len(eq.BANDAS), "maxItems": len(eq.BANDAS)},
+                "take_control": {"type": "boolean"},
+            },
+            "required": ["device", "action"],
+            "additionalProperties": False,
+        },
+        lambda **argumentos: host._tool_audio_equalizer(**argumentos),
+        argument_validators={"bands": eq.validar_bandas},
+        label="Ecualizador de sonido",
+        timeout_seconds=10,
+        verifier=verificadores.get("audio_equalizer"),
     )
 
 
@@ -1518,6 +1556,7 @@ def crear_registro_herramientas(
     _registrar_archivos(registry, host)
     _registrar_winget(registry)
     _registrar_documentos(registry, host)
+    _registrar_sonido(registry, host, verificadores)
     _registrar_brave(registry)
     _registrar_grabaciones(registry, host)
     _registrar_whatsapp(registry)

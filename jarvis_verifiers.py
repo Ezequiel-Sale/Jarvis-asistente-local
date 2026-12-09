@@ -223,7 +223,19 @@ def crear_verificadores(host: VerifierHost) -> dict[str, Verificador]:
                                 "El widget de juegos está oculto.")
         return Verificacion(False, "el widget de juegos no cambió.")
 
+    def verificar_ecualizador(arguments: Mapping[str, object], _result: object) -> Verificacion:
+        """El archivo de Equalizer APO del dispositivo tiene lo que Jarvis acaba de escribir."""
+        ecualizador, clave = vars(host).get("_eq"), vars(host).get("_eq_ultima_clave")
+        esperado = ecualizador.ultimo.get(clave) if ecualizador is not None and clave else None
+        if arguments.get("action") == "status" or esperado is None:
+            return Verificacion(True, "Solo se leyó el ecualizador.")
+        leido = ecualizador.ajuste(clave)
+        if leido.ganancia == esperado.ganancia and leido.bandas == esperado.bandas:
+            return Verificacion(True, "Equalizer APO tiene el ajuste nuevo.")
+        return Verificacion(False, "el archivo de Equalizer APO no quedó con el ajuste nuevo.")
+
     return {
+        "audio_equalizer": verificar_ecualizador,
         "games_widget": verificar_widget_juegos,
         "set_theme": verificar_tema,
         "set_system_volume": verificar_volumen,

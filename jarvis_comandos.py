@@ -145,6 +145,17 @@ CATALOGO: tuple[Seccion, ...] = (
         "si lo pedís)."),
        ("Sacale una foto a la cámara 91", "Guarda una foto del momento en Imágenes\\Jarvis\\Cámaras."),
        ("Activá la sirena de la cámara 77", "Hace sonar la sirena 10 segundos (te pide confirmación).")),
+    _s("♫", "Ecualizador (Equalizer APO)",
+       ("Subí los graves de los auriculares / Bajá los agudos 2 dB", "Sube o baja esa zona (3 dB si no decís "
+        "cuánto). Sin decir el dispositivo, el que suena ahora."),
+       ("Subí la ganancia del micrófono a 10 / Bajale la ganancia a los parlantes 5 dB",
+        "La ganancia (Preamp): «a 10» la deja en 10 dB; «5 dB» suma o resta."),
+       ("Poné el ecualizador de los auriculares en voz clara / Poné el ecualizador en modo rock / Reseteá el ecualizador",
+        "Ajustes listos: plano, más o menos graves y agudos, loudness, noche, voz clara, rock, pop, electrónica, "
+        "hip-hop, latina (cumbia), jazz, clásica, acústica, juegos, películas, parlantes chicos y, para el micrófono, "
+        "sin zumbido y voz de radio."),
+       ("¿Cómo está el ecualizador del micrófono?", "La ganancia y cuánto están los graves, medios y agudos."),
+       ("Abrí el ecualizador", "La sección Sonido, con las 15 bandas para mover a mano.")),
     _s("🖥", "Monitores",
        ("Desactiva el monitor 3", "Apaga esa pantalla para Windows."),
        ("Extiende el monitor 3", "Vuelve a usar esa pantalla como escritorio extendido."),

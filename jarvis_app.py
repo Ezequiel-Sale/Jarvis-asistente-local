@@ -75,6 +75,7 @@ from jarvis_ui import JarvisUIMixin
 from jarvis_ui_vistas import VistasMixin
 from jarvis_app_claude import ClaudeMixin
 from jarvis_app_camaras import CamarasMixin, CamarasMovil
+from jarvis_app_sonido import SonidoMixin
 from jarvis_app_ordenes import OrdenesMixin
 from jarvis_app_voz import VozMixin
 from jarvis_app_confirmaciones import ConfirmacionesMixin
@@ -122,6 +123,7 @@ class JarvisApp(
     VistasMixin,
     ClaudeMixin,
     CamarasMixin,
+    SonidoMixin,
     NotificacionesMixin,
     JarvisUIMixin,
     AudioPlayerMixin,
@@ -1032,6 +1034,8 @@ class JarvisApp(
                         self._announce(event[1])
                     elif event[0] == "tv_state":
                         self._refresh_tv_views()
+                    elif event[0] in ("sonido_refrescar", "sonido_datos", "sonido_error"):
+                        self._on_sonido_evento(event)
                     elif event[0] in ("tv_info", "tv_error"):
                         self._refresh_tv_views()
                         self._set_status(event[1][:70].upper(), ERROR if event[0] == "tv_error" else CYAN)

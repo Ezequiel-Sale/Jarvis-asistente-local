@@ -27,8 +27,8 @@ DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "doming
 MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
          "noviembre", "diciembre")
 DOCK = (("chat", "CHAT"), ("rutinas", "RUTINAS"), ("juegos", "JUEGOS"), ("tele", "TELE"), ("camaras", "CÁMARAS"),
-        ("claude", "CLAUDE"), ("sistema", "SISTEMA"), ("red", "RED"), ("programas", "PROGRAMAS"), ("mensajeria", "MENSAJES"),
-        ("tareas", "TAREAS"), ("ajustes", "AJUSTES"))
+        ("sonido", "SONIDO"), ("claude", "CLAUDE"), ("sistema", "SISTEMA"), ("red", "RED"), ("programas", "PROGRAMAS"),
+        ("mensajeria", "MENSAJES"), ("tareas", "TAREAS"), ("ajustes", "AJUSTES"))
 _TIPOS = {"titulo": fu.TITULOS, "titulo_m": fu.TITULOS_MEDIA, "texto": fu.TEXTO, "texto_m": fu.TEXTO_MEDIA,
           "mono": fu.MONO, "mono_m": fu.MONO_MEDIA}
 
@@ -594,7 +594,7 @@ class Inicio:
             boton = tk.Button(dock, text=texto, compound="top", command=lambda c=clave: self.app._show_page(c),
                               bg=t.PANEL, fg=t.MUTED, activebackground=t.HOVER, activeforeground=t.TEXT,
                               relief="flat", bd=0, cursor="hand2", font=F("mono", 8, "bold"),
-                              width=round(76 * self.e), height=round(58 * self.e), padx=0, pady=round(4 * self.e))
+                              width=round(70 * self.e), height=round(58 * self.e), padx=0, pady=round(4 * self.e))
             boton.pack(side="left", padx=round(2 * self.e))
             boton.bind("<Enter>", lambda _e, b=boton: b.configure(bg=t.HOVER), add="+")
             boton.bind("<Leave>", lambda _e, b=boton: b.configure(bg=t.PANEL), add="+")

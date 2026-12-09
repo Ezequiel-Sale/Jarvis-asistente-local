@@ -23,6 +23,7 @@ WHATSAPP = "whatsapp"
 CORREO = "correo"
 SISTEMA = "sistema"
 CAMARAS = "camaras"
+SONIDO = "sonido"
 
 # Medido 2026-11-19 (bonsai-2:27b): ocultar las de tele, GPU, monitores y rutinas empeoró casos ajenos
 # («Abrí una pestaña nueva y andá a github.com»: 3/3 bien con todas, 0/3 sin ellas). Por eso solo se
@@ -91,6 +92,12 @@ TEMAS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
                    "camera_events"}),
         re.compile(r"\b(?:camaras?|sirena|seguridad|vigil\w*|patio|vereda|porton|garage|garaje|"
                    r"quien\s+(?:esta|hay|anda)|alguien\s+afuera)\b"),
+    ),
+    # 2026-12-09: el ecualizador de Equalizer APO, solo si se habla de él.
+    SONIDO: (
+        frozenset({"audio_equalizer"}),
+        re.compile(r"\b(?:ecualiz\w*|equalizer|eq|graves|agudos|medios|bajos|ganancia|preamp\w*|"
+                   r"microfono|auriculares|parlantes|sonido)\b"),
     ),
     CORREO: (
         frozenset({"email_unread", "email_read", "email_send", "calendar_events", "calendar_create", "connect_account"}),
