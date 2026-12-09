@@ -217,8 +217,18 @@ def generar_config(camaras: list[dict], mascotas: dict[str, str] | None = None, 
             # «enabled»: en Frigate 0.18 la detección viene apagada (2026-12-05: sin esto, cero eventos).
             # La resolución la mide Frigate (el secundario es 640×720, dos lentes).
             "detect": {"enabled": True, "fps": 5},
+            "motion": {"mask": {clave: dict(valor) for clave, valor in MASCARAS_TEXTO.items()}},
         }
     return json.dumps(config, ensure_ascii=False, indent=2) + "\n"
+
+
+# El texto que la cámara imprime en la imagen no es movimiento (2026-12-08, pedido del usuario: la foto del aviso
+# de respaldo marcaba en rojo el segundero del reloj). Las dos GEOTEK lo ponen igual en el secundario (640×720):
+# fecha y hora arriba a la derecha, «camara-<nombre>» abajo a la izquierda. Coordenadas relativas (0–1).
+MASCARAS_TEXTO = {
+    "reloj": {"friendly_name": "Reloj de la cámara", "coordinates": "0.6,0,1,0,1,0.055,0.6,0.055"},
+    "nombre": {"friendly_name": "Nombre de la cámara", "coordinates": "0,0.945,0.23,0.945,0.23,1,0,1"},
+}
 
 
 def escribir_config(camaras: list[dict], carpeta: Path = CARPETA) -> Path:

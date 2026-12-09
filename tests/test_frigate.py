@@ -48,6 +48,14 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(frente[0]["roles"], ["record"])
         self.assertEqual(frente[1]["path"], "rtsp://127.0.0.1:8554/frente_sub")
         self.assertEqual(frente[1]["roles"], ["detect"])
+        # 2026-12-08: el reloj y el nombre que imprime la cámara no son movimiento (marcaba el segundero en rojo).
+        for nombre in ("frente", "salon"):
+            mascaras = config["cameras"][nombre]["motion"]["mask"]
+            self.assertEqual(set(mascaras), {"reloj", "nombre"})
+            for mascara in mascaras.values():
+                numeros = [float(v) for v in mascara["coordinates"].split(",")]
+                self.assertEqual(len(numeros), 8)
+                self.assertTrue(all(0 <= v <= 1 for v in numeros))
         # Detección (2026-12-07): sin «personas» diminutas (el caño del pasillo) y descripciones en español
         # con permiso para decir «Falsa alarma», a partir de las miniaturas del objeto.
         objetos = config["objects"]

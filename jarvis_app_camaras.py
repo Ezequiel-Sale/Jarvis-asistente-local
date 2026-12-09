@@ -309,7 +309,7 @@ class CamarasMixin:
             if sin_confirmar:
                 que = {"persona": "de persona", "movimiento": "de movimiento"}.get(tipo, "")
                 texto = (f"{nombre[:1].upper()}{nombre[1:]} dio alarma {que}, pero Frigate no reconoció a nadie. "
-                         "En la foto, en rojo, lo que se movió.").replace("alarma  ,", "alarma,")
+                         "Si algo se movió, está marcado en rojo en la foto.").replace("alarma  ,", "alarma,")
             else:
                 texto = f"{jarvis_cam_alarmas.TEXTOS.get(tipo, 'Detecté algo')} en {nombre}."
             self.events.put(("camera_alarm_ready", texto, imagen))
