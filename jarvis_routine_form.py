@@ -98,7 +98,16 @@ DISPARADORES = (
     ("internet_lost", "Al quedarme sin internet"),
     ("internet_restored", "Al volver internet"),
     ("camera_detection", "Al detectar a alguien en una cámara"),
+    ("tv_on", "Al prender la tele"),
+    ("tv_off", "Al apagar la tele"),
+    ("tv_screensaver", "Al activarse el protector de pantalla de la tele"),
+    ("tv_app_opened", "Al abrir una app en la tele"),
+    ("tv_app_closed", "Al salir de una app en la tele"),
+    ("tv_input", "Al cambiar la tele a una entrada HDMI"),
 )
+# Los que usan el campo de texto (frase, programa, cámara, app o entrada de la tele).
+DISPARADORES_CON_TEXTO = ("frase", "program_started", "program_stopped", "camera_detection", "tv_app_opened",
+                          "tv_app_closed", "tv_input")
 GRUPOS_DISPARADORES = (
     ("POR VOZ O TEXTO", ("frase",)),
     ("A UNA HORA", ("time",)),
@@ -108,6 +117,8 @@ GRUPOS_DISPARADORES = (
     ("PENDRIVE O DISCO USB", ("usb_connected", "usb_disconnected")),
     ("INTERNET", ("internet_lost", "internet_restored")),
     ("CÁMARAS", ("camera_detection",)),
+    ("TELE", ("tv_on", "tv_off", "tv_screensaver")),
+    ("TELE · APPS Y HDMI", ("tv_app_opened", "tv_app_closed", "tv_input")),
 )
 # Texto corto de cada opción dentro de su grupo (el grupo ya dice de qué se trata).
 DISPARADORES_CORTOS = {
@@ -118,6 +129,9 @@ DISPARADORES_CORTOS = {
     "usb_connected": "Al conectarlo", "usb_disconnected": "Al desconectarlo",
     "internet_lost": "Al quedarme sin internet", "internet_restored": "Al volver internet",
     "camera_detection": "Al detectar a alguien",
+    "tv_on": "Al prenderla", "tv_off": "Al apagarla", "tv_screensaver": "Al activarse el protector",
+    "tv_app_opened": "Al abrir una app", "tv_app_closed": "Al salir de una app",
+    "tv_input": "Al cambiar a una entrada HDMI",
 }
 
 
@@ -160,6 +174,12 @@ _DB_A_FORM = {
     jarvis_routines.DISPARADOR_SIN_INTERNET: "internet_lost",
     jarvis_routines.DISPARADOR_CON_INTERNET: "internet_restored",
     jarvis_routines.DISPARADOR_CAMARA: "camera_detection",
+    jarvis_routines.DISPARADOR_TELE_ENCENDIDA: "tv_on",
+    jarvis_routines.DISPARADOR_TELE_APAGADA: "tv_off",
+    jarvis_routines.DISPARADOR_TELE_PROTECTOR: "tv_screensaver",
+    jarvis_routines.DISPARADOR_TELE_APP_ABIERTA: "tv_app_opened",
+    jarvis_routines.DISPARADOR_TELE_APP_CERRADA: "tv_app_closed",
+    jarvis_routines.DISPARADOR_TELE_ENTRADA: "tv_input",
 }
 
 
@@ -631,7 +651,7 @@ class RoutineForm:
             boton.configure(highlightbackground=CYAN if elegido else BORDER, highlightthickness=2 if elegido else 1)
         self.marco_frase.pack_forget()
         self.marco_hora.pack_forget()
-        if self.disparador.get() in ("frase", "program_started", "program_stopped", "camera_detection"):
+        if self.disparador.get() in DISPARADORES_CON_TEXTO:
             # En los de programa, el mismo campo guarda el nombre del programa (2026-11-19); en el de
             # cámaras, cuál (2026-12-05).
             textos = {
@@ -639,6 +659,12 @@ class RoutineForm:
                           "Ej.: modo juego, empieza a jugar. Funciona con «Hey Jarvis…», F9 o escribiéndola."),
                 "camera_detection": ("Cámara (opcional: frente, salón o su número):",
                                      "Vacío = cualquier cámara. Avisa como mucho cada 2 minutos por cámara."),
+                "tv_app_opened": ("App de la tele (opcional: YouTube, Twitch, Netflix…):",
+                                  "Vacío = cualquier app (no cuentan el inicio, el protector ni las entradas HDMI)."),
+                "tv_app_closed": ("App de la tele (opcional: YouTube, Twitch, Netflix…):",
+                                  "Vacío = cualquier app. También cuenta si apagás la tele con la app abierta."),
+                "tv_input": ("Entrada (opcional: HDMI 1, 2, 3 o 4):",
+                             "Vacío = cualquier entrada. Saber cuál necesita ADB en la tele (⚙ Ajustes → Televisor)."),
             }.get(self.disparador.get(), ("Programa (su nombre, p. ej. Spotify, Discord, chrome):",
                                           "Varios separados por comas. Vale el nombre del programa o de su .exe."))
             self.etiqueta_frase.configure(text=textos[0])

@@ -1034,6 +1034,9 @@ class JarvisApp(
                         self._announce(event[1])
                     elif event[0] == "tv_state":
                         self._refresh_tv_views()
+                        self._tv_eventos()
+                    elif event[0] == "tv_entrada":
+                        self._on_tv_entrada(event[1], event[2])
                     elif event[0] in ("sonido_refrescar", "sonido_datos", "sonido_error"):
                         self._on_sonido_evento(event)
                     elif event[0] in ("tv_info", "tv_error"):

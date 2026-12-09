@@ -806,6 +806,17 @@ class ControlTV:
 
         threading.Thread(target=revisar, name="JarvisTVADB", daemon=True).start()
 
+    def nombre_app(self, paquete: str) -> str:
+        """Cómo se llama una app (los nombres puestos a mano en tv.json primero)."""
+        return self._nombrar(paquete)
+
+    def entrada(self) -> str | None:
+        """«hdmi2» si la tele muestra una entrada HDMI (por ADB; bloquea, fuera del hilo de Tk)."""
+        if self._adb is None or not self.estado.host:
+            return None
+        numero = self._adb.entrada(self.estado.host)
+        return f"hdmi{numero}" if numero else None
+
     def _paquetes_conocidos(self) -> list[str]:
         """Instaladas (por ADB) y aprendidas (al abrirlas), sin repetir."""
         paquetes = list(self._config.get("instaladas") or [])

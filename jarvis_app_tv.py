@@ -9,7 +9,9 @@ import logging
 import threading
 
 import jarvis_adb
+import jarvis_routines
 import jarvis_tv
+import jarvis_tv_eventos
 
 # Nombres de las apps que informa la tele (paquete de Android) → como se dicen.
 APPS_CONOCIDAS = {
@@ -144,12 +146,50 @@ class TvMixin:
         def intentar() -> None:
             try:
                 self.tv.intentar_en_segundo_plano()
+                # Cambiar de HDMI con el control no cambia la app: se repasa cada minuto (solo si hace falta).
+                vigia = self.__dict__.get("_vigia_tv")
+                if vigia is not None and vigia.en_entrada() and jarvis_routines.hay_rutinas_activas(
+                        jarvis_routines.DISPARADOR_TELE_ENTRADA):
+                    self.events.put(("tv_entrada", self.tv.entrada(), False))
             except Exception:
                 logging.debug("Falló el reintento de conexión con la tele.", exc_info=True)
             finally:
                 self._tv_retry_running = False
 
         threading.Thread(target=intentar, name="JarvisTVReintento", daemon=True).start()
+
+    # --- eventos de la tele para las rutinas (jarvis_tv_eventos) ----------------------
+    def _tv_eventos(self) -> None:
+        """Hilo de Tk, con cada aviso de la tele: dispara las rutinas de lo que cambió."""
+        vigia = self.__dict__.get("_vigia_tv")
+        if vigia is None:
+            vigia = self._vigia_tv = jarvis_tv_eventos.VigiaTV(getattr(self.tv, "nombre_app", nombre_app))
+        estado = self.tv.estado
+        self._tv_disparar(vigia.observar(estado.encendida if estado.conectada else None, estado.app))
+        if vigia.pedir_entrada:
+            def preguntar() -> None:
+                entrada = None
+                try:
+                    if jarvis_routines.hay_rutinas_activas(jarvis_routines.DISPARADOR_TELE_ENTRADA):
+                        entrada = self.tv.entrada()
+                    else:
+                        return
+                except Exception as error:
+                    logging.info("No pude saber qué entrada muestra la tele (%s).", error)
+                self.events.put(("tv_entrada", entrada, True))
+
+            threading.Thread(target=preguntar, name="JarvisTVEntrada", daemon=True).start()
+
+    def _on_tv_entrada(self, entrada: str | None, recien: bool) -> None:
+        vigia = self.__dict__.get("_vigia_tv")
+        if vigia is not None:
+            self._tv_disparar(vigia.entrada_vista(entrada, recien=recien))
+
+    def _tv_disparar(self, eventos: list[tuple[str, str]]) -> None:
+        for disparador, detalle in eventos:
+            texto = jarvis_routines.describir_disparador(disparador, "", (), (detalle.split("|")[0],) if detalle else ())
+            logging.info("Tele: %s.", texto)
+            self._handle_device_event(disparador, detalle)
 
     # --- control remoto (página 📺 TELE y celular) ----------------------------------
     def _tv_button(self, accion: str) -> None:

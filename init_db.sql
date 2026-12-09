@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS rutinas (
     -- Disparador 'frase': lista JSON de frases que la activan («modo juego»…).
     -- 'programa_abierto' / 'programa_cerrado': el nombre del programa, como lista de uno.
     -- Otros eventos: 'usb_conectado', 'usb_desconectado', 'sin_internet', 'con_internet'.
+    -- 'deteccion_camara', 'tele_app_abierta', 'tele_app_cerrada', 'tele_entrada': filtro opcional (cámara, app o «HDMI 2»).
+    -- 'tele_encendida', 'tele_apagada', 'tele_protector': sin frases.
     frases TEXT NOT NULL DEFAULT '[]'
 );
 

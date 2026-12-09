@@ -31,12 +31,25 @@ DISPARADOR_CON_INTERNET = "con_internet"
 # 2026-12-05 (SENTINEL): una cámara de seguridad detectó a alguien. En «frases», opcional, qué cámara
 # («frente», «91»); vacío = cualquiera.
 DISPARADOR_CAMARA = "deteccion_camara"
+# 2026-12-09: la tele (jarvis_tv_eventos). En «frases», opcional, qué app («YouTube») o qué entrada
+# («HDMI 2»); vacío = cualquiera.
+DISPARADOR_TELE_ENCENDIDA = "tele_encendida"
+DISPARADOR_TELE_APAGADA = "tele_apagada"
+DISPARADOR_TELE_APP_ABIERTA = "tele_app_abierta"
+DISPARADOR_TELE_APP_CERRADA = "tele_app_cerrada"
+DISPARADOR_TELE_ENTRADA = "tele_entrada"
+DISPARADOR_TELE_PROTECTOR = "tele_protector"
+DISPARADORES_TELE_APP = frozenset({DISPARADOR_TELE_APP_ABIERTA, DISPARADOR_TELE_APP_CERRADA})
+DISPARADORES_TELE = frozenset({DISPARADOR_TELE_ENCENDIDA, DISPARADOR_TELE_APAGADA, DISPARADOR_TELE_ENTRADA,
+                               DISPARADOR_TELE_PROTECTOR}) | DISPARADORES_TELE_APP
+# Los que guardan en «frases» un filtro opcional (una sola entrada).
+DISPARADORES_CON_FILTRO = frozenset({DISPARADOR_CAMARA, DISPARADOR_TELE_ENTRADA}) | DISPARADORES_TELE_APP
 DISPARADORES_PROGRAMA = frozenset({DISPARADOR_PROGRAMA_ABIERTO, DISPARADOR_PROGRAMA_CERRADO})
 DISPARADORES_EVENTO = frozenset(
     {DISPARADOR_AURICULARES_CONECTADOS, DISPARADOR_AURICULARES_DESCONECTADOS,
      DISPARADOR_JUEGO_ABIERTO, DISPARADOR_JUEGO_CERRADO, DISPARADOR_USB_CONECTADO,
      DISPARADOR_USB_DESCONECTADO, DISPARADOR_SIN_INTERNET, DISPARADOR_CON_INTERNET, DISPARADOR_CAMARA}
-    | DISPARADORES_PROGRAMA
+    | DISPARADORES_PROGRAMA | DISPARADORES_TELE
 )
 # Valores que usa la herramienta schedule_routine (en inglés, como el resto de su esquema)
 _TRIGGER_FROM_TOOL = {
@@ -52,6 +65,12 @@ _TRIGGER_FROM_TOOL = {
     "internet_lost": DISPARADOR_SIN_INTERNET,
     "internet_restored": DISPARADOR_CON_INTERNET,
     "camera_detection": DISPARADOR_CAMARA,
+    "tv_on": DISPARADOR_TELE_ENCENDIDA,
+    "tv_off": DISPARADOR_TELE_APAGADA,
+    "tv_app_opened": DISPARADOR_TELE_APP_ABIERTA,
+    "tv_app_closed": DISPARADOR_TELE_APP_CERRADA,
+    "tv_input": DISPARADOR_TELE_ENTRADA,
+    "tv_screensaver": DISPARADOR_TELE_PROTECTOR,
     "phrase": DISPARADOR_FRASE,  # 2026-11-28: la IA también arma rutinas que se activan al decir una frase
 }
 _TRIGGER_TO_TOOL = {value: key for key, value in _TRIGGER_FROM_TOOL.items()}
@@ -65,6 +84,12 @@ _TRIGGER_LABELS = {
     DISPARADOR_SIN_INTERNET: "al quedarse sin internet",
     DISPARADOR_CON_INTERNET: "al volver internet",
     DISPARADOR_CAMARA: "al detectar a alguien en una cámara",
+    DISPARADOR_TELE_ENCENDIDA: "al prender la tele",
+    DISPARADOR_TELE_APAGADA: "al apagar la tele",
+    DISPARADOR_TELE_APP_ABIERTA: "al abrir una app en la tele",
+    DISPARADOR_TELE_APP_CERRADA: "al salir de una app en la tele",
+    DISPARADOR_TELE_ENTRADA: "al cambiar la tele a una entrada HDMI",
+    DISPARADOR_TELE_PROTECTOR: "al activarse el protector de pantalla de la tele",
 }
 PERMISO_PREGUNTAR = "preguntar"
 PERMISO_AUTOMATICA = "automatica"
@@ -479,6 +504,10 @@ def describir_disparador(
         return f"al {'abrir' if trigger == DISPARADOR_PROGRAMA_ABIERTO else 'cerrar'} {programa}"
     if trigger == DISPARADOR_CAMARA and phrases:
         return f"al detectar a alguien en la cámara {phrases[0]}"
+    if trigger in DISPARADORES_TELE_APP and phrases:
+        return f"al {'abrir' if trigger == DISPARADOR_TELE_APP_ABIERTA else 'salir de'} {phrases[0]} en la tele"
+    if trigger == DISPARADOR_TELE_ENTRADA and phrases:
+        return f"al cambiar la tele a {texto_entrada(phrases[0])}"
     if trigger in _TRIGGER_LABELS:
         return _TRIGGER_LABELS[trigger]
     return f"a las {time}, {_routine_days_label(days)}"
@@ -497,6 +526,12 @@ def _event_routine_name(trigger: str, programa: str = "") -> str:
         DISPARADOR_SIN_INTERNET: "Sin internet",
         DISPARADOR_CON_INTERNET: "Volvió internet",
         DISPARADOR_CAMARA: "Alguien en una cámara",
+        DISPARADOR_TELE_ENCENDIDA: "Al prender la tele",
+        DISPARADOR_TELE_APAGADA: "Al apagar la tele",
+        DISPARADOR_TELE_APP_ABIERTA: f"Al abrir {programa or 'una app'} en la tele",
+        DISPARADOR_TELE_APP_CERRADA: f"Al salir de {programa or 'una app'} en la tele",
+        DISPARADOR_TELE_ENTRADA: f"Tele en {texto_entrada(programa) if programa else 'HDMI'}",
+        DISPARADOR_TELE_PROTECTOR: "Protector de la tele",
     }.get(trigger, "Rutina")
     existentes = {name.casefold() for _, name, _, _, _ in listar_rutinas()}
     if base.casefold() not in existentes:
@@ -1005,6 +1040,8 @@ def _validate_phrases(phrases: Iterable[str], trigger: str) -> str:
     vistas: set[str] = set()
     for frase in phrases or ():
         frase = " ".join(str(frase).split())
+        if trigger == DISPARADOR_TELE_ENTRADA and numero_entrada(frase) is not None:
+            frase = texto_entrada(frase)  # «2» → «HDMI 2» (y así pasa el mínimo de 3 letras)
         clave = normalizar_frase(frase)
         if not clave:
             continue
@@ -1019,8 +1056,12 @@ def _validate_phrases(phrases: Iterable[str], trigger: str) -> str:
         if not frases:
             raise ValueError("Indica qué programa (por ejemplo, Spotify).")
         frases = frases[:1]
-    elif trigger == DISPARADOR_CAMARA:
-        frases = frases[:1]  # qué cámara, opcional
+    elif trigger == DISPARADOR_TELE_ENTRADA:
+        if frases and numero_entrada(frases[0]) is None:
+            raise ValueError("La entrada de la tele debe ser HDMI 1, 2, 3 o 4.")
+        frases = frases[:1]
+    elif trigger in DISPARADORES_CON_FILTRO:
+        frases = frases[:1]  # qué cámara o qué app, opcional
     elif trigger != DISPARADOR_FRASE:
         frases = []
     return json.dumps(frases, ensure_ascii=False)
@@ -1190,10 +1231,22 @@ def rutinas_para_evento(trigger: str, valor: str = "") -> list[Routine]:
                 continue
             if trigger == DISPARADOR_CAMARA and frases and not any(camara_coincide(valor, f) for f in frases):
                 continue
+            if trigger in DISPARADORES_TELE_APP and frases and not any(app_tele_coincide(valor, f) for f in frases):
+                continue
+            if trigger == DISPARADOR_TELE_ENTRADA and frases and not any(
+                    numero_entrada(valor) is not None and numero_entrada(valor) == numero_entrada(f) for f in frases):
+                continue
             routine = _routine_from_row(connection, row[:7])
             if routine is not None:
                 routines.append(routine)
     return routines
+
+
+def hay_rutinas_activas(trigger: str) -> bool:
+    """¿Alguna rutina activa con ese disparador? (p. ej. para no preguntar la entrada de la tele de más)."""
+    with core.conexion_db() as connection:
+        return connection.execute(
+            "SELECT 1 FROM rutinas WHERE activa = 1 AND disparador = ? LIMIT 1", (trigger,)).fetchone() is not None
 
 
 def camara_coincide(camara: str, filtro: str) -> bool:
@@ -1203,6 +1256,34 @@ def camara_coincide(camara: str, filtro: str) -> bool:
     pedido = [p for p in normalizar_frase(filtro).split()
               if p not in {"la", "el", "de", "del", "camara", "camaras", "en"}]
     return bool(pedido) and all(p in palabras for p in pedido)
+
+
+def _clave_app(texto: str) -> str:
+    return normalizar_frase(texto.replace("+", " plus")).replace(" ", "")
+
+
+def app_tele_coincide(app: str, filtro: str) -> bool:
+    """``app``: la que se abrió o cerró, «Nombre|paquete» («YouTube|com.google.android.youtube.tv»);
+    ``filtro``: lo que eligió el usuario («youtube», «Disney Plus»)."""
+    clave = _clave_app(filtro)
+    if len(clave) < 2:
+        return False
+    nombre, _, paquete = app.partition("|")
+    if _clave_app(nombre) == clave or (len(clave) >= 4 and _clave_app(nombre).startswith(clave)):
+        return True
+    return paquete.casefold() == filtro.strip().casefold() or (
+        len(clave) >= 4 and clave in re.sub(r"[^a-z0-9]", "", paquete.casefold()))
+
+
+def numero_entrada(texto: str) -> int | None:
+    """«HDMI 2», «hdmi2», «2» → 2 (1 a 4); otra cosa, None."""
+    numero = re.fullmatch(r"\s*(?:(?:la\s+)?(?:entrada\s+)?hdmi\s*)?([1-4])\s*", str(texto).casefold())
+    return int(numero.group(1)) if numero else None
+
+
+def texto_entrada(texto: str) -> str:
+    numero = numero_entrada(texto)
+    return f"HDMI {numero}" if numero else str(texto)
 
 
 def programa_coincide(proceso: str, nombre: str) -> bool:
@@ -1306,6 +1387,8 @@ _EVENTOS_TEXTO = {
     DISPARADOR_JUEGO_ABIERTO: "al abrir un juego", DISPARADOR_JUEGO_CERRADO: "al cerrar un juego",
     DISPARADOR_USB_CONECTADO: "al conectar un USB", DISPARADOR_USB_DESCONECTADO: "al desconectar un USB",
     DISPARADOR_SIN_INTERNET: "al quedarse sin internet", DISPARADOR_CON_INTERNET: "al volver internet",
+    DISPARADOR_CAMARA: "al detectar a alguien en una cámara",
+    **{d: _TRIGGER_LABELS[d] for d in DISPARADORES_TELE},
 }
 
 
@@ -1328,6 +1411,8 @@ def _cuando(disparador: str, hora: str, dias: str, frases_json: str) -> str:
     if disparador in (DISPARADOR_PROGRAMA_ABIERTO, DISPARADOR_PROGRAMA_CERRADO):
         programa = frases[0] if frases else "un programa"
         return f"al {'abrir' if disparador == DISPARADOR_PROGRAMA_ABIERTO else 'cerrar'} {programa}"
+    if disparador in DISPARADORES_CON_FILTRO and frases:
+        return describir_disparador(disparador, hora, (), tuple(frases))
     return _EVENTOS_TEXTO.get(disparador, disparador)
 
 
@@ -1536,7 +1621,10 @@ def registrar_herramienta(
             "game_stopped (al cerrar el último juego), usb_connected / usb_disconnected (pendrive o "
             "disco USB), program_started / program_stopped (al abrir o cerrar el programa de program) "
             "internet_lost / internet_restored, camera_detection (al detectar a alguien en una cámara de "
-            "seguridad; en program, opcional, cuál: «frente», «salón»), o phrase (al decir una de las frases de phrases, separadas "
+            "seguridad; en program, opcional, cuál: «frente», «salón»), tv_on / tv_off (al prender o apagar la tele), "
+            "tv_app_opened / tv_app_closed (al abrir o salir de una app en la tele; en program, opcional, cuál: "
+            "«YouTube»), tv_input (al cambiar la tele a una entrada HDMI; en program, opcional, «HDMI 2»), "
+            "tv_screensaver (al activarse el protector de pantalla de la tele), o phrase (al decir una de las frases de phrases, separadas "
             "por comas: «música favorita»; si el usuario no da una hora, usá phrase con el nombre de la rutina). "
             "steps_json debe ser una cadena JSON como "
             "'[{\"tool\":\"set_system_volume\",\"arguments\":{\"percentage\":30}}]'. "

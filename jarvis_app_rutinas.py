@@ -86,7 +86,7 @@ class RutinasMixin:
     ) -> str:
         disparador = jarvis_routines._validate_trigger(trigger)
         programas = (program,) if program and (disparador in jarvis_routines.DISPARADORES_PROGRAMA
-                                               or disparador == jarvis_routines.DISPARADOR_CAMARA) else ()
+                                               or disparador in jarvis_routines.DISPARADORES_CON_FILTRO) else ()
         if disparador == jarvis_routines.DISPARADOR_FRASE:
             programas = tuple(f.strip() for f in (phrases or name).split(",") if f.strip())
         jarvis_routines.crear_rutina(
@@ -139,6 +139,12 @@ class RutinasMixin:
         "sin_internet": "SIN INTERNET",
         "con_internet": "VOLVIÓ INTERNET",
         "deteccion_camara": "ALGUIEN EN {detalle}",
+        "tele_encendida": "SE PRENDIÓ LA TELE",
+        "tele_apagada": "SE APAGÓ LA TELE",
+        "tele_app_abierta": "TELE: SE ABRIÓ {detalle}",
+        "tele_app_cerrada": "TELE: SE CERRÓ {detalle}",
+        "tele_entrada": "TELE EN {detalle}",
+        "tele_protector": "PROTECTOR DE PANTALLA EN LA TELE",
     }
 
     @property
@@ -158,7 +164,8 @@ class RutinasMixin:
             self._pending_routines.put(routine)
         if routines and not self.busy:
             texto = self._ESTADOS_EVENTO.get(trigger, trigger.upper())
-            self._set_status(texto.format(detalle=detalle.upper()).rstrip(": "), CYAN)
+            # Las apps de la tele llegan como «Nombre|paquete»: en la barra, solo el nombre.
+            self._set_status(texto.format(detalle=detalle.split("|")[0].upper()).rstrip(": "), CYAN)
 
     def _find_phrase_routine(self, texto: str) -> "jarvis_routines.Routine | None":
         try:

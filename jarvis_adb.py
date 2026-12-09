@@ -52,6 +52,25 @@ def interpretar_devices(salida: str, destino: str) -> str:
     return SIN_RESPUESTA
 
 
+def interpretar_entrada(salida: str) -> int | None:
+    """Número de la entrada HDMI que muestra la tele, de ``dumpsys tv_input`` (None si no está en una).
+
+    La sesión principal (``mainSessionToken``) tiene un ``inputId`` terminado en ``HW<id>`` y la
+    lista de hardware dice qué ``hdmi_port`` es ese id (en la TCL: HW15 → 1, HW16 → 2…)."""
+    principal = re.search(r"mainSessionToken:\s*(\S+)", salida)
+    if principal is None:
+        return None
+    sesion = re.search(re.escape(principal.group(1)) + r":[^\n]*SessionState[^\n]*\n(?:[^\n]*\n){0,3}?\s*inputId:\s*(\S+)",
+                       salida)
+    if sesion is None:
+        return None
+    hardware = re.search(r"/HW(\d+)$", sesion.group(1))
+    if hardware is None:
+        return None
+    puerto = re.search(r"TvInputHardwareInfo \{id=" + hardware.group(1) + r",[^}]*?hdmi_port=(\d+)", salida)
+    return int(puerto.group(1)) if puerto else None
+
+
 def interpretar_actividades(salida: str) -> list[str]:
     """Paquetes de ``cmd package query-activities --brief --components`` (paquete/actividad)."""
     paquetes = []
@@ -101,6 +120,10 @@ class ADB:
     def arranque(self, host: str) -> str:
         """Cuándo arrancó la tele («AAAA-MM-DD HH:MM:SS»; no cambia si solo se suspendió)."""
         return self._shell(host, "uptime", "-s").strip()
+
+    def entrada(self, host: str) -> int | None:
+        """La entrada HDMI que muestra ahora (1, 2…) o None."""
+        return interpretar_entrada(self._shell(host, "dumpsys", "tv_input"))
 
     def olvidar(self, host: str) -> None:
         """Cierra la conexión (si no, el servidor de adb sigue reintentando con la tele dormida)."""
