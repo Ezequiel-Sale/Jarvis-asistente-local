@@ -15,7 +15,7 @@ import queue
 import threading
 import time
 from jarvis_actions import CancellationToken
-from jarvis_agent import PlannedAction
+from jarvis_agent import PlannedAction, plan_cubre
 from jarvis_routines_panel import RoutinesPanel
 from jarvis_theme import CYAN
 from jarvis_tool_registry import (
@@ -492,6 +492,7 @@ class RutinasMixin:
                 self.tool_registry,
             )
             cuenta_atras = jarvis_routines.requiere_cuenta_atras(routine.steps)
+            plan_aprobado = False
             if cuenta_atras:
                 accion = next(
                     str(s.arguments.get("action"))
@@ -506,7 +507,7 @@ class RutinasMixin:
                 logging.info("Rutina %s: nadie canceló la cuenta atrás.", routine.name)
             elif automatic:
                 logging.info("Rutina %s ejecutada sin preguntar (permiso automático).", routine.name)
-            elif not self._request_plan_confirmation(goal, actions):
+            elif not (plan_aprobado := self._request_plan_confirmation(goal, actions)):
                 self.events.put(
                     ("routine_result", routine, False, "No aprobaste esta ejecución.")
                 )
@@ -520,9 +521,12 @@ class RutinasMixin:
                         result = self.tool_registry.execute(
                             action.tool.name,
                             action.arguments,
-                            # La cuenta atrás ya fue el aviso de la acción de energía.
+                            # La cuenta atrás ya fue el aviso de la acción de energía. Aprobar el plan
+                            # cubre sus pasos de riesgo alto, salvo CONFIRMACION_PROPIA (2026-12-09: «Desactivar
+                            # monitor 3» pedía el plan y después otra vez la acción).
                             confirmed=action.tool.risk is ToolRisk.MEDIUM
-                            or (cuenta_atras and action.tool.name == "power_control"),
+                            or (cuenta_atras and action.tool.name == "power_control")
+                            or (plan_aprobado and plan_cubre(action.tool)),
                             origin="rutina",
                             cancel_token=cancel_token,
                         )

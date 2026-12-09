@@ -394,29 +394,19 @@ class JarvisRoutineTests(unittest.TestCase):
             ["first_step", "second_step"],
         )
 
-    def test_high_risk_routine_step_keeps_individual_confirmation(self) -> None:
+    def _ejecutar_paso_alto(self, nombre: str) -> tuple[Mock, list[str]]:
         registry = ToolRegistry()
         executed: list[str] = []
         registry.register(
-            "high_risk_step",
+            nombre,
             "High risk routine step.",
-            {
-                "type": "object",
-                "properties": {},
-                "required": [],
-                "additionalProperties": False,
-            },
+            {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
             lambda: executed.append("high") or "Done.",
             risk=ToolRisk.HIGH,
             requires_confirmation=True,
         )
-        routine = jarvis_routines.Routine(
-            2,
-            "Acción sensible",
-            "09:00",
-            (1,),
-            (jarvis_routines.RoutineStep("high_risk_step", {}),),
-        )
+        routine = jarvis_routines.Routine(2, "Acción sensible", "09:00", (1,),
+                                          (jarvis_routines.RoutineStep(nombre, {}),))
         host = Mock()
         host._confirm_display_batch.return_value = None  # sin cambios de monitores
         host.tool_registry = registry
@@ -424,10 +414,18 @@ class JarvisRoutineTests(unittest.TestCase):
         host._request_plan_confirmation.return_value = True
         host._request_tool_confirmation.return_value = True
         JarvisApp._routine_worker(host, routine)
-
-        event = host.events.get_nowait()
-        self.assertTrue(event[2])
+        self.assertTrue(host.events.get_nowait()[2])
         host._request_plan_confirmation.assert_called_once()
+        return host, executed
+
+    def test_approved_plan_covers_high_risk_step(self) -> None:
+        # 2026-12-09: «Desactivar monitor 3» pedía aprobar el plan y después otra vez la acción.
+        host, executed = self._ejecutar_paso_alto("configure_display")
+        host._request_tool_confirmation.assert_not_called()
+        self.assertEqual(executed, ["high"])
+
+    def test_own_confirmation_steps_still_ask(self) -> None:
+        host, executed = self._ejecutar_paso_alto("screen_click")  # CONFIRMACION_PROPIA
         host._request_tool_confirmation.assert_called_once()
         self.assertEqual(executed, ["high"])
 
