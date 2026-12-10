@@ -274,7 +274,22 @@ def actualizar(name: str = "all") -> str:
         if fallidos:
             texto += f" Fallaron: {', '.join(fallidos)} (puede que estén abiertos)."
         return texto
-    paquete = elegir(actualizaciones() or instalados(name), name)
+    # 2026-12-10: «actualiza Claude» elegía entre TODOS los pendientes (Git, G HUB…) y respondía «hay varios
+    # parecidos a claude» con programas que no tenían nada que ver. Ahora solo los que se llaman así; si no
+    # hay ninguno pendiente, se busca entre los instalados para decir que ya está al día.
+    pendientes = [p for p in actualizaciones() if _se_llama(p, name)]
+    if pendientes:
+        paquete = elegir(pendientes, name)
+    else:
+        try:
+            paquete = elegir(instalados(name), name)
+        except LookupError as error:
+            if str(error).startswith("No encontré"):
+                raise LookupError(f"No encontré «{name}» entre los programas instalados que maneja winget.") from error
+            raise
+        if not paquete.disponible:
+            return f"{paquete.nombre} ya está en la última versión ({paquete.version})." if paquete.version else \
+                f"{paquete.nombre} ya está en la última versión."
     codigo, texto = _correr_con_progreso(["upgrade", "--id", paquete.id, "--exact", *ORIGEN, "--silent",
                                           "--accept-package-agreements", *COMUNES], TIEMPO_INSTALAR, paquete.nombre)
     if codigo == 0:
@@ -282,6 +297,11 @@ def actualizar(name: str = "all") -> str:
     if "no se encontr" in texto.lower() or "no applicable" in texto.lower() or "no hay" in texto.lower():
         return f"{paquete.nombre} ya está en la última versión."
     raise RuntimeError(motivo_fallo(paquete.nombre, codigo, texto))
+
+
+def _se_llama(paquete: Paquete, nombre: str) -> bool:
+    clave = _normal(nombre)
+    return bool(clave) and (clave in _normal(paquete.nombre) or clave in _normal(paquete.id))
 
 
 def motivo_fallo(nombre: str, codigo: int, texto: str) -> str:

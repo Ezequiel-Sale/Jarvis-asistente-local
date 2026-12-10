@@ -84,6 +84,25 @@ class AccionesTests(SinWingetReal):
         self.assertIn("Fallaron: Radmin VPN", texto)
 
 
+    def test_update_one_only_looks_at_that_program(self):
+        # 2026-12-10: «actualiza Claude» respondía «hay varios parecidos a claude: Git; Radmin…».
+        instalado = """Nombre Id               Versión       Origen
+--------------------------------------------------
+Claude Anthropic.Claude 18.57950.2.0  winget
+"""
+        with patch.object(w, "_correr", side_effect=[(0, ACTUALIZACIONES), (0, instalado)]), \
+                patch.object(w, "_correr_con_progreso") as actualizar:
+            self.assertEqual(w.actualizar("Claude"), "Claude ya está en la última versión (18.57950.2.0).")
+        actualizar.assert_not_called()
+        with patch.object(w, "_correr", side_effect=[(0, ACTUALIZACIONES), (0, "")]):
+            with self.assertRaisesRegex(LookupError, "No encontré «nada» entre los programas instalados"):
+                w.actualizar("nada")
+        with patch.object(w, "_correr", return_value=(0, ACTUALIZACIONES)), \
+                patch.object(w, "_correr_con_progreso", return_value=(0, "")) as actualizar:
+            self.assertEqual(w.actualizar("radmin"), "Actualicé Radmin VPN a la 2.1.4952.")
+        self.assertEqual(actualizar.call_args.args[0][:3], ["upgrade", "--id", "Famatech.Radmin"])
+
+
 class FrasesYRegistroTests(SinWingetReal):
     def test_phrases(self):
         casos = {
