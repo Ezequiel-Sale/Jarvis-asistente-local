@@ -22,6 +22,8 @@ PAUSA_FRIGATE = 120.0  # s entre avisos de Frigate de una misma cámara
 # registró eventos de alguien quieto frente a la cámara), avisa la alarma igual.
 ESPERA_FRIGATE_MS = 8000
 PREF_AVISOS = "camaras_avisos"  # "0" = sin avisos de detección (las caídas se avisan igual)
+PREF_HORARIO_DESCRIPCIONES = "frigate_descripciones_horario"  # «00:00-07:00» (jarvis_frigate.HORARIO_DESCRIPCIONES)
+REVISAR_DESCRIPCIONES_MS = 60_000
 
 
 class CamarasMovil:
@@ -192,6 +194,100 @@ class CamarasMixin:
                                                  if vigilante.activo else camara["url"])
         if self.__dict__.get("_jugando"):  # el juego se abrió antes de que Frigate estuviera listo
             self._frigate_por_juego(True)
+        # Frigate arranca con las descripciones prendidas: el horario las pausa enseguida si toca.
+        self._descripciones_aplicadas = None
+        self.events.put(("frigate_horario",))
+
+    # --- horario de las descripciones (2026-12-10) ----------------------------------------------------
+    def _horario_descripciones(self) -> tuple[str, str]:
+        try:
+            desde, hasta = (core.obtener_preferencia(PREF_HORARIO_DESCRIPCIONES) or "").split("-")
+            jarvis_frigate.leer_hora(desde)
+            jarvis_frigate.leer_hora(hasta)
+            return desde.strip(), hasta.strip()
+        except Exception:
+            return jarvis_frigate.HORARIO_DESCRIPCIONES
+
+    def _guardar_horario_descripciones(self, desde: str, hasta: str) -> str:
+        """Valida y guarda el horario (ValueError con el motivo); se aplica enseguida."""
+        h1, m1 = jarvis_frigate.leer_hora(desde)
+        h2, m2 = jarvis_frigate.leer_hora(hasta)
+        desde, hasta = f"{h1:02d}:{m1:02d}", f"{h2:02d}:{m2:02d}"
+        core.guardar_preferencia(PREF_HORARIO_DESCRIPCIONES, f"{desde}-{hasta}")
+        self._descripciones_aplicadas = None
+        logging.info("Horario de las descripciones de Frigate: %s a %s.", desde, hasta)
+        if self.__dict__.get("_descripciones_vigilando"):
+            self._aplicar_descripciones()
+        if desde == hasta:
+            return "Listo: las descripciones de las cámaras quedan activas todo el día."
+        return f"Listo: las cámaras se describen de {desde} a {hasta}; el resto del día, en pausa."
+
+    def _revisar_descripciones(self) -> None:
+        """Hilo de Tk, cada minuto desde que arranca Frigate: prende o pausa las descripciones según el horario."""
+        if getattr(self, "_closing", False):
+            return
+        self._descripciones_vigilando = True
+        self.root.after(REVISAR_DESCRIPCIONES_MS, self._revisar_descripciones)
+        self._aplicar_descripciones()
+
+    def _aplicar_descripciones(self) -> None:
+        import datetime as dt
+
+        self._pintar_horario_descripciones()
+        if not self._frigate_activo() or self.__dict__.get("_descripciones_enviando"):
+            return  # sin Frigate (o congelado por un juego) se reintenta al minuto
+        desde, hasta = self._horario_descripciones()
+        deseado = jarvis_frigate.en_horario(dt.datetime.now(), desde, hasta)
+        if self.__dict__.get("_descripciones_aplicadas") is deseado:
+            return
+        camaras = [jarvis_frigate.nombre_frigate(c) for c in self._camaras().camaras]
+        self._descripciones_enviando = True
+
+        def enviar() -> None:
+            try:
+                jarvis_frigate.descripciones(deseado, camaras)
+                self._descripciones_aplicadas = deseado
+                logging.info("Descripciones de Frigate: %s (horario %s a %s).",
+                             "activas" if deseado else "en pausa", desde, hasta)
+            except Exception as error:
+                logging.info("No pude cambiar las descripciones de Frigate (%s); reintento en un minuto.", error)
+            finally:
+                self._descripciones_enviando = False
+                self.events.put(("frigate_horario_pintar",))
+
+        threading.Thread(target=enviar, name="JarvisFrigateDescripciones", daemon=True).start()
+
+    def _pintar_horario_descripciones(self) -> None:
+        """El estado en ⚙ Ajustes → Juegos y rendimiento (hilo de Tk)."""
+        etiqueta = self.__dict__.get("frigate_horario_estado")
+        if etiqueta is None:
+            return
+        desde, hasta = self._horario_descripciones()
+        if not self._frigate_activo():
+            texto = "Frigate no está andando ahora (o está congelado por un juego)."
+        elif desde == hasta:
+            texto = "Ahora: activas (todo el día)."
+        elif self.__dict__.get("_descripciones_aplicadas") is None:
+            texto = "Aplicando el horario…"
+        elif self._descripciones_aplicadas:
+            texto = f"Ahora: activas, hasta las {hasta}."
+        else:
+            texto = f"Ahora: en pausa, vuelven a las {desde}."
+        try:
+            etiqueta.configure(text=texto)
+        except Exception:
+            pass
+
+    def _guardar_horario_desde_ajustes(self) -> None:
+        from jarvis_theme import CYAN, ERROR
+
+        try:
+            texto = self._guardar_horario_descripciones(self.frigate_desde_entry.get(), self.frigate_hasta_entry.get())
+        except ValueError as error:
+            self._set_status(str(error)[:70].upper(), ERROR)
+            return
+        self._set_status(texto[:70].upper(), CYAN)
+        self._pintar_horario_descripciones()
 
     def _frigate_activo(self) -> bool:
         vigilante = self.__dict__.get("_frigate")

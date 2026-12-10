@@ -45,6 +45,14 @@ OBJETOS = ("person", "car", "dog", "cat")
 # (Ollama, en la PC) describe la foto en una oración. Ollama escucha en 127.0.0.1 de Windows; desde el
 # contenedor se llega por host.docker.internal.
 MODELO_VISION = "qwen3-vl:4b-instruct"
+# Igual que jarvis_core.VISION_NUM_CTX / VISION_KEEP_ALIVE (2026-12-10). Sin esto Ollama lo cargaba con 32.768 de
+# contexto (4,6 GB solo para eso) y 5 min: junto con bonsai la GPU (16 GB) se desbordaba a la RAM (llegaba al 99 %)
+# y cada descripción tardaba 1-2 min (a 286 tokens/s). Frigate reemplaza «options» entero: van sus valores también.
+CONTEXTO_VISION = 10240
+OPCIONES_OLLAMA = {
+    "keep_alive": "1m",
+    "options": {"temperature": 0.5, "repeat_penalty": 1.05, "presence_penalty": 0.3, "num_ctx": CONTEXTO_VISION},
+}
 OLLAMA_DESDE_DOCKER = "http://host.docker.internal:11434"
 PROMPT_DESCRIPCION = (
     "Sos el sistema de vigilancia de una casa. La imagen es de la cámara «{camera}» (dos lentes, una arriba de "
@@ -185,7 +193,7 @@ def generar_config(camaras: list[dict], mascotas: dict[str, str] | None = None, 
                               "object_prompts": {objeto: prompt_de(objeto, mascotas) for objeto in OBJETOS},
                               "objects": list(OBJETOS)}},
         "genai": {"jarvis": {"provider": "ollama", "base_url": OLLAMA_DESDE_DOCKER, "model": MODELO_VISION,
-                             "roles": ["descriptions"]}},
+                             "roles": ["descriptions"], "provider_options": OPCIONES_OLLAMA}},
         "record": {
             "enabled": True,
             "continuous": {"days": 0},  # nada de grabación continua: solo eventos (pedido del usuario)
@@ -459,6 +467,71 @@ def esperar_listo(segundos: float = 90.0) -> bool:
 ETIQUETAS = {"person": "persona", "car": "auto", "dog": "perro", "cat": "gato"}
 INTERVALO = 3.0
 VIGENCIA = 30.0  # s sin poder leer la API: Frigate se da por caído (vuelven las alarmas de las cámaras)
+
+
+# --- Horario de las descripciones (2026-12-10) -------------------------------------------------------------
+# Pedido del usuario: el modelo de visión ocupa ~4 GB de la tarjeta y, con bonsai cargado, la llenaba (la RAM al
+# 99 %, YouTube a los tirones). Fuera del horario las descripciones se pausan; Frigate sigue detectando, grabando
+# y avisando. Se cambian en vivo por el websocket de Frigate (lo mismo que su página), sin reiniciarlo.
+HORARIO_DESCRIPCIONES = ("00:00", "07:00")
+
+
+def leer_hora(texto: str) -> tuple[int, int]:
+    """«7:00» / «07:00» → (7, 0). ValueError con un mensaje para el usuario si no es una hora."""
+    coincidencia = re.fullmatch(r"\s*(\d{1,2})[:.](\d{2})\s*", str(texto))
+    if coincidencia is None or int(coincidencia.group(1)) > 23 or int(coincidencia.group(2)) > 59:
+        raise ValueError(f"«{texto}» no es una hora: usá HH:MM, por ejemplo 00:00 o 07:30.")
+    return int(coincidencia.group(1)), int(coincidencia.group(2))
+
+
+def en_horario(ahora, desde: str, hasta: str) -> bool:
+    """¿``ahora`` (datetime o time) cae entre ``desde`` y ``hasta``? Cruza la medianoche si ``desde`` es mayor
+    (22:00 a 07:00). El mismo inicio y fin = todo el día."""
+    inicio = 60 * leer_hora(desde)[0] + leer_hora(desde)[1]
+    fin = 60 * leer_hora(hasta)[0] + leer_hora(hasta)[1]
+    minuto = 60 * ahora.hour + ahora.minute
+    if inicio == fin:
+        return True
+    return inicio <= minuto < fin if inicio < fin else (minuto >= inicio or minuto < fin)
+
+
+def _trama_ws(datos: bytes, mascara: bytes) -> bytes:
+    """Una trama de texto de websocket, enmascarada (obligatorio del lado del cliente)."""
+    largo = len(datos)
+    if largo < 126:
+        cabecera = bytes([0x81, 0x80 | largo])
+    elif largo < 65536:
+        cabecera = bytes([0x81, 0x80 | 126]) + largo.to_bytes(2, "big")
+    else:
+        cabecera = bytes([0x81, 0x80 | 127]) + largo.to_bytes(8, "big")
+    return cabecera + mascara + bytes(b ^ mascara[i % 4] for i, b in enumerate(datos))
+
+
+def descripciones(activas: bool, camaras: list[str], *, conectar=None) -> None:
+    """Prende o pausa las descripciones de esas cámaras (``<cámara>/object_descriptions/set`` por el websocket de
+    Frigate). OSError si Frigate no contesta."""
+    import base64
+    import os
+    import socket
+
+    conectar = conectar or socket.create_connection
+    with conectar(("127.0.0.1", PUERTO), timeout=5) as conexion:
+        clave = base64.b64encode(os.urandom(16)).decode("ascii")
+        conexion.sendall((f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{PUERTO}\r\nUpgrade: websocket\r\n"
+                          f"Connection: Upgrade\r\nSec-WebSocket-Key: {clave}\r\nSec-WebSocket-Version: 13\r\n\r\n")
+                         .encode("ascii"))
+        respuesta = b""
+        while b"\r\n\r\n" not in respuesta:
+            parte = conexion.recv(1024)
+            if not parte:
+                break
+            respuesta += parte
+        if b" 101 " not in respuesta.split(b"\r\n", 1)[0]:
+            raise OSError(f"Frigate no aceptó el websocket: {respuesta[:60]!r}")
+        for camara in camaras:
+            mensaje = json.dumps({"topic": f"{camara}/object_descriptions/set", "payload": "ON" if activas else "OFF"})
+            conexion.sendall(_trama_ws(mensaje.encode("utf-8"), os.urandom(4)))
+        conexion.sendall(bytes([0x88, 0x80]) + os.urandom(4))  # cierre
 
 
 def pausar(pausado: bool) -> None:

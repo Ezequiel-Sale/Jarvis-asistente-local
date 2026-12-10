@@ -165,6 +165,20 @@ class AppTests(unittest.TestCase):
         revisar()
         self.assertFalse(host._avisar_alarma_camara.call_args.kwargs["marcas"])
 
+    def test_vision_con_el_mismo_contexto_que_jarvis(self):
+        # 2026-12-10: sin num_ctx Ollama cargaba el modelo de visión con 32.768 y la GPU se desbordaba a la RAM.
+        import json
+
+        import jarvis_core
+
+        config = F.generar_config(CAMARAS)
+        config = json.loads(config) if isinstance(config, str) else config
+        opciones = config["genai"]["jarvis"]["provider_options"]
+        self.assertEqual(opciones["options"]["num_ctx"], jarvis_core.VISION_NUM_CTX)
+        self.assertEqual(opciones["keep_alive"], jarvis_core.VISION_KEEP_ALIVE)
+        self.assertEqual(config["genai"]["jarvis"]["model"], jarvis_core.MODEL_VISION)
+        self.assertIn("temperature", opciones["options"])  # Frigate reemplaza «options» entero
+
     def test_calentamiento(self):
         with patch.object(F, "_iniciado_en", None):
             self.assertFalse(F.recien_iniciado(100.0))

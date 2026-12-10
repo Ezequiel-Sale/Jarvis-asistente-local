@@ -40,7 +40,7 @@ class GruposTests(unittest.TestCase):
                      "gestos": (v.gestures_button, v.gesture_sensitivity_scale),
                      "pantallas": (v.monitor_canvas, v.taskbar_button),
                      "apariencia": (v._theme_buttons["nebula"], v.floating_button, v.animations_button),
-                     "juego": (v.gpu_profile_button, v.game_quiet_button),
+                     "juego": (v.gpu_profile_button, v.game_quiet_button, v.frigate_desde_entry),
                      "conexiones": (v.tv_settings_status, v.search_info),
                      "inicio": (v.autostart_button, v.morning_brief_button)}
         for ident, widgets in esperados.items():
@@ -57,7 +57,7 @@ class GruposTests(unittest.TestCase):
         self.assertEqual(v._ajustes_titulo.cget("text"), "Conexiones")
         v._ajustes_busqueda.set("cámara")
         visibles = [i for i, (boton, *_r) in v._ajustes_nav.items() if boton.jarvis_visible]
-        self.assertEqual(visibles, ["gestos"])
+        self.assertEqual(visibles, ["gestos", "juego"])  # «Descripciones de las cámaras» está en Juegos
         self.assertEqual(v._ajustes_actual, "gestos")  # el elegido ya no estaba: muestra el primero que queda
         v._ajustes_busqueda.set("undervolt")
         self.assertEqual(v._ajustes_actual, "juego")

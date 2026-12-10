@@ -98,7 +98,9 @@ LLM_KEEP_ALIVE = "2h"
 # - Ubicar dónde hacer clic (si la accesibilidad no lo encuentra): MODEL_VISION.
 MODEL_DESCRIBIR = MODEL_LLM
 MODEL_VISION = "qwen3-vl:4b-instruct"
-VISION_NUM_CTX = 8192
+# 2026-12-10: 10240 (antes 8192) porque Frigate usa el mismo (jarvis_frigate) y sus descripciones llegan a
+# ~8.300 tokens (varias fotos); con el mismo valor Ollama no recarga el modelo al pasar de uno a otro.
+VISION_NUM_CTX = 10240
 # Medido 2026-11-19: con el de visión también cargado, la GPU (16 GB) se llena, Windows pasa ~4 GB de
 # bonsai a la memoria compartida y responde a 6 tok/s en vez de 50. Por eso no se precarga y se
 # descarga al minuto de usarlo.

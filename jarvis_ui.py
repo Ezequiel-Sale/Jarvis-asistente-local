@@ -1218,6 +1218,9 @@ class JarvisUIMixin:
                  "en una hora deja de hacerlo y te avisa.",
                  "gpu_profile_button", "⚡  UNDERVOLT …", self._toggle_gpu_profile)
             self._build_game_mode_settings(cuerpo)
+            import jarvis_ui_camaras
+
+            jarvis_ui_camaras.construir_ajustes_descripciones(self, cuerpo)
             cuerpo = grupos["conexiones"]
             self._build_tv_settings(cuerpo)
             self._build_oracle_settings(grupos["memoria"])

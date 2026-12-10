@@ -785,3 +785,38 @@ def describir_deteccion(evento: dict) -> str:
 
 def construir(app, page: tk.Frame) -> None:
     app._vista_camaras = VistaCamaras(app, page)
+
+
+def construir_ajustes_descripciones(app, cuerpo: tk.Frame) -> None:
+    """⚙ Ajustes → Juegos y rendimiento: en qué horario Frigate describe lo que ve (2026-12-10)."""
+    marco = tk.Frame(cuerpo, bg=t.PANEL, padx=18, pady=14, highlightthickness=1, highlightbackground=t.BORDER)
+    marco.pack(fill="x", pady=(0, 10))
+    tk.Label(marco, text="Descripciones de las cámaras (IA)", bg=t.PANEL, fg=t.TEXT,
+             font=("Segoe UI", 11, "bold"), anchor="w").pack(fill="x")
+    detalle = tk.Label(marco, text="Frigate le pide al modelo de visión que describa a quién vio. Ocupa unos 4 GB de "
+                       "la tarjeta y, con el resto cargado, la llenaba (la PC se ponía lenta y los videos a los tirones). "
+                       "Fuera de este horario las descripciones se pausan: Frigate sigue detectando, grabando y "
+                       "avisando. El mismo inicio y fin = todo el día.", bg=t.PANEL, fg=t.MUTED, justify="left",
+                       anchor="w", wraplength=540, font=("Segoe UI", 9))
+    detalle.pack(fill="x", pady=(2, 10))
+    detalle.bind("<Configure>", lambda e: detalle.configure(wraplength=max(200, e.width - 10)))
+    fila = tk.Frame(marco, bg=t.PANEL)
+    fila.pack(fill="x")
+    import jarvis_frigate
+
+    desde, hasta = app._horario_descripciones() or jarvis_frigate.HORARIO_DESCRIPCIONES
+    entradas = []
+    for texto, valor in (("De", desde), ("a", hasta)):
+        tk.Label(fila, text=texto, bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 10)).pack(side="left", padx=(0, 6))
+        entrada = tk.Entry(fila, width=6, bg=t.PANEL_LIGHT, fg=t.TEXT, insertbackground=t.CYAN, relief="flat",
+                           font=("Segoe UI", 10), justify="center", highlightthickness=1,
+                           highlightbackground=t.BORDER, highlightcolor=t.CYAN)
+        entrada.insert(0, valor)
+        entrada.pack(side="left", ipady=5, padx=(0, 10))
+        entrada.bind("<Return>", lambda _e: app._guardar_horario_desde_ajustes())
+        entradas.append(entrada)
+    app.frigate_desde_entry, app.frigate_hasta_entry = entradas
+    app._ui_button(fila, "GUARDAR", app._guardar_horario_desde_ajustes).pack(side="left")
+    app.frigate_horario_estado = tk.Label(marco, text="", bg=t.PANEL, fg=t.CYAN, font=("Segoe UI", 9), anchor="w")
+    app.frigate_horario_estado.pack(fill="x", pady=(8, 0))
+    app._pintar_horario_descripciones()

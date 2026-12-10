@@ -1109,6 +1109,13 @@ class JarvisApp(
                             CYAN if succeeded else ERROR,
                         )
                         self._set_idle()
+                    elif event[0] == "frigate_horario":  # Frigate arrancó: empieza el horario de las descripciones
+                        if self.__dict__.get("_descripciones_vigilando"):
+                            self._aplicar_descripciones()
+                        else:
+                            self._revisar_descripciones()
+                    elif event[0] == "frigate_horario_pintar":
+                        self._pintar_horario_descripciones()
                     elif event[0] == "routine_skipped":  # todo lo que hace ya estaba hecho: sin preguntar ni avisar
                         self._routine_active = False
                         self._set_idle()
