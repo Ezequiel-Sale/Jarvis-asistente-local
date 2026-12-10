@@ -96,6 +96,52 @@ class VigiaTests(unittest.TestCase):
         self.assertEqual(self.vigia.entrada_vista(None, recien=True), [(rutinas.DISPARADOR_TELE_ENTRADA, "")])
 
 
+class HiloInmediato:
+    def __init__(self, target, **_):
+        self.target = target
+
+    def start(self):
+        self.target()
+
+
+class PreguntarEntradaTests(unittest.TestCase):
+    """Al pasar a una entrada la tele tarda en tener la sesión: se reintenta cada segundo (2026-12-10)."""
+
+    def preguntar(self, respuestas, recien=True, hay=True):
+        import queue
+
+        import jarvis_app_tv
+
+        class Host(jarvis_app_tv.TvMixin):
+            pass
+
+        host = Host()
+        host.events = queue.Queue()
+        host.tv = Mock()
+        host.tv.entrada.side_effect = respuestas
+        with patch.object(jarvis_app_tv.threading, "Thread", HiloInmediato), \
+                patch.object(jarvis_app_tv.time, "sleep") as dormir, \
+                patch.object(jarvis_app_tv.jarvis_routines, "hay_rutinas_activas", return_value=hay):
+            host._tv_preguntar_entrada(recien=recien)
+        eventos = []
+        while not host.events.empty():
+            eventos.append(host.events.get_nowait())
+        return eventos, host.tv.entrada.call_count, dormir.call_count
+
+    def test_reintenta_hasta_saber_cual(self):
+        self.assertEqual(self.preguntar([None, None, "hdmi2"]), ([("tv_entrada", "hdmi2", True)], 3, 2))
+
+    def test_si_nunca_sabe_avisa_sin_numero(self):
+        eventos, llamadas, _ = self.preguntar([None] * 20)
+        self.assertEqual((eventos, llamadas), ([("tv_entrada", None, True)], 8))
+
+    def test_el_repaso_pregunta_una_vez(self):
+        self.assertEqual(self.preguntar([None], recien=False), ([("tv_entrada", None, False)], 1, 0))
+
+    def test_sin_rutinas_no_pregunta(self):
+        self.assertEqual(self.preguntar(["hdmi2"], hay=False), ([], 0, 0))
+
+
 class CoincidenciaTests(unittest.TestCase):
     def test_app(self):
         self.assertTrue(rutinas.app_tele_coincide(f"YouTube|{YOUTUBE}", "youtube"))

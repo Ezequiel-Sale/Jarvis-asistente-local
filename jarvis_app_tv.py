@@ -7,6 +7,7 @@ Parte de ``JarvisApp`` (jarvis_app.py), que hereda de esta clase. ``self.tv`` es
 
 import logging
 import threading
+import time
 
 import jarvis_adb
 import jarvis_routines
@@ -146,11 +147,6 @@ class TvMixin:
         def intentar() -> None:
             try:
                 self.tv.intentar_en_segundo_plano()
-                # Cambiar de HDMI con el control no cambia la app: se repasa cada minuto (solo si hace falta).
-                vigia = self.__dict__.get("_vigia_tv")
-                if vigia is not None and vigia.en_entrada() and jarvis_routines.hay_rutinas_activas(
-                        jarvis_routines.DISPARADOR_TELE_ENTRADA):
-                    self.events.put(("tv_entrada", self.tv.entrada(), False))
             except Exception:
                 logging.debug("Falló el reintento de conexión con la tele.", exc_info=True)
             finally:
@@ -167,18 +163,53 @@ class TvMixin:
         estado = self.tv.estado
         self._tv_disparar(vigia.observar(estado.encendida if estado.conectada else None, estado.app))
         if vigia.pedir_entrada:
-            def preguntar() -> None:
-                entrada = None
-                try:
-                    if jarvis_routines.hay_rutinas_activas(jarvis_routines.DISPARADOR_TELE_ENTRADA):
-                        entrada = self.tv.entrada()
-                    else:
-                        return
-                except Exception as error:
-                    logging.info("No pude saber qué entrada muestra la tele (%s).", error)
-                self.events.put(("tv_entrada", entrada, True))
+            self._tv_preguntar_entrada(recien=True)
+        if vigia.en_entrada() and not self.__dict__.get("_tv_repaso_activo"):
+            self._tv_repaso_activo = True
+            self.root.after(self._TV_REPASO_ENTRADA_MS, self._tv_repasar_entrada)
 
-            threading.Thread(target=preguntar, name="JarvisTVEntrada", daemon=True).start()
+    # 2026-12-10: la rutina de «HDMI 2» tardaba hasta 80 s. Justo al pasar a la entrada, la tele todavía no
+    # tiene la sesión (ADB no sabe cuál es: se reintenta cada segundo) y cambiar de HDMI con el control no
+    # cambia la app (se repasaba cada minuto; ahora cada 5 s mientras esté en una entrada).
+    _TV_REPASO_ENTRADA_MS = 5000
+    _TV_REINTENTOS_ENTRADA = 8
+
+    def _tv_preguntar_entrada(self, recien: bool) -> None:
+        """En otro hilo: qué entrada muestra (por ADB) → evento ``tv_entrada``. Solo si hay rutinas de entrada."""
+        if self.__dict__.get("_tv_preguntando"):
+            if not recien:
+                return
+        self._tv_preguntando = True
+
+        def preguntar() -> None:
+            entrada = None
+            try:
+                if not jarvis_routines.hay_rutinas_activas(jarvis_routines.DISPARADOR_TELE_ENTRADA):
+                    return
+                for intento in range(self._TV_REINTENTOS_ENTRADA if recien else 1):
+                    if intento:
+                        time.sleep(1.0)
+                    entrada = self.tv.entrada()
+                    if entrada:
+                        break
+                self.events.put(("tv_entrada", entrada, recien))
+            except Exception as error:
+                logging.info("No pude saber qué entrada muestra la tele (%s).", error)
+                if recien:
+                    self.events.put(("tv_entrada", None, True))
+            finally:
+                self._tv_preguntando = False
+
+        threading.Thread(target=preguntar, name="JarvisTVEntrada", daemon=True).start()
+
+    def _tv_repasar_entrada(self) -> None:
+        """Hilo de Tk, cada 5 s mientras la tele muestre una entrada HDMI."""
+        vigia = self.__dict__.get("_vigia_tv")
+        if getattr(self, "_closing", False) or vigia is None or not vigia.en_entrada():
+            self._tv_repaso_activo = False
+            return
+        self._tv_preguntar_entrada(recien=False)
+        self.root.after(self._TV_REPASO_ENTRADA_MS, self._tv_repasar_entrada)
 
     def _on_tv_entrada(self, entrada: str | None, recien: bool) -> None:
         vigia = self.__dict__.get("_vigia_tv")
