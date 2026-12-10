@@ -31,6 +31,19 @@ from jarvis_tool_registry import (
 HEREDAN_MONITOR = ("video_fullscreen", "video_theater", "media_control", "arrange_windows")
 
 
+def ya_hecho(action: PlannedAction) -> str | None:
+    """Si un paso de rutina ya está hecho (por ahora, un cambio de monitores igual al actual), por qué."""
+    if action.tool.name != "configure_display":
+        return None
+    argumentos = action.arguments
+    numeros = tuple(n for n in (argumentos.get("monitor"), argumentos.get("second_monitor")) if n is not None)
+    try:
+        mapa = jarvis_displays.cargar_mapa(core.obtener_preferencia)
+    except Exception:
+        mapa = None
+    return jarvis_displays.ya_esta_asi(str(argumentos.get("action")), numeros, mapa)
+
+
 class RutinasMixin:
     def _request_routine_save_confirmation(
         self,
@@ -486,6 +499,19 @@ class RutinasMixin:
                 )
                 for step in routine.steps
             )
+            # 2026-12-10: «Extender monitor 3» preguntaba aunque el monitor ya estuviera extendido. Los cambios de
+            # monitores que ya están hechos se sacan antes de preguntar; si no queda nada, no se pregunta.
+            pendientes = []
+            for action in actions:
+                hecho = ya_hecho(action)
+                if hecho:
+                    logging.info("Rutina %s: %s No hace falta repetirlo.", routine.name, hecho)
+                else:
+                    pendientes.append(action)
+            if not pendientes:
+                self.events.put(("routine_skipped", routine))
+                return
+            actions = tuple(pendientes)
             goal = f"Ejecutar la rutina programada «{routine.name}»"
             automatic = jarvis_routines.puede_ejecutarse_sin_preguntar(
                 routine,

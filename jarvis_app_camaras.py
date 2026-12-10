@@ -264,10 +264,11 @@ class CamarasMixin:
             # La foto, ya (2026-12-06: sacada 8 s después, a las 00:17 salió vacía), de Frigate y con lo que se
             # movió marcado: la cámara no dice dónde vio a alguien.
             foto: dict = {}
+            marcas = not jarvis_frigate.recien_iniciado()  # recién arrancado marca todo como movimiento
 
             def sacar_foto() -> None:
                 try:
-                    foto["jpg"] = jarvis_frigate.cuadro(nombre, movimiento=True)
+                    foto["jpg"] = jarvis_frigate.cuadro(nombre, movimiento=marcas)
                 except Exception as error:
                     logging.debug("No pude sacar la foto de Frigate para la alarma (%s).", error)
 
@@ -279,14 +280,14 @@ class CamarasMixin:
                     return
                 logging.info("Alarma de %s: Frigate no la vio; aviso con la alarma de la cámara.", camara["nombre"])
                 ultimos[nombre] = time.monotonic()  # un evento tardío de Frigate no repite el aviso
-                self._avisar_alarma_camara(camara, tipo, foto=foto.get("jpg"), sin_confirmar=True)
+                self._avisar_alarma_camara(camara, tipo, foto=foto.get("jpg"), sin_confirmar=True, marcas=marcas)
 
             self.root.after(ESPERA_FRIGATE_MS, sin_frigate)
             return
         self._avisar_alarma_camara(camara, tipo)
 
     def _avisar_alarma_camara(self, camara: dict, tipo: str, *, foto: bytes | None = None,
-                              sin_confirmar: bool = False) -> None:
+                              sin_confirmar: bool = False, marcas: bool = True) -> None:
         """``foto``: la ya sacada al llegar la alarma. ``sin_confirmar``: Frigate andaba y no reconoció a nadie."""
         if tipo in ("persona", "movimiento"):
             lugar = jarvis_camaras.como_se_llama(camara).removeprefix("la cámara ")
@@ -308,8 +309,10 @@ class CamarasMixin:
             nombre = jarvis_camaras.como_se_llama(camara)
             if sin_confirmar:
                 que = {"persona": "de persona", "movimiento": "de movimiento"}.get(tipo, "")
+                detalle = ("Si algo se movió, está marcado en rojo en la foto." if marcas else
+                           "Frigate acababa de arrancar: la foto va sin las marcas de movimiento.")
                 texto = (f"{nombre[:1].upper()}{nombre[1:]} dio alarma {que}, pero Frigate no reconoció a nadie. "
-                         "Si algo se movió, está marcado en rojo en la foto.").replace("alarma  ,", "alarma,")
+                         + detalle).replace("alarma  ,", "alarma,")
             else:
                 texto = f"{jarvis_cam_alarmas.TEXTOS.get(tipo, 'Detecté algo')} en {nombre}."
             self.events.put(("camera_alarm_ready", texto, imagen))

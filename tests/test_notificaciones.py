@@ -146,6 +146,34 @@ class CampanaTests(unittest.TestCase):
         self.assertEqual(self.U.bandeja_de(app).no_leidas, 0)
         campana.pintar()
 
+    def test_la_foto_se_agranda_con_la_ventana(self):
+        # 2026-12-10: al agrandar la ventana de la foto, la foto quedaba del mismo tamaño.
+        self.bandeja.agregar("foto", imagen=_jpeg())
+        self.campana.boton.invoke()
+        self.app._caja_notificaciones._ver_foto(_jpeg(), "La cámara del frente dio alarma.")
+        self.root.update()
+        ventana = next(w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel))
+        self.addCleanup(ventana.destroy)
+        etiqueta = next(w for w in ventana.winfo_children() if isinstance(w, tk.Label) and w.cget("cursor") == "hand2")
+
+        def medir(geometria: str) -> int:
+            ventana.geometry(geometria)
+            self.root.update()
+            self.root.after(120)
+            self.root.update()
+            return etiqueta.image.width()
+
+        antes = medir("400x400")
+        self.assertLessEqual(antes, 400)
+        self.assertGreater(medir("1000x900"), antes)
+        self.assertGreater(etiqueta.image.width(), antes)
+        self.assertAlmostEqual(etiqueta.image.width() / etiqueta.image.height(), 64 / 48, places=1)
+
+    def test_medida_sin_deformar(self):
+        self.assertEqual(self.U.medida_foto((640, 720), 1280, 900), (800, 900))
+        self.assertEqual(self.U.medida_foto((640, 720), 1280, 900, agrandar=False), (640, 720))
+        self.assertEqual(self.U.medida_foto((640, 720), 320, 900), (320, 360))
+
 
 def _todos(widget):
     for hijo in widget.winfo_children():

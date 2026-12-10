@@ -74,6 +74,9 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config["record"]["alerts"]["retain"]["days"], 7)
         self.assertFalse(config["mqtt"]["enabled"])
         self.assertTrue(config["cameras"]["frente"]["detect"]["enabled"])  # en 0.18 viene apagada
+        # Fija: si Frigate la mide al arrancar y falla, usa 1280×720 y la imagen sale estirada (2026-12-10).
+        self.assertEqual((config["cameras"]["frente"]["detect"]["width"], config["cameras"]["frente"]["detect"]["height"]),
+                         (640, 720))
 
     def test_jarvis_lee_el_video_por_el_retransmisor(self):
         import jarvis_cam_video
@@ -147,6 +150,27 @@ class AppTests(unittest.TestCase):
         args, kwargs = host._avisar_alarma_camara.call_args
         self.assertEqual(args, (CAMARAS[0], "persona"))
         self.assertTrue(kwargs["sin_confirmar"])
+
+    def test_recien_arrancado_la_foto_va_sin_marcas(self):
+        # 2026-12-10: a los 40 s de arrancar Frigate, la foto de una alarma salió llena de recuadros rojos.
+        host, App = self._host()
+        host._frigate_activo.return_value = True
+        with patch.object(F, "recien_iniciado", return_value=True), \
+                patch.object(F, "cuadro", return_value=b"FOTO") as cuadro:
+            App._on_camera_alarm(host, CAMARAS[0], "persona")
+            import time
+            time.sleep(0.2)
+        cuadro.assert_called_once_with("frente", movimiento=False)
+        _demora, revisar = host.root.after.call_args.args
+        revisar()
+        self.assertFalse(host._avisar_alarma_camara.call_args.kwargs["marcas"])
+
+    def test_calentamiento(self):
+        with patch.object(F, "_iniciado_en", None):
+            self.assertFalse(F.recien_iniciado(100.0))
+        with patch.object(F, "_iniciado_en", 100.0):
+            self.assertTrue(F.recien_iniciado(150.0))
+            self.assertFalse(F.recien_iniciado(100.0 + F.CALENTAMIENTO))
 
     def test_con_frigate_la_alarma_no_repite_si_frigate_ya_aviso(self):
         host, App = self._host()

@@ -165,6 +165,9 @@ def hay_yolo(carpeta: Path = CARPETA) -> bool:
     return (carpeta / "config" / "model_cache" / MODELO_YOLO).is_file()
 
 
+ANCHO_DETECCION, ALTO_DETECCION = 640, 720  # el video secundario de las GEOTEK
+
+
 def generar_config(camaras: list[dict], mascotas: dict[str, str] | None = None, yolo: bool = False) -> str:
     """El config.yml de Frigate (JSON, que también es YAML válido) sin contraseñas."""
     config = {
@@ -215,8 +218,9 @@ def generar_config(camaras: list[dict], mascotas: dict[str, str] | None = None, 
                 "output_args": {"record": "preset-record-generic-audio-aac"},
             },
             # «enabled»: en Frigate 0.18 la detección viene apagada (2026-12-05: sin esto, cero eventos).
-            # La resolución la mide Frigate (el secundario es 640×720, dos lentes).
-            "detect": {"enabled": True, "fps": 5},
+            # Fija (el secundario es 640×720, dos lentes). 2026-12-10: si se deja que Frigate la mida al arrancar
+            # y la cámara tarda en responder, usa 1280×720 y todo sale estirado (la foto y lo que ve el detector).
+            "detect": {"enabled": True, "fps": 5, "width": ANCHO_DETECCION, "height": ALTO_DETECCION},
             "motion": {"mask": {clave: dict(valor) for clave, valor in MASCARAS_TEXTO.items()}},
         }
     return json.dumps(config, ensure_ascii=False, indent=2) + "\n"
@@ -264,6 +268,19 @@ def comando_run(camaras: list[dict], carpeta: Path = CARPETA) -> list[str]:
     return [*argumentos, IMAGEN]
 
 
+# 2026-12-10: recién arrancado, el detector de movimiento de Frigate empieza de cero y durante el primer minuto
+# marca zonas enteras como movimiento (la foto de una alarma a los 40 s salió llena de recuadros rojos).
+CALENTAMIENTO = 90.0  # s
+_iniciado_en: float | None = None
+
+
+def recien_iniciado(ahora: float | None = None) -> bool:
+    """¿Frigate arrancó hace menos de ``CALENTAMIENTO`` segundos? (sus marcas de movimiento todavía no sirven)."""
+    if _iniciado_en is None:
+        return False
+    return (time.monotonic() if ahora is None else ahora) - _iniciado_en < CALENTAMIENTO
+
+
 def iniciar(camaras: list[dict], carpeta: Path = CARPETA) -> str:
     """Escribe la config y levanta (o recrea) el contenedor. Bloquea unos segundos."""
     import os
@@ -282,6 +299,8 @@ def iniciar(camaras: list[dict], carpeta: Path = CARPETA) -> str:
                                env=entorno, check=False)
     if resultado.returncode != 0:
         raise RuntimeError(f"No pude iniciar Frigate: {(resultado.stderr or resultado.stdout).strip()[:300]}")
+    global _iniciado_en
+    _iniciado_en = time.monotonic()
     log.info("Frigate iniciado (%d cámaras).", len(camaras))
     return "Frigate iniciado."
 

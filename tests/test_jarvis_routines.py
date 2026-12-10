@@ -413,7 +413,8 @@ class JarvisRoutineTests(unittest.TestCase):
         host.events = queue.Queue()
         host._request_plan_confirmation.return_value = True
         host._request_tool_confirmation.return_value = True
-        JarvisApp._routine_worker(host, routine)
+        with patch("jarvis_app_rutinas.ya_hecho", return_value=None):
+            JarvisApp._routine_worker(host, routine)
         self.assertTrue(host.events.get_nowait()[2])
         host._request_plan_confirmation.assert_called_once()
         return host, executed
@@ -423,6 +424,29 @@ class JarvisRoutineTests(unittest.TestCase):
         host, executed = self._ejecutar_paso_alto("configure_display")
         host._request_tool_confirmation.assert_not_called()
         self.assertEqual(executed, ["high"])
+
+    def test_display_change_already_done_does_not_ask(self) -> None:
+        # 2026-12-10: «Extender monitor 3» preguntaba aunque el monitor 3 ya estuviera extendido.
+        registry = ToolRegistry()
+        executed: list[str] = []
+        registry.register(
+            "configure_display", "Monitores.",
+            {"type": "object", "properties": {"action": {"type": "string"}, "monitor": {"type": "integer"}},
+             "required": ["action", "monitor"], "additionalProperties": False},
+            lambda action, monitor: executed.append(action) or "Hecho.",
+            risk=ToolRisk.HIGH, requires_confirmation=True,
+        )
+        routine = jarvis_routines.Routine(3, "Extender monitor 3", "", (),
+                                          (jarvis_routines.RoutineStep("configure_display",
+                                                                       {"action": "extend", "monitor": 3}),))
+        host = Mock()
+        host.tool_registry = registry
+        host.events = queue.Queue()
+        with patch("jarvis_app_rutinas.jarvis_displays.ya_esta_asi", return_value="El monitor 3 ya está extendido."):
+            JarvisApp._routine_worker(host, routine)
+        self.assertEqual(host.events.get_nowait(), ("routine_skipped", routine))
+        host._request_plan_confirmation.assert_not_called()
+        self.assertEqual(executed, [])
 
     def test_own_confirmation_steps_still_ask(self) -> None:
         host, executed = self._ejecutar_paso_alto("screen_click")  # CONFIRMACION_PROPIA

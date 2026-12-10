@@ -37,6 +37,16 @@ def _foto_tk(datos: bytes, ancho: int, alto: int | None = None):
         return ImageTk.PhotoImage(imagen)
 
 
+def medida_foto(tamano: tuple[int, int], ancho_max: int, alto_max: int, *, agrandar: bool = True) -> tuple[int, int]:
+    """El tamaño para que la foto entre en ``ancho_max`` × ``alto_max`` sin deformarse. Con ``agrandar`` puede
+    quedar más grande que la original (la ventana de la foto, al agrandarla)."""
+    ancho, alto = tamano
+    escala = min(ancho_max / ancho, alto_max / alto)
+    if not agrandar:
+        escala = min(escala, 1.0)
+    return max(1, round(ancho * escala)), max(1, round(alto * escala))
+
+
 def bandeja_de(app) -> jarvis_notificaciones.Bandeja:
     """La bandeja de la app; si no tiene (anfitriones de prueba), una vacía propia."""
     bandeja = app._bandeja_notificaciones()
@@ -247,23 +257,57 @@ class CajaNotificaciones:
         self.cerrar()
 
     def _ver_foto(self, datos: bytes, texto: str) -> None:
-        """La foto en grande, en una ventana aparte (clic o Esc la cierra)."""
+        """La foto en grande, en una ventana aparte (clic o Esc la cierra). 2026-12-10: al agrandar la ventana
+        la foto se agranda con ella (antes quedaba del tamaño con que se abrió)."""
+        from PIL import Image
+
         ventana = tk.Toplevel(self.root, bg=t.BG)
         ventana.title("J.A.R.V.I.S. | Foto de la cámara")
         ventana.transient(self.root)
         try:
-            ancho = round(self.root.winfo_screenwidth() * 0.7)
-            alto = round(self.root.winfo_screenheight() * 0.75)
-            foto = _foto_tk(datos, ancho, alto)
+            with Image.open(io.BytesIO(datos)) as abierta:
+                original = abierta.convert("RGB")
         except Exception:
             logging.exception("No se pudo abrir la foto de la notificación.")
             ventana.destroy()
             return
-        etiqueta = tk.Label(ventana, image=foto, bg=t.BG, cursor="hand2")
-        etiqueta.image = foto
-        etiqueta.pack()
-        tk.Label(ventana, text=texto, bg=t.BG, fg=t.TEXT, font=("Segoe UI", 10), wraplength=foto.width(),
-                 pady=8).pack()
+        ancho, alto = medida_foto(original.size, round(self.root.winfo_screenwidth() * 0.7),
+                                  round(self.root.winfo_screenheight() * 0.75))
+        nota = tk.Label(ventana, text=texto, bg=t.BG, fg=t.TEXT, font=("Segoe UI", 10), wraplength=max(200, ancho),
+                        pady=8)
+        nota.pack(side="bottom", fill="x")
+        etiqueta = tk.Label(ventana, bg=t.BG, cursor="hand2")
+        etiqueta.pack(fill="both", expand=True)
+        estado = {"medida": None, "pendiente": None}
+
+        def pintar(ancho_max: int, alto_max: int) -> None:
+            medida = medida_foto(original.size, ancho_max, alto_max)
+            if medida == estado["medida"] or min(medida) < 2:
+                return
+            from PIL import ImageTk
+
+            estado["medida"] = medida
+            foto = ImageTk.PhotoImage(original.resize(medida, Image.LANCZOS))
+            etiqueta.configure(image=foto)
+            etiqueta.image = foto
+
+        def al_cambiar(_evento=None) -> None:
+            if estado["pendiente"] is not None:
+                ventana.after_cancel(estado["pendiente"])
+
+            def ahora() -> None:
+                estado["pendiente"] = None
+                if ventana.winfo_exists():
+                    nota.configure(wraplength=max(200, ventana.winfo_width() - 40))
+                    pintar(etiqueta.winfo_width(), etiqueta.winfo_height())
+
+            estado["pendiente"] = ventana.after(60, ahora)  # al arrastrar el borde llegan muchos: se pinta una vez
+
+        pintar(ancho, alto)
+        # Tamaño fijo desde el principio: si no, la ventana sigue a la foto y al repintarla podría ir cambiando sola.
+        ventana.update_idletasks()
+        ventana.geometry(f"{ventana.winfo_reqwidth()}x{ventana.winfo_reqheight()}")
+        etiqueta.bind("<Configure>", al_cambiar)
         for evento in ("<Button-1>", "<Escape>"):
             ventana.bind(evento, lambda _e: ventana.destroy())
         ventana.focus_force()

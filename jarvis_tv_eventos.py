@@ -34,6 +34,9 @@ class VigiaTV:
         self._conocido = False
         self.entrada: str | None = None  # «hdmi2» mientras muestra esa entrada
         self.pedir_entrada = False       # la última observación pasó a una entrada: hay que preguntar cuál
+        # Ya estaba en una entrada al abrir Jarvis: la primera que se lea solo se anota (2026-12-10: al iniciar
+        # Jarvis con la tele en HDMI 2 saltaba la rutina «al cambiar a HDMI 2»).
+        self._entrada_inicial = False
 
     def _detalle(self, paquete: str) -> str:
         return f"{self._nombrar(paquete)}|{paquete}"
@@ -45,6 +48,7 @@ class VigiaTV:
         app = app or ""
         if not self._conocido:
             self._conocido, self._encendida, self._app = True, encendida, app if encendida else ""
+            self._entrada_inicial = bool(encendida) and app == PAQUETE_ENTRADA
             return []
         eventos: list[tuple[str, str]] = []
         anterior = self._app
@@ -66,6 +70,7 @@ class VigiaTV:
             eventos.append((rutinas.DISPARADOR_TELE_APP_ABIERTA, self._detalle(app)))
         if app == PAQUETE_PROTECTOR:
             eventos.append((rutinas.DISPARADOR_TELE_PROTECTOR, ""))
+        self._entrada_inicial = False
         if app == PAQUETE_ENTRADA:
             self.pedir_entrada = True
         else:
@@ -86,5 +91,8 @@ class VigiaTV:
             return [(rutinas.DISPARADOR_TELE_ENTRADA, entrada or "")]
         if entrada and entrada != self.entrada:
             self.entrada = entrada
+            if self._entrada_inicial:
+                self._entrada_inicial = False
+                return []
             return [(rutinas.DISPARADOR_TELE_ENTRADA, entrada)]
         return []

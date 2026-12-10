@@ -635,6 +635,18 @@ def _par(numeros: tuple[int, ...], pantallas: list[Pantalla]) -> tuple[Pantalla,
     return (primero, segundo) if primero.activa or not segundo.activa else (segundo, primero)
 
 
+def ya_esta_asi(accion: str, numeros: tuple[int, ...], mapa: dict[str, int] | None = None) -> str | None:
+    """«El monitor 3 ya está extendido.» si el cambio no haría nada; None si haría algo o no se puede saber."""
+    try:
+        pantallas, _ = listar_pantallas(mapa)
+        planificar(accion, numeros, pantallas)
+    except YaEstaAsi as ya:
+        return str(ya)
+    except Exception:
+        return None
+    return None
+
+
 def validar(accion: str, numeros: tuple[int, ...], mapa: dict[str, int] | None = None) -> str:
     """Comprueba con SDC_VALIDATE que Windows acepta el cambio, sin aplicarlo.
 

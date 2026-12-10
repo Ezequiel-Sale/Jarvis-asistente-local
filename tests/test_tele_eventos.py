@@ -90,6 +90,14 @@ class VigiaTests(unittest.TestCase):
         self.assertFalse(self.vigia.en_entrada())
         self.assertEqual(self.vigia.entrada_vista("hdmi1"), [])
 
+    def test_al_abrir_jarvis_en_hdmi_no_dispara(self):
+        # 2026-12-10: con la tele ya en HDMI 2 al iniciar Jarvis, el primer repaso disparaba la rutina.
+        self.assertEqual(self.vigia.observar(True, PAQUETE_ENTRADA), [])
+        self.assertTrue(self.vigia.en_entrada())
+        self.assertEqual(self.vigia.entrada_vista("hdmi2"), [])
+        self.assertEqual(self.vigia.entrada_vista("hdmi2"), [])
+        self.assertEqual(self.vigia.entrada_vista("hdmi1"), [(rutinas.DISPARADOR_TELE_ENTRADA, "hdmi1")])
+
     def test_entrada_sin_adb(self):
         self.vigia.observar(True, INICIO)
         self.vigia.observar(True, PAQUETE_ENTRADA)

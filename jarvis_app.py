@@ -1109,6 +1109,9 @@ class JarvisApp(
                             CYAN if succeeded else ERROR,
                         )
                         self._set_idle()
+                    elif event[0] == "routine_skipped":  # todo lo que hace ya estaba hecho: sin preguntar ni avisar
+                        self._routine_active = False
+                        self._set_idle()
                     elif event[0] == "routine_scheduler_error":
                         self._add_message(
                             "assistant",
