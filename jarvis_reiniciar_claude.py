@@ -28,7 +28,8 @@ def _normal(texto: str) -> str:
 
 # 2026-12-04: Whisper no conoce «Claude Code» y lo escribe como le suena: «Reiniciar Cloud Decode»,
 # «Reinisia Claude Kode», «Reynísia Klaut Kodi» (las tres fueron a la IA, que cerró un programa).
-_REINICIA = r"(?:re[iy]ni[cs]i\w*|reset\w*|refresc\w*)"
+# «Reanisia Claude» (2026-12-10, la IA tocó una ventana).
+_REINICIA = r"(?:re[iy]ni[cs]i\w*|reani[cs]i\w*|reset\w*|refresc\w*)"
 # «Reinicia Claudia» (2026-12-04, la IA cerró y abrió Claude en 25 s).
 _CLAUDE = r"(?:claude?|claud[eioy]?|cloud[iy]?|clod|klau[dt]\w*|clau|claudio|claudia)"
 _CODE = r"(?:\s*(?:de\s*)?(?:code|kode|kodi|codi|cod|coud|cood))?"

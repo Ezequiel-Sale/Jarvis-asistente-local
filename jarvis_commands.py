@@ -10,7 +10,7 @@ import requests
 VOLUME_COMMAND_PATTERN = re.compile(
     r"^\s*(?:(?:jarvis|por favor|puedes|podr[ií]as|quiero)\s+)*"
     r"(?:sube|subir|aumenta|aumentar|baja|bajar|reduce|reducir|"
-    r"ajusta|ajustar|establece|establecer|configura|configurar|pon|"
+    r"ajusta|ajuste|ajustar|establece|establecer|configura|configurar|pon|"
     r"coloca|colocar)\s+"
     r"(?:el\s+)?volumen(?:\s+(?:de\s+windows|del\s+sistema|del\s+equipo))?\s+"
     r"(?:a|al|en)\s+(\d{1,3})\s*(?:%|por\s+ciento|porciento)\s*[.!?]*\s*$",
@@ -666,6 +666,9 @@ _CORRECCIONES_VOZ = (
     (r"\bsupende\b", "suspende"),
     (r"^(?:se\s+)?(?:arela|regla|[aá]rguela|arregla)\s+(?:el|al)\s+escalado\b", "Arregla el escalado"),
     (r"\bdiscorda\b", "Discord"),
+    # «El minimista WhatsApp» y «Se activa los gestos» (2026-12-09/10, iban a la IA).
+    (r"^(?:el\s+)?minimista\b", "minimiza"),
+    (r"^se\s+(activa|desactiva)\s+(los\s+gestos)\b", r"\1 \2"),
     (r"\b(minimiza|maximiza|restaura|cierra)\s+disco\b", r"\1 Discord"),
     (r"\bdespoticida\b", "de Spotify"),
     (r"\bvodo\s*gamin", "modo gamin"),

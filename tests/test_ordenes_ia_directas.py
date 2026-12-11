@@ -115,6 +115,27 @@ class OrdenesDeLaIADirectasTests(unittest.TestCase):
         enfocar.assert_called_once_with(2, user32)
         self.assertEqual(len(enviados), 1)
 
+    # 2026-12-09/10
+    def test_hdmi_mal_oido(self):
+        for frase in ("Pon HDMI 2 en el tel", "Con HDMI 2 en la tele"):
+            with self.subTest(frase=frase):
+                self.assertEqual(jarvis_tv.detectar(frase), ("tv_control", {"action": "hdmi2"}))
+
+    def test_ajuste_el_volumen(self):
+        self.assertEqual(jarvis_commands.detectar_comando_volumen("Ajuste el volumen al 15 por ciento"), 15)
+
+    def test_minimista_y_se_activa_los_gestos(self):
+        limpiar = jarvis_commands.limpiar_transcripcion_voz
+        self.assertEqual(jarvis_commands.detectar_comando_ventanas(limpiar("El minimista WhatsApp")),
+                         ("window_control", {"app": "whatsapp", "action": "window_minimize"}))
+        self.assertEqual(jarvis_commands.detectar_comando_gestos(limpiar("Se activa los gestos")), "on")
+        self.assertEqual(jarvis_commands.detectar_comando_gestos(limpiar("Se desactiva los gestos")), "off")
+
+    def test_reanisia_claude(self):
+        import jarvis_reiniciar_claude
+
+        self.assertEqual(jarvis_reiniciar_claude.detectar("Reanisia Claude"), ("restart_claude", {}))
+
 
 if __name__ == "__main__":
     unittest.main()
