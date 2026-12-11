@@ -191,7 +191,7 @@ class RoutinesPanel:
         return tk.Button(
             parent, text=text, command=command, bg=bg or PANEL_LIGHT, fg=fg or CYAN,
             activebackground=HOVER, activeforeground=TEXT, relief="flat",
-            padx=12, pady=7, font=("Consolas", 8, "bold"), cursor="hand2",
+            padx=12, pady=7, font=("Consolas", 9, "bold"), cursor="hand2",
             state=state, disabledforeground=MUTED,
         )
 
@@ -371,7 +371,7 @@ class RoutinesPanel:
 
     @staticmethod
     def _chip(padre: tk.Misc, texto: str, fondo: str, color: str) -> tk.Label:
-        return tk.Label(padre, text=texto, bg=fondo, fg=color, font=("Segoe UI", 8, "bold"), padx=8, pady=2)
+        return tk.Label(padre, text=texto, bg=fondo, fg=color, font=("Segoe UI", 9, "bold"), padx=8, pady=2)
 
     def _add_row(self, routine: jarvis_routines.RoutineInfo, completa: bool = False) -> tk.Frame:
         """Una tarjeta: ícono, nombre y estado; disparador; pasos; permiso; acciones.
@@ -434,16 +434,17 @@ class RoutinesPanel:
             fila = tk.Frame(pasos, bg=PANEL_LIGHT, padx=10, pady=6, highlightthickness=1,
                             highlightbackground=t.BORDER)
             fila.pack(fill="x", pady=(0, 6))
-            tk.Label(fila, text=str(n), bg=PANEL_LIGHT, fg=CYAN, font=("Consolas", 9, "bold"),
+            # Pasos en 11 (2026-12-11, pedido del usuario: en 9 se leían muy chicos).
+            tk.Label(fila, text=str(n), bg=PANEL_LIGHT, fg=CYAN, font=("Consolas", 11, "bold"),
                      width=2, anchor="nw").pack(side="left", anchor="n")
-            ajustable(tk.Label(fila, text=texto, bg=PANEL_LIGHT, fg=TEXT, font=("Segoe UI", 9), justify="left",
+            ajustable(tk.Label(fila, text=texto, bg=PANEL_LIGHT, fg=TEXT, font=("Segoe UI", 11), justify="left",
                                anchor="w"), 90).pack(side="left", fill="x")
         if not textos_pasos:
             aviso = tk.Frame(pasos, bg=PANEL_LIGHT, padx=10, pady=6, highlightthickness=1,
                              highlightbackground=ERROR)
             aviso.pack(fill="x", pady=(0, 6))
             ajustable(tk.Label(aviso, text="⚠  Sin pasos válidos: editala para agregar alguno.", bg=PANEL_LIGHT,
-                               fg=ERROR, font=("Segoe UI", 9), justify="left", anchor="w"), 70).pack(fill="x")
+                               fg=ERROR, font=("Segoe UI", 11), justify="left", anchor="w"), 70).pack(fill="x")
 
         permiso = tk.Frame(tarjeta, bg=PANEL)
         permiso.pack(fill="x", pady=(6, 0))
@@ -458,7 +459,7 @@ class RoutinesPanel:
             chip = self._chip(permiso, "SIEMPRE PREGUNTA", t.CYAN_DARK, CYAN)
             chip.pack(side="left")
             motivo = ajustable(tk.Label(permiso, text="por " + ", ".join(bloqueantes).lower(), bg=PANEL, fg=MUTED,
-                                        font=("Segoe UI", 8), justify="left", anchor="w"), 0)
+                                        font=("Segoe UI", 9), justify="left", anchor="w"), 0)
             motivo.pack(side="left", padx=(8, 0))
             motivo._jarvis_margen_fn = lambda: chip.winfo_reqwidth() + 60
         else:

@@ -88,6 +88,18 @@ class LunaTests(unittest.TestCase):
         self.assertAlmostEqual(fase_lunar(_LUNA_NUEVA + timedelta(days=MES_LUNAR / 2)), 0.5, places=3)
         self.assertAlmostEqual(fase_lunar(_LUNA_NUEVA + timedelta(days=MES_LUNAR * 300 + 1)), 1 / MES_LUNAR, places=3)
 
+    def test_tamano_del_saludo_segun_el_ancho(self):
+        # 2026-12-11: el saludo se achica para que el reloj no lo tape; medida falsa de 10 px por letra y punto.
+        def medir(texto, tam):
+            return len(texto) * tam * 10
+
+        texto = "Buenas noches."  # 14 letras
+        self.assertEqual(inicio.tamano_saludo(medir, texto, 10_000), inicio.SALUDO_MAX)
+        self.assertEqual(inicio.tamano_saludo(medir, texto, 14 * 20 * 10), 20)
+        self.assertEqual(inicio.tamano_saludo(medir, texto, 14 * 20 * 10 + 9), 20)
+        self.assertEqual(inicio.tamano_saludo(medir, texto, 5), inicio.SALUDO_MIN)
+        self.assertLess(inicio.SALUDO_MAX, 40)  # más chico que antes aun con lugar de sobra
+
 
 if __name__ == "__main__":
     unittest.main()

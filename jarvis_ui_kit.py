@@ -8,6 +8,7 @@ de tema no deja colores viejos en lo que se dibuja después.
 
 from __future__ import annotations
 
+import logging
 import tkinter as tk
 
 import jarvis_theme
@@ -18,6 +19,218 @@ def color(token: str) -> str:
 
 
 DEMORA_AJUSTE_MS = 90
+
+FACTOR_LETRA_MIN = 0.75
+LETRA_MINIMA = 9  # pt: al achicar, ninguna letra baja de acá (las de 9 o menos quedan como están)
+
+
+def factor_letra(ancho: int, ancho_diseno: float, minimo: float = FACTOR_LETRA_MIN) -> float:
+    """Cuánto achicar las letras para ``ancho`` px si el diseño pide ``ancho_diseno``: de ``minimo`` a 1, en
+    pasos de 0,05 (así arrastrar el borde no rehace las letras por cada píxel)."""
+    if ancho_diseno <= 0:
+        return 1.0
+    return round(max(minimo, min(1.0, ancho / ancho_diseno)) * 20) / 20
+
+
+def escalar_letras(raiz: tk.Misc, factor: float, *, excluir: tuple[tk.Misc, ...] = ()) -> None:
+    """Las letras de ``raiz`` y de todo lo que tiene adentro, al ``factor`` de su tamaño de diseño (2026-12-11).
+    El tamaño de diseño es el que tenía cada una la primera vez, o el que le puso el código después. ``raiz``
+    guarda el factor: lo que aparezca más tarde adentro lo toma al mostrarse (``escalar_al_mapear``)."""
+    for widget in excluir:
+        widget.__dict__["_jarvis_sin_escalar"] = True
+    raiz.__dict__["_jarvis_factor"] = factor
+    pendientes: list[tk.Misc] = [raiz]
+    while pendientes:
+        widget = pendientes.pop()
+        pendientes.extend(widget.winfo_children())
+        try:
+            _escalar_uno(widget, factor)
+        except (tk.TclError, TypeError, ValueError):
+            logging.debug("No pude escalar la letra de %s.", widget, exc_info=True)  # una no frena al resto
+
+
+def _escalar_uno(widget: tk.Misc, factor: float) -> None:
+    if widget.__dict__.get("_jarvis_sin_escalar"):
+        return
+    try:
+        actual = widget.cget("font")
+    except tk.TclError:
+        return  # marcos, lienzos: sin letra propia
+    partes = _partes(widget, actual)
+    try:
+        tam = int(partes[1])
+    except (IndexError, ValueError):
+        return  # fuente con nombre o vacía
+    if tam <= 0:
+        return  # tamaño en píxeles (p. ej. los botones con «Nébula»): no es del diseño
+    guardado = widget.__dict__.get("_jarvis_letra")
+    if guardado is None or guardado[1] != partes:
+        guardado = ((partes[0], tam, partes[2:]), partes)  # primera vez, o el código le cambió la letra
+    (familia, base, estilo), _ = guardado
+    nuevo = max(round(base * factor), min(base, LETRA_MINIMA))
+    if nuevo != tam:
+        widget.configure(font=(familia, nuevo, *estilo))
+        partes = _partes(widget, widget.cget("font"))
+    widget.__dict__["_jarvis_letra"] = ((familia, base, estilo), partes)
+
+
+def _partes(widget: tk.Misc, fuente) -> tuple[str, ...]:
+    # cget puede devolver texto, una tupla o un Tcl_Obj (2026-12-11: un Tcl_Obj cortaba el recorrido entero).
+    secuencia = fuente if isinstance(fuente, (tuple, list)) else widget.tk.splitlist(str(fuente))
+    return tuple(str(p) for p in secuencia)
+
+
+def factor_de(widget: tk.Misc) -> float | None:
+    """El factor de letra de la vista que contiene a ``widget`` (el de ``escalar_letras``), o None."""
+    actual: tk.Misc | None = widget
+    while actual is not None:
+        factor = actual.__dict__.get("_jarvis_factor")
+        if factor is not None:
+            return factor
+        actual = actual.master
+    return None
+
+
+_CLASES_CON_LETRA = ("Label", "Button", "Checkbutton", "Radiobutton", "Entry", "Text", "Message", "Spinbox",
+                     "Listbox")
+
+
+def escalar_al_mapear(raiz: tk.Misc) -> None:
+    """Lo que se crea después de escalar una vista (filas nuevas, mensajes, tarjetas) toma su letra al
+    mostrarse, sin recorrer la vista entera otra vez."""
+    if raiz.__dict__.get("_jarvis_escalado_al_mapear"):
+        return
+    raiz.__dict__["_jarvis_escalado_al_mapear"] = True
+
+    def al_mapear(evento: tk.Event) -> None:
+        widget = evento.widget
+        if isinstance(widget, tk.Misc):
+            factor = factor_de(widget)
+            if factor is not None:
+                try:
+                    _escalar_uno(widget, factor)
+                except (tk.TclError, TypeError, ValueError):
+                    logging.debug("No pude escalar la letra de %s.", widget, exc_info=True)
+
+    for clase in _CLASES_CON_LETRA:
+        raiz.bind_class(clase, "<Map>", al_mapear, add="+")
+
+
+class TextoDeslizante(tk.Canvas):
+    """Una línea de texto (2026-12-11, título de «Sonando ahora»): si no entra, después de una pausa se
+    desliza de derecha a izquierda hasta mostrar lo oculto y vuelve a empezar, con una copia detrás para que
+    no quede un hueco. Se usa como una etiqueta: ``configure``/``cget`` aceptan ``text``, ``font`` y ``fg``."""
+
+    PAUSA_MS = 2500
+    PASO_MS = 30
+    PASO_PX = 1
+    SEPARACION = "      •      "
+
+    def __init__(self, padre: tk.Misc, *, text: str = "", font=("Segoe UI", 12), fg: str = "#ffffff",
+                 bg: str = "#000000") -> None:
+        super().__init__(padre, width=1, height=1, bg=bg, highlightthickness=0, bd=0)
+        self._texto, self._fuente, self._fg = text, font, fg
+        self._desplazado = 0
+        self._tarea: str | None = None
+        self._medidor = None
+        self._ajustar_alto()
+        self.bind("<Configure>", lambda _e: self._reiniciar(), add="+")
+
+    # --- Como una etiqueta ---
+
+    def configure(self, cnf=None, **kw):
+        opciones = {**(cnf or {}), **kw}
+        cambio = False
+        if "text" in opciones:
+            texto = str(opciones.pop("text"))
+            cambio = cambio or texto != self._texto
+            self._texto = texto
+        if "font" in opciones:
+            self._fuente = opciones.pop("font")
+            self._medidor = None
+            self._ajustar_alto()
+            cambio = True
+        for clave in ("fg", "foreground"):
+            if clave in opciones:
+                self._fg = opciones.pop(clave)
+                cambio = True
+        resultado = super().configure(opciones) if opciones else None
+        if cambio:
+            self._reiniciar()
+        return resultado
+
+    config = configure
+
+    def cget(self, clave: str):
+        if clave == "text":
+            return self._texto
+        if clave == "font":
+            return self._fuente
+        if clave in ("fg", "foreground"):
+            return self._fg
+        return super().cget(clave)
+
+    # --- Dibujo ---
+
+    def _medir(self):
+        if self._medidor is None:
+            import tkinter.font as tkfont
+
+            self._medidor = tkfont.Font(root=self, font=self._fuente)
+        return self._medidor
+
+    def _ajustar_alto(self) -> None:
+        super().configure(height=self._medir().metrics("linespace") + 2)
+
+    def desborda(self) -> bool:
+        return self._medir().measure(self._texto) > self.winfo_width()
+
+    def _dibujar(self) -> None:
+        self.delete("all")
+        medio = self.winfo_height() / 2
+        x = -self._desplazado
+        self.create_text(x, medio, text=self._texto, font=self._fuente, fill=self._fg, anchor="w")
+        if self.desborda():
+            siguiente = x + self._medir().measure(self._texto + self.SEPARACION)
+            self.create_text(siguiente, medio, text=self._texto, font=self._fuente, fill=self._fg, anchor="w")
+
+    def _reiniciar(self) -> None:
+        if self._tarea is not None:
+            self.after_cancel(self._tarea)
+            self._tarea = None
+        self._desplazado = 0
+        self._dibujar()
+        if self.desborda():
+            self._tarea = self.after(self.PAUSA_MS, self._paso)
+
+    def _paso(self) -> None:
+        self._tarea = None
+        if not self.winfo_exists():
+            return
+        if not self.winfo_viewable():
+            self._tarea = self.after(1000, self._paso)  # oculto: no gasta en animar
+            return
+        if not self.desborda():
+            self._reiniciar()
+            return
+        ciclo = self._medir().measure(self._texto + self.SEPARACION)
+        self._desplazado += self.PASO_PX
+        if self._desplazado >= ciclo:
+            self._desplazado = 0
+            self._dibujar()
+            self._tarea = self.after(self.PAUSA_MS, self._paso)
+            return
+        self._dibujar()
+        self._tarea = self.after(self.PASO_MS, self._paso)
+
+    def destroy(self) -> None:
+        if self._tarea is not None:
+            try:
+                self.after_cancel(self._tarea)
+            except tk.TclError:
+                pass
+            self._tarea = None
+        super().destroy()
 
 
 def postergar(widget: tk.Misc, funcion, ms: int = DEMORA_AJUSTE_MS, *, clave: str = "general") -> None:

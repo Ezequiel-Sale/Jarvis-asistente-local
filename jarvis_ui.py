@@ -117,6 +117,13 @@ class JarvisUIMixin:
             self._build_cameras_page(self._pages["camaras"])
             self._build_sound_page(self._pages["sonido"])
             self._build_vistas(self._pages)  # sistema, programas, mensajes y tareas (jarvis_ui_vistas)
+            # Letras que siguen al ancho (2026-12-11, pedido del usuario): Inicio lo hace por su cuenta.
+            import jarvis_ui_kit
+
+            jarvis_ui_kit.escalar_al_mapear(self.root)
+            for nombre, pagina in self._pages.items():
+                if nombre != "inicio":
+                    pagina.bind("<Configure>", lambda _e, n=nombre: self._letras_pagina_luego(n), add="+")
             self._current_page = ""
             self._show_page("inicio")  # el panel de inicio es la primera página
             self._draw_orb()
@@ -757,6 +764,26 @@ class JarvisUIMixin:
                 elif not visible:
                     widget.grid_remove()
 
+        ANCHO_DISENO_PAGINAS = 1300  # px a escala 1 de una sección (sin la barra): con menos, letras más chicas
+
+        def _letras_pagina_luego(self, nombre: str) -> None:
+            import jarvis_ui_kit
+
+            pagina = self._pages[nombre]
+            jarvis_ui_kit.postergar(pagina, lambda: self._letras_pagina(nombre), 80, clave="letras")
+
+        def _letras_pagina(self, nombre: str) -> None:
+            """Las letras de la sección, según su ancho (``jarvis_ui_kit.factor_letra``)."""
+            import jarvis_ui_kit
+
+            pagina = self._pages.get(nombre)
+            if pagina is None or not pagina.winfo_exists() or not pagina.winfo_viewable():
+                return  # oculta: su ancho no es el de verdad; al mostrarse se recalcula
+            factor = jarvis_ui_kit.factor_letra(pagina.winfo_width(),
+                                                self.ANCHO_DISENO_PAGINAS * jarvis_ui_kit.escala(pagina))
+            if factor != pagina.__dict__.get("_jarvis_factor"):
+                jarvis_ui_kit.escalar_letras(pagina, factor)
+
         def _show_page(self, nombre: str) -> None:
             if nombre not in self._pages:
                 return
@@ -781,6 +808,8 @@ class JarvisUIMixin:
                 boton.configure(bg=PANEL_LIGHT if activo else PANEL, fg=CYAN if activo else MUTED)
             self._iconos_barra()
             self._contornear(self._pages[nombre])
+            if nombre != "inicio":
+                self._letras_pagina_luego(nombre)
             if nombre == "chat":
                 self.new_chat_button.pack(side="right")
                 self.conversations_button.pack(side="right", padx=(0, 8))

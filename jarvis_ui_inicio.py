@@ -40,6 +40,19 @@ def F(tipo: str, tam: int, *estilo: str) -> tuple:
 
 # --- Lógica sin Tk ---------------------------------------------------------------------------------------
 
+# Saludo (2026-12-11): antes iba fijo a 40 y en ventanas angostas el reloj lo tapaba («Buenas noches, Ezequie»).
+SALUDO_MAX, SALUDO_MIN = 32, 16
+
+
+def tamano_saludo(medir, texto: str, ancho: int, maximo: int = SALUDO_MAX, minimo: int = SALUDO_MIN) -> int:
+    """El tamaño más grande, de ``maximo`` a ``minimo``, con el que ``texto`` entra en ``ancho`` píxeles.
+    ``medir(texto, tamaño)`` devuelve el ancho en píxeles."""
+    for tam in range(maximo, minimo - 1, -1):
+        if medir(texto, tam) <= ancho:
+            return tam
+    return minimo
+
+
 def fecha_larga(ahora: datetime) -> str:
     return f"{DIAS[ahora.weekday()]} {ahora.day} de {MESES[ahora.month - 1]}".upper()
 
@@ -277,6 +290,12 @@ class Inicio:
         self._angosto = False
         cuerpo.bind("<Configure>", lambda ev: kit.postergar(cuerpo, lambda w=ev.width: self._al_ancho(w), 80,
                                                             clave="angosto"), add="+")
+        self._factor_letra = 1.0
+        # Al volver a Inicio (o salir de la bandeja) puede no llegar un <Configure> con la vista ya visible.
+        cuerpo.bind("<Map>", lambda _ev: kit.postergar(cuerpo, lambda: self._letras_al_ancho(cuerpo.winfo_width()),
+                                                        80, clave="letras"), add="+")
+        cuerpo.bind("<Configure>", lambda ev: kit.postergar(cuerpo, lambda w=ev.width: self._letras_al_ancho(w), 80,
+                                                            clave="letras"), add="+")
 
         self._cabecera(cuerpo)
         self._saludo(cuerpo)
@@ -345,11 +364,39 @@ class Inicio:
         izquierda.grid(row=0, column=0, sticky="sw")
         app.home_date = tk.Label(izquierda, text="", bg=t.BG, fg=t.MUTED, font=F("mono", 10), anchor="w")
         app.home_date.pack(anchor="w")
-        app.home_greet = tk.Label(izquierda, text="", bg=t.BG, fg=t.TEXT, font=F("titulo_m", 40), anchor="w")
+        app.home_greet = tk.Label(izquierda, text="", bg=t.BG, fg=t.TEXT, font=F("titulo_m", SALUDO_MAX), anchor="w")
         app.home_greet.pack(anchor="w")
         # El reloj, como en el diseño: grande y del color de acento (el clima va en «Buenos días»).
         app.home_clock = tk.Label(fila, text="--:--", bg=t.BG, fg=t.CYAN, font=F("titulo_m", 66))
         app.home_clock.grid(row=0, column=1, sticky="se")
+        self._fila_saludo = fila
+        self._tam_saludo = SALUDO_MAX
+        self._medidor_saludo = None
+        fila.bind("<Configure>", lambda _e: kit.postergar(fila, self._ajustar_saludo, 60, clave="saludo"), add="+")
+
+    def _ajustar_saludo(self) -> None:
+        """El saludo, del tamaño más grande que entra al lado del reloj sin que este lo tape."""
+        saludo, reloj = getattr(self.app, "home_greet", None), getattr(self.app, "home_clock", None)
+        if saludo is None or reloj is None or not saludo.winfo_exists() or not saludo.cget("text"):
+            return
+        ancho = self._fila_saludo.winfo_width() - reloj.winfo_reqwidth() - round(24 * self.e)
+        if ancho <= 1:
+            return
+        if self._medidor_saludo is None:
+            import tkinter.font as tkfont
+
+            self._medidor_saludo = tkfont.Font(root=saludo, family=fu.familia(fu.TITULOS_MEDIA), size=SALUDO_MAX)
+        medidor = self._medidor_saludo
+
+        def medir(texto: str, tam: int) -> int:
+            medidor.configure(size=tam)
+            return medidor.measure(texto)
+
+        maximo = max(SALUDO_MIN, round(SALUDO_MAX * getattr(self, "_factor_letra", 1.0)))
+        tam = tamano_saludo(medir, saludo.cget("text"), ancho, maximo)
+        if tam != self._tam_saludo:
+            self._tam_saludo = tam
+            saludo.configure(font=F("titulo_m", tam))
 
     def _sistema(self, padre: tk.Misc) -> tk.Frame:
         e = self.e
@@ -497,7 +544,8 @@ class Inicio:
         texto.pack(side="left", fill="both", expand=True, padx=(round(18 * e), 0))
         self.son_rotulo = _rotulo(texto, "SONANDO AHORA")
         self.son_rotulo.pack(anchor="w")
-        self.son_titulo = tk.Label(texto, text="…", bg=t.PANEL, fg=t.TEXT, font=F("titulo_m", 16), anchor="w")
+        # Si el título no entra, se desliza para mostrar lo que queda oculto (2026-12-11, pedido del usuario).
+        self.son_titulo = kit.TextoDeslizante(texto, text="…", bg=t.PANEL, fg=t.TEXT, font=F("titulo_m", 16))
         self.son_titulo.pack(anchor="w", fill="x", pady=(round(8 * e), 0))
         self.son_artista = tk.Label(texto, text="", bg=t.PANEL, fg=t.MUTED, font=F("texto", 10), anchor="w")
         self.son_artista.pack(anchor="w", fill="x")
@@ -623,6 +671,25 @@ class Inicio:
     # --- Ventana angosta (2026-12-04: Jarvis a media pantalla, con Claude al lado) -------------------
 
     ANCHO_ANGOSTO = 1250  # px a escala 1 del cuerpo del inicio: menos que eso, el modo compacto
+    ANCHO_DISENO = 1500  # px a escala 1: con menos, las letras se achican (hasta kit.FACTOR_LETRA_MIN)
+
+    def _letras_al_ancho(self, ancho: int) -> None:
+        """Todas las letras del inicio siguen al ancho de la ventana (2026-12-11), y el saludo además se ajusta
+        para entrar al lado del reloj."""
+        if not self.cuerpo.winfo_exists() or not self.cuerpo.winfo_viewable():
+            return  # oculta (otra página, ventana en la bandeja): el ancho no es el de verdad
+        factor = kit.factor_letra(ancho, self.ANCHO_DISENO * self.e)
+        if factor != self._factor_letra:
+            self._factor_letra = factor
+            self._escalar_letras()
+
+    def _escalar_letras(self) -> None:
+        if not self.cuerpo.winfo_exists():
+            return
+        saludo = getattr(self.app, "home_greet", None)
+        kit.escalar_letras(self.cuerpo, self._factor_letra, excluir=(saludo,) if saludo is not None else ())
+        self._ajustar_saludo()
+
 
     def _al_ancho(self, ancho: int) -> None:
         angosto = ancho < self.ANCHO_ANGOSTO * self.e
@@ -655,7 +722,6 @@ class Inicio:
             caja = valor.master
             caja.configure(padx=round((7 if angosto else 10) * e))
             caja.winfo_children()[0].configure(text=cortos[clave] if angosto else clave)
-            valor.configure(font=F("titulo_m", 10 if angosto else 12))
         # Buenos días: el arco más chico.
         self.sol.configure(width=round((130 if angosto else 190) * e), height=round((104 if angosto else 120) * e))
         # Buenos días: sin el título (en dos renglones no dejaba lugar al clima y al botón).
@@ -711,7 +777,10 @@ class Inicio:
         reloj.configure(text=ahora.strftime("%H:%M"))
         self.app.home_date.configure(text=fecha_larga(ahora))
         nombre = nombre_usuario()
-        self.app.home_greet.configure(text=jarvis_dashboard.saludo(ahora.hour) + (f", {nombre}." if nombre else "."))
+        texto = jarvis_dashboard.saludo(ahora.hour) + (f", {nombre}." if nombre else ".")
+        if texto != self.app.home_greet.cget("text"):
+            self.app.home_greet.configure(text=texto)
+            self._ajustar_saludo()
         self._dibujar_sol(ahora)
         reloj.after(1000, self.reloj)
 
