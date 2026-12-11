@@ -158,6 +158,33 @@ class PowerShortcutTests(_DbTestCase):
         self.assertTrue(pedido.once)
         self.assertEqual(json.loads(pedido.steps_json), [{"tool": "power_control", "arguments": {"action": "sleep"}}])
 
+    def test_delay_first_and_tv(self) -> None:
+        # 2026-12-11: «dentro de 3 horas apaga la tele y la pc» iba a la IA.
+        ahora = datetime(2026, 11, 12, 23, 37, 23)
+
+        def atajo(texto):
+            return routines._parsear_atajo_energia(routines._coincidir_atajo_energia(texto), ahora)
+
+        for texto in ("dentro de 3 horas apaga la tele y la pc", "Apaga la PC y la tele en 3 horas.",
+                      "Jarvis, en 3 horas, apaga el equipo y el televisor"):
+            with self.subTest(texto=texto):
+                pedido = atajo(texto)
+                self.assertEqual((pedido.time, pedido.days, pedido.once), ("02:36:23", "5", True))
+                self.assertEqual(pedido.name, "Apagado de tele y PC 02:37:23")
+                self.assertEqual(json.loads(pedido.steps_json), [
+                    {"tool": "tv_control", "arguments": {"action": "power_off"}},
+                    {"tool": "power_control", "arguments": {"action": "shutdown"}},
+                ])
+        self.assertEqual(json.loads(atajo("dentro de 10 minutos suspende el equipo").steps_json),
+                         [{"tool": "power_control", "arguments": {"action": "sleep"}}])
+        self.assertIsNone(atajo("dentro de 3 horas reinicia la tele y la pc"))
+        self.assertIsNotNone(routines.parsear_solicitud_creacion("dentro de 3 horas apaga la tele y la pc"))
+        self.assertIsNone(routines.parsear_solicitud_creacion("en la tele apaga la pc"))
+        pedido = self._atajo("apaga la tele y la pc a las 2")
+        self.assertEqual((pedido.name, pedido.time), ("Apagado de tele y PC 02:00", "02:00"))
+        self.assertEqual(self.registry.get("tv_control").name, "tv_control")
+        routines.crear_rutina(pedido.name, pedido.time, pedido.days, pedido.steps_json, self.registry)
+
     def test_not_a_shortcut(self) -> None:
         self.assertIsNone(routines._POWER_SHORTCUT.match("apaga el equipo"))
         self.assertIsNone(self._atajo("apaga el equipo a las 2 y abre youtube"))

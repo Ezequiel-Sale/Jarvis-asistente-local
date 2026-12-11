@@ -648,12 +648,34 @@ def _parsear_rutina_evento(
     )
 
 
+# 2026-12-11: «dentro de 3 horas apaga la tele y la pc» iba a la IA: la tele (antes o después del equipo)
+# es un paso tv_control power_off antes del apagado, y el plazo puede ir al principio de la frase.
+_TELE_EN_ATAJO = r"(?:la\s+|el\s+)?(?:tele|tv|televisor|televisi[oó]n)"
 _POWER_SHORTCUT = re.compile(
     r"^\s*(?:(?:oye\s+)?jarvis[,:\s]+)?(?:por\s+favor\s+)?"
     r"(?P<verbo>apaga|apagar|ap[aá]game|suspende|suspender|reinicia|reiniciar)\s+"
-    r"(?:el\s+|la\s+|mi\s+)?(?:equipo|pc|ordenador|computadora)\s+(?P<resto>.+?)\s*[.!?]*$",
+    rf"(?:(?P<tele_antes>{_TELE_EN_ATAJO})\s+y\s+)?"
+    r"(?:el\s+|la\s+|mi\s+)?(?:equipo|pc|ordenador|computadora)"
+    rf"(?:\s+y\s+(?P<tele_despues>{_TELE_EN_ATAJO}))?\s+(?P<resto>.+?)\s*[.!?]*$",
     re.IGNORECASE,
 )
+# «dentro de 3 horas apaga …» / «en media hora, apaga …»: el plazo al principio se pasa al final.
+_PLAZO_AL_PRINCIPIO = re.compile(
+    r"^\s*(?:(?:oye\s+)?jarvis[,:\s]+)?(?:por\s+favor\s+)?"
+    r"(?P<plazo>(?:dentro\s+de|en)\s+[^,]+?)[,\s]+"
+    r"(?P<orden>(?:apaga|apagar|ap[aá]game|suspende|suspender|reinicia|reiniciar)\s.+?)\s*[.!?]*$",
+    re.IGNORECASE,
+)
+
+
+def _coincidir_atajo_energia(text: str) -> re.Match[str] | None:
+    coincidencia = _POWER_SHORTCUT.match(text)
+    if coincidencia is not None:
+        return coincidencia
+    plazo = _PLAZO_AL_PRINCIPIO.match(text)
+    if plazo is None:
+        return None
+    return _POWER_SHORTCUT.match(f"{plazo.group('orden')} {plazo.group('plazo')}")
 _POWER_NAMES = {"shutdown": "Apagado", "restart": "Reinicio", "sleep": "Suspensión"}
 
 
@@ -725,6 +747,12 @@ def _parsear_atajo_energia(
 
     verbo = match.group("verbo").casefold()
     accion = "sleep" if verbo.startswith("susp") else "restart" if verbo.startswith("rein") else "shutdown"
+    tele = bool(match.group("tele_antes") or match.group("tele_despues"))
+    if tele and accion != "shutdown":
+        return None  # «reinicia la tele y la pc …»: que lo interprete el modelo
+    pasos_lista: list[dict[str, object]] = [{"tool": "tv_control", "arguments": {"action": "power_off"}}] if tele else []
+    pasos_lista.append({"tool": "power_control", "arguments": {"action": accion}})
+    pasos = json.dumps(pasos_lista, separators=(",", ":"))
     dias, resto = _dias_recurrentes(match.group("resto"))
     normalizado, _ = jarvis_reminders._normalizar_con_mapa(resto)
     ahora = ahora or datetime.now()
@@ -743,9 +771,8 @@ def _parsear_atajo_energia(
         inicio = max(objetivo - timedelta(seconds=jarvis_power.CUENTA_ATRAS_RUTINA),
                      ahora.replace(microsecond=0) + timedelta(seconds=2))
         objetivo = inicio + timedelta(seconds=jarvis_power.CUENTA_ATRAS_RUTINA)
-        pasos = json.dumps([{"tool": "power_control", "arguments": {"action": accion}}], separators=(",", ":"))
         return RoutineCreationRequest(
-            name=_nombre_libre(f"{_POWER_NAMES[accion]} {objetivo:%H:%M:%S}"),
+            name=_nombre_libre(f"{_POWER_NAMES[accion]}{' de tele y PC' if tele else ''} {objetivo:%H:%M:%S}"),
             time=f"{inicio:%H:%M:%S}",
             days=str(inicio.isoweekday()),
             steps_json=pasos,
@@ -759,10 +786,9 @@ def _parsear_atajo_energia(
         return None  # hay más cosas en la frase: que lo interprete el modelo
     momento = jarvis_reminders.momento_de(cuando, ahora)
     hora = f"{momento.hour:02d}:{momento.minute:02d}"
-    pasos = json.dumps([{"tool": "power_control", "arguments": {"action": accion}}], separators=(",", ":"))
     una_vez = dias is None
     return RoutineCreationRequest(
-        name=_nombre_libre(f"{_POWER_NAMES[accion]} {hora}"),
+        name=_nombre_libre(f"{_POWER_NAMES[accion]}{' de tele y PC' if tele else ''} {hora}"),
         time=hora,
         days=str(momento.isoweekday()) if una_vez else dias,
         steps_json=pasos,
@@ -839,7 +865,7 @@ def parsear_solicitud_creacion(
             else DISPARADOR_JUEGO_ABIERTO,
         )
 
-    power_match = _POWER_SHORTCUT.match(text)
+    power_match = _coincidir_atajo_energia(text)
     if power_match is not None:
         try:
             atajo = _parsear_atajo_energia(power_match)
