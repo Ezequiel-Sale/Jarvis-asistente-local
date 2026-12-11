@@ -456,7 +456,9 @@ class Ecualizador:
         ruta = carpeta / programa if carpeta else None
         if ruta is None or not ruta.is_file():
             raise ErrorEcualizador(f"No encuentro {programa} de Equalizer APO.")
-        os.startfile(str(ruta))  # noqa: S606 (programa de Equalizer APO, ruta del registro)
+        # Con la carpeta del programa como carpeta de trabajo: el editor busca sus plugins de Qt en «qt\» relativo
+        # a ella, y abierto desde la de Jarvis fallaba con «no Qt platform plugin could be initialized» (2026-12-11).
+        os.startfile(str(ruta), cwd=str(carpeta))  # noqa: S606 (programa de Equalizer APO, ruta del registro)
 
 
 def validar_bandas(valor: object) -> list[float]:

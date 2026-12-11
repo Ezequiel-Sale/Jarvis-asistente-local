@@ -96,6 +96,15 @@ class ArchivosTests(_Base):
             with self.assertRaises(eq.ErrorEcualizador):
                 eq._escribir(archivo, "x", esperar=lambda _s: None)
 
+    def test_editor_se_abre_desde_su_carpeta(self):
+        # El editor busca sus plugins de Qt en «qt\» relativo a la carpeta de trabajo (2026-12-11).
+        programa = self.carpeta / "Editor.exe"
+        programa.write_bytes(b"")
+        with unittest.mock.patch.object(eq, "carpeta_programa", return_value=self.carpeta), \
+                unittest.mock.patch.object(eq.os, "startfile", create=True) as abrir:
+            self.eq.abrir_editor()
+        abrir.assert_called_once_with(str(programa), cwd=str(self.carpeta))
+
     def test_sin_equalizer_apo(self):
         sin = eq.Ecualizador(None, equipos=_equipos)
         with unittest.mock.patch.object(eq, "carpeta_config", return_value=None):
