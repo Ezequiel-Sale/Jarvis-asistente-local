@@ -1,5 +1,6 @@
 """Sección «Sonido» y herramienta ``audio_equalizer`` (2026-12-09): el ecualizador de Equalizer APO
-(``jarvis_ecualizador``) para los auriculares, el micrófono y los parlantes."""
+(``jarvis_ecualizador``) para los auriculares, el micrófono, los parlantes y cada dispositivo donde se instale
+Equalizer APO (2026-12-14)."""
 
 from __future__ import annotations
 
@@ -16,18 +17,31 @@ class SonidoMixin:
             actual = self._eq = eq.Ecualizador()
         return actual
 
-    @staticmethod
-    def _dispositivo_eq(device: str) -> str:
-        """«actual»: la salida de sonido en uso (auriculares o parlantes)."""
+    def _dispositivo_eq(self, device: str) -> str:
+        """La clave del dispositivo: «actual» es la salida de sonido en uso (también uno de los que se suman solos,
+        2026-12-14); «auriculares lenovo», «parlantes edifier»: por palabras de su nombre."""
+        ecualizador = self._ecualizador()
         if device != "actual":
-            return device
+            return ecualizador.resolver(device)
+        guid = self._sonido_predeterminados().get("Render", "")
+        equipos = ecualizador.equipos()
+        for definicion in ecualizador.definiciones():
+            equipo = equipos.get(definicion.clave)
+            if guid and definicion.flujo == "Render" and equipo is not None and equipo.guid.lower() == guid:
+                return definicion.clave
         try:
             import jarvis_audio_devices
 
-            return "auriculares" if jarvis_audio_devices.es_auriculares(
-                jarvis_audio_devices.salida_predeterminada()) else "parlantes"
+            salida = jarvis_audio_devices.salida_predeterminada()
         except Exception:
             return "auriculares"
+        nombre = salida.lower()
+        for definicion in ecualizador.definiciones():
+            if definicion.guid and definicion.flujo == "Render" and definicion.adaptador in nombre:
+                return definicion.clave
+        import jarvis_audio_devices
+
+        return "auriculares" if jarvis_audio_devices.es_auriculares(salida) else "parlantes"
 
     def _tool_audio_equalizer(self, device: str, action: str, preset: str | None = None, zone: str | None = None,
                               db: float | None = None, preamp_db: float | None = None,
@@ -41,7 +55,7 @@ class SonidoMixin:
         self._eq_ultima_clave = clave
         self.events.put(("sonido_refrescar", clave))
         equipo = ecualizador.equipos().get(clave)
-        texto = eq.resumen(clave, ajuste, equipo, ecualizador.pico(ajuste))
+        texto = eq.resumen(clave, ajuste, equipo, ecualizador.pico(ajuste), ecualizador.definicion(clave))
         if action == "status":
             return texto
         if action == "sin_saturar":
@@ -55,7 +69,51 @@ class SonidoMixin:
             texto = "Listo. " + texto
         return texto
 
+    @staticmethod
+    def _sonido_predeterminados() -> dict[str, str]:
+        """El GUID de la salida y del micrófono que usa Windows ahora (vacío si no se pudo leer)."""
+        try:
+            import jarvis_audio_devices
+
+            return jarvis_audio_devices.predeterminados()
+        except Exception as error:
+            logging.info("Sonido: no pude leer la salida predeterminada (%s).", error)
+            return {}
+
     # --- Sección «Sonido» (hilo de Tk) ---------------------------------------------------------------
+
+    def _sonido_usar_salida(self, clave: str) -> None:
+        """Tocar una salida en Sonido también saca el sonido por ella (2026-12-14, pedido del usuario), por el
+        registro de herramientas (``set_output_device``) y en otro hilo. Si ya es la de Windows o no está
+        conectada, no hace nada."""
+        def cambiar() -> None:
+            ecualizador = self._ecualizador()
+            definicion = ecualizador.definicion(clave)
+            if definicion.flujo != "Render":
+                return
+            # Se vuelve a leer qué está conectado: unos auriculares Bluetooth que se conectaron con Sonido abierto
+            # quedaban como desconectados y tocarlos no hacía nada (2026-12-14).
+            equipo = ecualizador.equipos(refrescar=True).get(clave)
+            if equipo is None:
+                logging.info("Sonido: %s no está conectado; no cambio la salida.", definicion.nombre)
+                return
+            if equipo.guid.lower() == self._sonido_predeterminados().get("Render"):
+                return
+            logging.info("Sonido: saco el sonido por %s (%s).", definicion.nombre, equipo.guid)
+            # Los dos de siempre por su nombre (así lo dicen la tarjeta y «deshacer»); los demás por su GUID.
+            dispositivo = {"auriculares": "headphones", "parlantes": "speakers"}.get(clave, equipo.guid)
+            self.tool_registry.execute("set_output_device", {"device": dispositivo}, confirmed=True,
+                                       origin="control")
+
+        def hilo() -> None:
+            try:
+                cambiar()
+            except Exception as error:
+                logging.info("Sonido: no pude cambiar la salida a %s (%s).", clave, error)
+                self.events.put(("sonido_error", f"No pude sacar el sonido por ahí: {error}"))
+            self._sonido_cargar(clave)  # el ajuste del elegido y la marca «✓» de la salida nueva
+
+        threading.Thread(target=hilo, name="JarvisSalidaAudio", daemon=True).start()
 
     def _sonido_ejecutar(self, argumentos: dict) -> None:
         """Un control de la sección: por el registro de herramientas, en otro hilo."""
@@ -67,7 +125,7 @@ class SonidoMixin:
 
         threading.Thread(target=ejecutar, name="JarvisEcualizador", daemon=True).start()
 
-    def _sonido_cargar(self, clave: str, *, preparar: bool = False) -> None:
+    def _sonido_cargar(self, clave: str, *, preparar: bool = False, refrescar: bool = False) -> None:
         """Lee el ajuste y los dispositivos en otro hilo y los pinta (evento «sonido_datos»)."""
         def leer() -> None:
             try:
@@ -75,9 +133,10 @@ class SonidoMixin:
                 if preparar:  # la primera vez, por el registro (deja config.txt con un ajuste por dispositivo)
                     self.tool_registry.execute("audio_equalizer", {"device": clave, "action": "status"},
                                                confirmed=True, origin="control")
-                equipos = ecualizador.equipos(refrescar=preparar)
+                equipos = ecualizador.equipos(refrescar=preparar or refrescar)
                 ajuste = ecualizador.ajuste(clave)
-                self.events.put(("sonido_datos", clave, ajuste, equipos, ecualizador.refuerzo_incluido(ajuste)))
+                self.events.put(("sonido_datos", clave, ajuste, equipos, ecualizador.refuerzo_incluido(ajuste),
+                                 ecualizador.definiciones(), self._sonido_predeterminados()))
             except Exception as error:
                 logging.info("Ecualizador: no pude leer %s (%s).", clave, error)
                 self.events.put(("sonido_error", str(error)))

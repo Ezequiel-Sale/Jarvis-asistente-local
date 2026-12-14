@@ -316,8 +316,7 @@ class JarvisApp(
         self.deshacer = jarvis_deshacer.Historial({
             "volumen": jarvis_audio_devices.obtener_volumen_sistema,
             "volumen_app": jarvis_media.leer_volumen_aplicacion,
-            "salida": lambda: ("headphones" if jarvis_audio_devices.es_auriculares(
-                jarvis_audio_devices.salida_predeterminada()) else "speakers"),
+            "salida": lambda: jarvis_audio_devices.clave_salida(jarvis_audio_devices.salida_predeterminada()),
             "tema": jarvis_theme.tema_actual,
             "monitores": jarvis_displays.guardar_configuracion,
             "restaurar_monitores": jarvis_displays.restaurar_configuracion,

@@ -391,6 +391,8 @@ class VistaSonido:
         self.page = page
         self.clave = "auriculares"
         self.equipos: dict = {}
+        self.definiciones: tuple = eq.DISPOSITIVOS  # más los que se suman solos (llegan con «sonido_datos»)
+        self.predeterminados: dict[str, str] = {}  # GUID de la salida y del micrófono que usa Windows
         self._pendiente = None
         self._cargado = False
         e = kit.escala(page)
@@ -405,18 +407,26 @@ class VistaSonido:
         app._ui_button(cabecera, "↗  EDITOR DE EQUALIZER APO", self._abrir_editor, fg=t.MUTED).pack(
             side="right", padx=(16, 0))
 
-        # Dispositivo (pestañas) y su estado
+        # Dispositivos (2026-12-14, pedido del usuario): las salidas y los micrófonos en dos filas; la que usa
+        # Windows lleva «✓» y tocar una salida también saca el sonido por ella. Si no entran en una línea, siguen
+        # en la de abajo (con la ventana angosta se cortaban).
         fila = tk.Frame(marco, bg=t.BG)
         fila.pack(fill="x", pady=(12, 0))
-        pestanas = tk.Frame(fila, bg=t.PANEL, highlightthickness=1, highlightbackground=t.BORDER, padx=4, pady=4)
-        pestanas.pack(side="left")
-        self.botones_dispositivo: dict[str, tk.Button] = {}
-        for definicion in eq.DISPOSITIVOS:
-            boton = kit.boton(pestanas, definicion.nombre.upper(), lambda c=definicion.clave: self.elegir(c),
-                              fondo="PANEL", pady=8, padx=16)
-            boton.pack(side="left", padx=2)
-            self.botones_dispositivo[definicion.clave] = boton
         self.b_activar = app._ui_button(fila, "⚙  ACTIVAR EQUALIZER APO", self._activar)
+        self._pestanas = tk.Frame(fila, bg=t.PANEL, highlightthickness=1, highlightbackground=t.BORDER, padx=8,
+                                  pady=6)
+        self._pestanas.pack(side="left", fill="x", expand=True)
+        self._pestanas.grid_columnconfigure(1, weight=1)
+        self.filas_dispositivo: dict[str, tk.Frame] = {}
+        for i, (flujo, titulo) in enumerate((("Render", "SALIDA"), ("Capture", "MICRÓFONO"))):
+            tk.Label(self._pestanas, text=titulo, bg=t.PANEL, fg=t.MUTED, font=("Consolas", 9, "bold"),
+                     anchor="w").grid(row=i, column=0, sticky="nw", padx=(0, 10), pady=(10, 0))
+            contenedor = tk.Frame(self._pestanas, bg=t.PANEL, height=1)
+            contenedor.grid(row=i, column=1, sticky="ew", pady=2)
+            contenedor.bind("<Configure>", lambda _e, f=flujo: self._acomodar_fila(f), add="+")
+            self.filas_dispositivo[flujo] = contenedor
+        self.botones_dispositivo: dict[str, tk.Button] = {}
+        self._armar_pestanas()
         # 2026-12-09 (responsive, pedido del usuario): el estado en su propia línea, que se parte en renglones
         # (al lado de las pestañas, con la ventana angosta se cortaba al principio).
         self.estado = kit.nota(marco, "", fondo="BG")
@@ -470,27 +480,91 @@ class VistaSonido:
         self.faders.lienzo.pack(fill="both", expand=True, pady=(8, 0))
         self._pintar_chips()
 
+    def _armar_pestanas(self) -> None:
+        """Una pestaña por dispositivo, en la fila de su tipo: los tres fijos y los que se suman solos al
+        instalarles Equalizer APO."""
+        for contenedor in self.filas_dispositivo.values():
+            for hijo in contenedor.winfo_children():
+                hijo.destroy()
+        self.botones_dispositivo = {}
+        for definicion in self.definiciones:
+            contenedor = self.filas_dispositivo["Capture" if definicion.flujo == "Capture" else "Render"]
+            boton = kit.boton(contenedor, self._texto_pestana(definicion, False),
+                              lambda c=definicion.clave: self.elegir(c), fondo="PANEL", pady=8, padx=16)
+            self.botones_dispositivo[definicion.clave] = boton
+        for flujo in self.filas_dispositivo:
+            self._acomodar_fila(flujo)
+
+    @staticmethod
+    def _texto_pestana(definicion, en_uso: bool) -> str:
+        # Los del G533 dicen «Auriculares G533» (con otros auriculares conectados no se sabía cuáles eran); en la
+        # fila MICRÓFONO no se repite «micrófono».
+        nombre = "Auriculares G533" if definicion.clave in ("auriculares", "microfono") else definicion.nombre
+        if definicion.flujo == "Capture" and nombre.endswith(" · micrófono"):
+            nombre = nombre[:-len(" · micrófono")]
+        return ("✓  " if en_uso else "") + nombre.upper()
+
+    def _acomodar_fila(self, flujo: str) -> None:
+        """Pone las pestañas de una fila de izquierda a derecha y pasa a la línea de abajo las que no entran."""
+        contenedor = self.filas_dispositivo[flujo]
+        botones = [b for b in contenedor.winfo_children() if isinstance(b, tk.Button)]
+        ancho = contenedor.winfo_width()
+        if ancho <= 1:  # todavía sin tamaño: una sola línea por ahora
+            ancho = 10 ** 6
+        x = y = alto_linea = 0
+        hueco = 4
+        for boton in botones:
+            w, h = boton.winfo_reqwidth(), boton.winfo_reqheight()
+            if x and x + w > ancho:
+                x, y, alto_linea = 0, y + alto_linea + hueco, 0
+            boton.place(x=x, y=y)
+            x += w + hueco
+            alto_linea = max(alto_linea, h)
+        alto = y + alto_linea
+        if int(contenedor.cget("height")) != max(alto, 1):
+            contenedor.configure(height=max(alto, 1))
+
+    def _definicion(self, clave: str):
+        return next((d for d in self.definiciones if d.clave == clave), None) or eq.POR_CLAVE.get(clave)
+
     # --- Datos --------------------------------------------------------------------------------------
 
     def entrar(self) -> None:
-        self.app._sonido_cargar(self.clave, preparar=not self._cargado)
+        # Cada vez se vuelve a leer qué dispositivos hay (2026-12-14): así aparece la pestaña de uno al que se le
+        # acaba de instalar Equalizer APO, o se marca el que se desconectó.
+        self.app._sonido_cargar(self.clave, preparar=not self._cargado, refrescar=True)
         self._cargado = True
 
     def elegir(self, clave: str) -> None:
         self._escribir_pendiente()
         self.clave = clave
         self._pintar_chips()
-        self.app._sonido_cargar(clave)
+        definicion = self._definicion(clave)
+        if definicion is not None and definicion.flujo == "Render":
+            # Si está conectada, también saca el sonido por ahí (lo decide con lo que hay ahora en Windows, no
+            # con lo de cuando se abrió Sonido) y al terminar carga el ajuste.
+            self.app._sonido_usar_salida(clave)
+        else:
+            self.app._sonido_cargar(clave, refrescar=True)
 
     def refrescar(self, clave: str) -> None:
         """Cambió por voz o desde otro lado: si es el que se ve, se vuelve a leer."""
         if clave == self.clave and self._pendiente is None and self.page.winfo_exists():
             self.app._sonido_cargar(clave)
 
-    def pintar(self, clave: str, ajuste: eq.Ajuste, equipos: dict, refuerzo_incluido: float = 0.0) -> None:
-        if clave != self.clave or not self.page.winfo_exists():
+    def pintar(self, clave: str, ajuste: eq.Ajuste, equipos: dict, refuerzo_incluido: float = 0.0,
+               definiciones: tuple | None = None, predeterminados: dict | None = None) -> None:
+        if not self.page.winfo_exists():
             return
+        if definiciones and [d.clave for d in definiciones] != [d.clave for d in self.definiciones]:
+            self.definiciones = tuple(definiciones)
+            self._armar_pestanas()
+        if predeterminados is not None:
+            self.predeterminados = predeterminados
         self.equipos = equipos
+        self._pintar_chips()
+        if clave != self.clave:
+            return
         self._refuerzo_incluido = refuerzo_incluido
         self.ganancia.poner(ajuste.ganancia)
         self.faders.poner(ajuste.bandas)
@@ -501,11 +575,31 @@ class VistaSonido:
         if self.page.winfo_exists():
             self.estado.configure(text=texto, fg=t.ERROR)
 
+    def en_uso(self, clave: str) -> bool:
+        """¿Es la salida (o el micrófono) que usa Windows ahora?"""
+        definicion, equipo = self._definicion(clave), self.equipos.get(clave)
+        if definicion is None or equipo is None:
+            return False
+        guid = self.predeterminados.get("Capture" if definicion.flujo == "Capture" else "Render", "")
+        return bool(guid) and equipo.guid.lower() == guid
+
     def _pintar_chips(self) -> None:
+        cambio = False
         for clave, boton in self.botones_dispositivo.items():
             activo = clave == self.clave
+            usado = self.en_uso(clave)
+            # Los que se suman solos y no están conectados, más apagados (sus ajustes siguen guardados).
+            apagado = self.equipos and self.equipos.get(clave) is None and getattr(self._definicion(clave), "guid", "")
+            texto = self._texto_pestana(self._definicion(clave), usado)
+            if boton.cget("text") != texto:
+                boton.configure(text=texto)
+                cambio = True
             boton.configure(bg=kit.color("CYAN") if activo else kit.color("PANEL"),
-                            fg=kit.color("BG") if activo else kit.color("MUTED"))
+                            fg=kit.color("BG") if activo else kit.color(
+                                "BORDER_STRONG" if apagado else "ORB_BRIGHT" if usado else "MUTED"))
+        if cambio:  # «✓» cambia el ancho
+            for flujo in self.filas_dispositivo:
+                self._acomodar_fila(flujo)
 
     def _pintar_valores(self) -> None:
         valor = self.ganancia.valor
@@ -533,9 +627,13 @@ class VistaSonido:
 
     def _pintar_estado(self) -> None:
         equipo = self.equipos.get(self.clave)
-        definicion = eq.POR_CLAVE[self.clave]
-        if equipo is None:
-            texto, color, activar = f"No encuentro {definicion.nombre.lower()} conectados en Windows.", t.ERROR, False
+        definicion = self._definicion(self.clave)
+        if equipo is None and definicion is not None and definicion.guid:
+            texto, color, activar = (f"{definicion.nombre}: no está conectado. Sus ajustes quedan guardados y se usan "
+                                     "cuando lo conectes.", t.MUTED, False)
+        elif equipo is None:
+            nombre = definicion.nombre.lower() if definicion else self.clave
+            texto, color, activar = f"No encuentro {nombre} conectados en Windows.", t.ERROR, False
         elif not equipo.con_apo:
             texto = (f"{equipo.adaptador}: Equalizer APO no está activado acá, así que no se oye. ACTIVAR abre su "
                      "configurador: marcá el dispositivo, aceptá y reiniciá la PC.")
@@ -544,7 +642,7 @@ class VistaSonido:
             texto, color, activar = f"{equipo.adaptador} ({equipo.conexion}) · Equalizer APO activo", t.MUTED, False
         self.estado.configure(text=texto, fg=color)
         if activar:
-            self.b_activar.pack(side="right", padx=(12, 0))
+            self.b_activar.pack(side="right", padx=(12, 0), before=self._pestanas)
         else:
             self.b_activar.pack_forget()
         self.nota_ganancia.configure(

@@ -170,16 +170,69 @@ def dispositivo_presente(dispositivo: str) -> bool:
     return True
 
 
+def _sin_acentos(texto: str) -> str:
+    return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode("ascii").lower().strip()
+
+
+SALIDAS_FIJAS = {
+    "speakers": ("high definition audio device",),
+    "headphones": ("g533 gaming headset",),
+}
+
+
+def clave_salida(nombre: str) -> str:
+    """«headphones» o «speakers» para las dos salidas de siempre; cualquier otra, su nombre tal cual."""
+    normal = _sin_acentos(nombre)
+    for clave, fragmentos in SALIDAS_FIJAS.items():
+        if any(f in normal for f in fragmentos):
+            return clave
+    return nombre
+
+
+def predeterminados() -> dict[str, str]:
+    """El GUID (en minúsculas, con llaves) de la salida y del micrófono predeterminados: {"Render": …, "Capture": …}.
+    Es el mismo GUID que el del registro MMDevices (el id del extremo es «{0.0.0.00000000}.{guid}»)."""
+    import re
+
+    import comtypes
+    from pycaw.pycaw import AudioUtilities
+
+    def guid(identificador) -> str:
+        encontrado = re.search(r"\{[0-9a-fA-F-]{36}\}$", str(identificador or ""))
+        return encontrado.group().lower() if encontrado else ""
+
+    resultado: dict[str, str] = {}
+    comtypes.CoInitialize()
+    try:
+        for flujo, leer in (("Render", lambda: AudioUtilities.GetSpeakers().id),
+                            ("Capture", lambda: AudioUtilities.GetMicrophone().GetId())):
+            try:
+                resultado[flujo] = guid(leer())
+            except Exception:  # sin micrófono o sin salida: no hay marca
+                resultado[flujo] = ""
+    finally:
+        comtypes.CoUninitialize()
+    return resultado
+
+
 def buscar_dispositivo_salida(dispositivo: str) -> tuple[str, str]:
+    """``dispositivo``: «speakers», «headphones» o el nombre de otra salida (2026-12-14: los dispositivos que se
+    suman solos a la sección Sonido), p. ej. «Headphones (Lenovo thinkplus XT80)» o solo «Lenovo thinkplus XT80».
+    Si el nombre completo coincide exacto con uno, gana ese (el Bluetooth puede tener dos salidas parecidas). También
+    acepta el GUID del registro MMDevices («{60c115b2-…}»): así lo pide la sección Sonido, porque Windows a veces
+    le antepone «2- » al nombre."""
     if os.name != "nt":
         raise OSError("El cambio de dispositivo de salida solo está disponible en Windows.")
 
-    fragments = {
-        "speakers": ("high definition audio device",),
-        "headphones": ("g533 gaming headset",),
-    }
+    if not str(dispositivo or "").strip():
+        raise ValueError("Falta el dispositivo de salida.")
+    import re
+
+    por_guid = re.fullmatch(r"\{[0-9a-fA-F-]{36}\}", dispositivo.strip())
+    fragments = dict(SALIDAS_FIJAS)
     if dispositivo not in fragments:
-        raise ValueError(f"Dispositivo de salida no reconocido: {dispositivo}")
+        fragments[dispositivo] = (_sin_acentos(dispositivo),)
+    exactos: list[tuple[str, str]] = []
 
     import ctypes
     import uuid
@@ -356,9 +409,12 @@ def buscar_dispositivo_salida(dispositivo: str) -> tuple[str, str]:
                     .decode("ascii")
                     .lower()
                 )
-                if any(fragment in normalized_label for fragment in fragments[dispositivo]):
+                if (allocated_id.value or "").lower().endswith(dispositivo.strip().lower()) if por_guid else any(
+                        fragment in normalized_label for fragment in fragments[dispositivo]):
                     if allocated_id.value is not None:
                         matches.append((allocated_id.value, names[0] if names else label))
+                        if names and _sin_acentos(names[0]) == fragments[dispositivo][0]:
+                            exactos.append(matches[-1])
             finally:
                 release(property_store)
                 if allocated_id:
@@ -367,14 +423,15 @@ def buscar_dispositivo_salida(dispositivo: str) -> tuple[str, str]:
 
         if not matches:
             names = ", ".join(available_names) or "ninguno"
-            requested = (
-                "altavoces High Definition Audio Device"
-                if dispositivo == "speakers"
-                else "auriculares G533 Gaming Headset"
-            )
+            requested = {
+                "speakers": "altavoces High Definition Audio Device",
+                "headphones": "auriculares G533 Gaming Headset",
+            }.get(dispositivo, f"«{dispositivo}»")
             raise DispositivoNoEncontrado(
                 f"No encontré {requested}. Dispositivos de salida disponibles: {names}."
             )
+        if len(exactos) == 1:
+            return exactos[0]
         if len(matches) > 1:
             names = ", ".join(name for _, name in matches)
             raise OSError(f"Hay varios dispositivos que coinciden: {names}.")

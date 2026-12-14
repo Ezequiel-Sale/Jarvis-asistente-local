@@ -62,7 +62,7 @@ def inverso(herramienta: str, args: Mapping[str, object], leer: Lectores) -> Des
         previo = leer["salida"]()
         if previo == args.get("device"):
             return None
-        nombre = "los auriculares" if previo == "headphones" else "los parlantes"
+        nombre = {"headphones": "los auriculares", "speakers": "los parlantes"}.get(previo, previo)
         return Deshacer(f"Volver a sacar el sonido por {nombre}", "set_output_device", {"device": previo})
     if herramienta == "mute_browser_tab":
         silenciar = not bool(args.get("mute", True))

@@ -316,7 +316,8 @@ def _registrar_sonido(registry: ToolRegistry, host: ToolEventHost, verificadores
     registry.register(
         "audio_equalizer",
         "Ecualizador de Equalizer APO de los auriculares, el micrófono o los parlantes (device; «actual» = la "
-        "salida de sonido en uso). action: status (cómo está), preset (preset: un ajuste listo, p. ej. plano, "
+        "salida de sonido en uso; otro dispositivo con Equalizer APO, por palabras de su nombre: «auriculares "
+        "lenovo»). action: status (cómo está), preset (preset: un ajuste listo, p. ej. plano, "
         "mas_graves, voz_clara, rock, latina, juegos o peliculas), adjust (suma db a zone: graves, medios, agudos, todo o "
         "ganancia) o set (pone zone en "
         "db; o preamp_db y/o bands, las 15 bandas de 25 Hz a 16 kHz) o sin_saturar (baja la ganancia lo justo para que "
@@ -324,7 +325,8 @@ def _registrar_sonido(registry: ToolRegistry, host: ToolEventHost, verificadores
         {
             "type": "object",
             "properties": {
-                "device": {"type": "string", "enum": ["actual", *eq.POR_CLAVE]},
+                # Sin lista fija: se suman solos los dispositivos donde se instala Equalizer APO (2026-12-14).
+                "device": {"type": "string", "minLength": 1, "maxLength": 80},
                 "action": {"type": "string", "enum": ["status", "preset", "adjust", "set", "sin_saturar"]},
                 "preset": {"type": "string", "enum": list(eq.PRESETS)},
                 "zone": {"type": "string", "enum": [*eq.ZONAS, "ganancia"]},
@@ -675,13 +677,16 @@ def crear_registro_herramientas(
     )
     registry.register(
         "set_output_device",
-        "Cambia la salida de audio entre los altavoces y los auriculares G533.",
+        "Cambia la salida de audio de Windows: \"speakers\" (parlantes), \"headphones\" (auriculares G533) o el "
+        "nombre de otra salida conectada (p. ej. \"Lenovo thinkplus XT80\").",
         {
             "type": "object",
             "properties": {
                 "device": {
                     "type": "string",
-                    "enum": ["speakers", "headphones"],
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "examples": ["speakers", "headphones"],  # el formulario de rutinas los ofrece en la lista
                 }
             },
             "required": ["device"],

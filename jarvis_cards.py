@@ -144,7 +144,9 @@ def _frase_especifica(herramienta: str, a: dict) -> str | None:
             return f"Poner el volumen de {a['app']} al {a['percentage']} %"
         return f"{'Silenciar' if a.get('mute') else 'Devolverle el sonido a'} {a['app']}"
     if herramienta == "set_output_device" and a.get("device"):
-        return f"Sacar el sonido por los {ETIQUETAS_SALIDA.get(str(a['device']), a['device'])}"
+        if str(a["device"]) in ETIQUETAS_SALIDA:
+            return f"Sacar el sonido por los {ETIQUETAS_SALIDA[str(a['device'])]}"
+        return f"Sacar el sonido por {a['device']}"
     if herramienta == "launch_game" and a.get("name"):
         return f"Abrir el juego «{a['name']}»"
     if herramienta in ("open_app", "open_program") and (a.get("name") or a.get("target")):

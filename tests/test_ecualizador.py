@@ -15,6 +15,12 @@ ORIGINAL = ("Preamp: 20 dB\nInclude: example.txt\nGraphicEQ: 25 0; 40 0; 63 0; 1
             "1000 0; 1600 0; 2500 0; 4000 0; 6300 0; 10000 0; 16000 0\n")
 
 
+def eq_color(token: str) -> str:
+    import jarvis_ui_kit
+
+    return jarvis_ui_kit.color(token)
+
+
 def _equipos():
     return {"auriculares": eq.Equipo("{a}", "Logitech G533 Gaming Headset", "Speakers", True),
             "microfono": eq.Equipo("{b}", "Logitech G533 Gaming Headset", "Microphone", True),
@@ -210,6 +216,85 @@ class FrasesTests(unittest.TestCase):
         self.assertTrue(jarvis_temas.TEMAS[jarvis_temas.SONIDO][1].search("subi los graves"))
 
 
+def _registro(*, con_edifier=False):
+    """Un registro de Windows falso: el G533 (dos veces, como en la PC del usuario), los parlantes, unos auriculares
+    Lenovo desconectados con su micrófono, y unos Edifier si se instaló Equalizer APO en ellos."""
+    d = eq.Dispositivo
+    dispositivos = [d("{a}", "Render", "Logitech G533 Gaming Headset", "Speakers", True),
+                    d("{a2}", "Render", "Logitech G533 Gaming Headset", "Speakers", False),
+                    d("{b}", "Capture", "Logitech G533 Gaming Headset", "Microphone", True),
+                    d("{c}", "Render", "High Definition Audio Device", "Speakers", True),
+                    d("{l}", "Render", "Lenovo LP40", "Headphones", False),
+                    d("{lm}", "Capture", "Lenovo LP40", "Headset Microphone", True),
+                    d("{e}", "Render", "Edifier R1280DB", "Speakers", True),
+                    d("{x}", "Render", "Realtek Digital Output", "SPDIF", True)]  # sin Equalizer APO
+    con_apo = {"{a}", "{a2}", "{b}", "{c}", "{l}", "{lm}"} | ({"{e}"} if con_edifier else set())
+    return dispositivos, con_apo
+
+
+class DispositivosNuevosTests(unittest.TestCase):
+    """2026-12-14: cada dispositivo donde se instala Equalizer APO suma su pestaña y su ajuste solo."""
+
+    def setUp(self) -> None:
+        self.carpeta = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.carpeta, True)
+        (self.carpeta / "config.txt").write_text(ORIGINAL, encoding="utf-8")
+        self.estado = {"con_edifier": False}
+        self.eq = eq.Ecualizador(self.carpeta, registro=lambda: _registro(**self.estado))
+
+    def test_extras_sin_repetir_los_fijos(self):
+        nuevas = eq.extras(*_registro())
+        self.assertEqual([d.clave for d in nuevas], ["lenovo-lp40", "lenovo-lp40-microfono"])
+        self.assertEqual(nuevas[1].nombre, "Lenovo LP40 · micrófono")
+        self.assertEqual(nuevas[0].archivo, "jarvis-lenovo-lp40.txt")
+        equipos = eq.equipos_para((*eq.DISPOSITIVOS, *nuevas), *_registro())
+        self.assertIsNone(equipos["lenovo-lp40"])  # desconectado
+        self.assertEqual(equipos["lenovo-lp40-microfono"].conexion, "Headset Microphone")
+        self.assertEqual(equipos["auriculares"].guid, "{a}")  # el G533 conectado, no el viejo
+
+    def test_se_suman_a_config_txt(self):
+        self.eq.ajuste("auriculares")  # la primera vez: todos, con lo que tenían
+        config = (self.carpeta / "config.txt").read_text(encoding="utf-8")
+        self.assertIn("Device: Lenovo LP40 Headphones\nInclude: jarvis-lenovo-lp40.txt", config)
+        self.assertIn("Include: jarvis-lenovo-lp40-microfono.txt", config)
+        self.assertTrue((self.carpeta / "jarvis-lenovo-lp40.txt").is_file())
+        # Se instala Equalizer APO en los Edifier: la próxima lectura los agrega, en plano.
+        self.estado["con_edifier"] = True
+        self.eq.equipos(refrescar=True)
+        self.assertEqual(self.eq.ajuste("edifier-r1280db").bandas, [0.0] * 15)
+        config = (self.carpeta / "config.txt").read_text(encoding="utf-8")
+        self.assertIn("Device: Edifier R1280DB Speakers\nInclude: jarvis-edifier-r1280db.txt", config)
+        self.assertTrue(config.rstrip().endswith("Device: all"))
+        # Con la misma lista, config.txt no se vuelve a escribir (Equalizer APO lo relee cada vez).
+        antes = (self.carpeta / "config.txt").stat().st_mtime_ns
+        self.eq.ajuste("auriculares")
+        self.assertEqual((self.carpeta / "config.txt").stat().st_mtime_ns, antes)
+
+    def test_resolver_por_nombre(self):
+        self.assertEqual(self.eq.resolver("auriculares"), "auriculares")
+        self.assertEqual(self.eq.resolver("auriculares lenovo"), "lenovo-lp40")
+        self.assertEqual(self.eq.resolver("microfono lenovo"), "lenovo-lp40-microfono")
+        self.assertEqual(self.eq.resolver("auriculares logitech"), "auriculares")
+        self.assertEqual(self.eq.resolver("lenovo-lp40"), "lenovo-lp40")
+        with self.assertRaises(eq.ErrorEcualizador):
+            self.eq.resolver("parlantes sony")
+
+    def test_frases_con_la_marca(self):
+        self.assertEqual(eq.detectar("subí los graves de los auriculares lenovo"),
+                         ("audio_equalizer", {"device": "auriculares lenovo", "zone": "graves", "action": "adjust",
+                                              "db": 3.0}))
+        self.assertEqual(eq.detectar("poné el ecualizador de los parlantes edifier en rock")[1]["device"],
+                         "parlantes edifier")
+        self.assertEqual(eq.detectar("poné el ecualizador de los parlantes en plano")[1]["device"], "parlantes")
+        self.assertEqual(eq.detectar("subí los graves de los auriculares 3 db")[1]["device"], "auriculares")
+
+    def test_resumen_de_uno_desconectado(self):
+        definicion = self.eq.definicion("lenovo-lp40")
+        texto = eq.resumen("lenovo-lp40", eq.Ajuste(), None, definicion=definicion)
+        self.assertIn("Lenovo LP40: ganancia 0 dB", texto)
+        self.assertIn("queda guardado para cuando lo conectes", texto)
+
+
 class HerramientaTests(_Base):
     def test_por_el_registro(self):
         from jarvis_app_sonido import SonidoMixin
@@ -238,6 +323,101 @@ class HerramientaTests(_Base):
             texto = registro.execute("audio_equalizer", {"device": "actual", "action": "preset", "preset": "mas_graves"},
                                      confirmed=True)
         self.assertIn("Listo, en «Más graves». Parlantes", str(texto))
+
+
+class SalidaDeAudioTests(unittest.TestCase):
+    """2026-12-14: tocar una salida en Sonido la pone como salida de Windows (por ``set_output_device``)."""
+
+    def _host(self, predeterminada: str):
+        import jarvis_app_sonido
+
+        host = jarvis_app_sonido.SonidoMixin()
+        host._eq = eq.Ecualizador(Path(tempfile.gettempdir()), registro=lambda: _registro(con_edifier=True))
+        host.tool_registry = Mock()
+        host.events = queue.Queue()
+        host._sonido_cargar = Mock()
+        host._sonido_predeterminados = lambda: {"Render": predeterminada, "Capture": ""}
+
+        class HiloEnElMomento:
+            def __init__(self, target, **_k):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        parche = unittest.mock.patch.object(jarvis_app_sonido.threading, "Thread", HiloEnElMomento)
+        parche.start()
+        self.addCleanup(parche.stop)
+        return host
+
+    def test_cambia_la_salida(self):
+        host = self._host("{a}")
+        host._sonido_usar_salida("parlantes")
+        host.tool_registry.execute.assert_called_once_with("set_output_device", {"device": "speakers"},
+                                                           confirmed=True, origin="control")
+        host._sonido_cargar.assert_called_once_with("parlantes")
+        host.tool_registry.execute.reset_mock()
+        host._sonido_usar_salida("edifier-r1280db")  # uno de los que se suman solos: por su GUID
+        host.tool_registry.execute.assert_called_once_with("set_output_device", {"device": "{e}"},
+                                                           confirmed=True, origin="control")
+
+    def test_lo_que_se_conecta_con_sonido_abierto(self):
+        """2026-12-14: los Lenovo se conectaron después de abrir Sonido y tocarlos no hacía nada."""
+        host = self._host("{c}")
+        conectados = {"lenovo": False}
+
+        def registro():
+            dispositivos, con_apo = _registro(con_edifier=True)
+            if conectados["lenovo"]:
+                dispositivos = [eq.Dispositivo(d.guid, d.flujo, d.adaptador, d.conexion, True)
+                                if d.guid == "{l}" else d for d in dispositivos]
+            return dispositivos, con_apo
+
+        host._eq = eq.Ecualizador(Path(tempfile.gettempdir()), registro=registro)
+        self.assertIsNone(host._eq.equipos()["lenovo-lp40"])  # así estaba al abrir Sonido
+        conectados["lenovo"] = True
+        host._sonido_usar_salida("lenovo-lp40")
+        host.tool_registry.execute.assert_called_once_with("set_output_device", {"device": "{l}"},
+                                                           confirmed=True, origin="control")
+
+    def test_no_hace_nada_si_ya_es_esa_o_no_es_una_salida(self):
+        host = self._host("{c}")
+        for clave in ("parlantes", "microfono", "lenovo-lp40"):  # ya es esa, micrófono, desconectado
+            host._sonido_usar_salida(clave)
+        host.tool_registry.execute.assert_not_called()
+        self.assertEqual(host._sonido_cargar.call_count, 3)
+
+    def test_error_al_cambiar(self):
+        host = self._host("{a}")
+        host.tool_registry.execute.side_effect = OSError("Windows no aplicó la salida")
+        host._sonido_usar_salida("parlantes")
+        self.assertEqual(host.events.get_nowait(),
+                         ("sonido_error", "No pude sacar el sonido por ahí: Windows no aplicó la salida"))
+        host._sonido_cargar.assert_called_once_with("parlantes")
+
+    def test_actual_es_la_salida_de_windows(self):
+        host = self._host("{e}")
+        self.assertEqual(host._dispositivo_eq("actual"), "edifier-r1280db")
+        host = self._host("{c}")
+        self.assertEqual(host._dispositivo_eq("actual"), "parlantes")
+
+    def test_nombres_de_otras_salidas(self):
+        import jarvis_audio_devices
+        import jarvis_cards
+        import jarvis_deshacer
+
+        self.assertEqual(jarvis_audio_devices.clave_salida("Speakers (2- Logitech G533 Gaming Headset)"), "headphones")
+        self.assertEqual(jarvis_audio_devices.clave_salida("Speakers (High Definition Audio Device)"), "speakers")
+        self.assertEqual(jarvis_audio_devices.clave_salida("Headphones (Lenovo thinkplus XT80)"),
+                         "Headphones (Lenovo thinkplus XT80)")
+        lectores = {"salida": lambda: "Headphones (Lenovo thinkplus XT80)"}
+        deshacer = jarvis_deshacer.inverso("set_output_device", {"device": "speakers"}, lectores)
+        self.assertEqual(deshacer.descripcion, "Volver a sacar el sonido por Headphones (Lenovo thinkplus XT80)")
+        self.assertEqual(deshacer.argumentos, {"device": "Headphones (Lenovo thinkplus XT80)"})
+        self.assertEqual(jarvis_cards.describir_paso("set_output_device", {"device": "headphones"}),
+                         "Sacar el sonido por los auriculares")
+        self.assertEqual(jarvis_cards.describir_paso("set_output_device", {"device": "Lenovo thinkplus XT80"}),
+                         "Sacar el sonido por Lenovo thinkplus XT80")
 
 
 class VistaTests(unittest.TestCase):
@@ -275,6 +455,96 @@ class VistaTests(unittest.TestCase):
         self.assertGreater(altos[1][0], altos[0][0] + 100)  # más alto, faders más largos
         self.assertGreater(altos[1][1], altos[0][1] + 100)
 
+    def test_pestanas_de_los_dispositivos_nuevos(self):
+        import jarvis_ui_sonido
+
+        app = Mock()
+        app._ui_button = lambda padre, texto, comando, fg=None: tk.Button(padre, text=texto, command=comando)
+        pagina = tk.Frame(self.root)
+        jarvis_ui_sonido.construir(app, pagina)
+        vista = app._vista_sonido
+        self.assertEqual(list(vista.botones_dispositivo), ["auriculares", "microfono", "parlantes"])
+        mi_eq = eq.Ecualizador(Path(tempfile.gettempdir()), registro=_registro)
+        definiciones, equipos = mi_eq.definiciones(), mi_eq.equipos()
+        vista.pintar("auriculares", eq.Ajuste(), equipos, 0.0, definiciones)
+        self.assertEqual(list(vista.botones_dispositivo)[3:], ["lenovo-lp40", "lenovo-lp40-microfono"])
+        self.assertEqual(vista.botones_dispositivo["lenovo-lp40"].cget("text"), "LENOVO LP40")
+        # Desconectado: la pestaña más apagada y, al elegirla, el aviso de que sus ajustes quedan guardados.
+        self.assertEqual(vista.botones_dispositivo["lenovo-lp40"].cget("fg"), eq_color("BORDER_STRONG"))
+        vista.elegir("lenovo-lp40")
+        vista.pintar("lenovo-lp40", eq.Ajuste(), equipos, 0.0, definiciones)
+        self.assertIn("no está conectado", vista.estado.cget("text"))
+
+    def _vista(self, *, con_edifier=False):
+        import jarvis_ui_sonido
+
+        app = Mock()
+        app._ui_button = lambda padre, texto, comando, fg=None: tk.Button(padre, text=texto, command=comando)
+        pagina = tk.Frame(self.root)
+        self.pagina = pagina
+        jarvis_ui_sonido.construir(app, pagina)
+        mi_eq = eq.Ecualizador(Path(tempfile.gettempdir()), registro=lambda: _registro(con_edifier=con_edifier))
+        return app, app._vista_sonido, mi_eq.definiciones(), mi_eq.equipos()
+
+    def test_salidas_y_microfonos_separados_con_el_que_se_usa_tildado(self):
+        """2026-12-14 (pedido del usuario): las salidas y los micrófonos en filas distintas, y la que usa Windows
+        con «✓»."""
+        app, vista, definiciones, equipos = self._vista()
+        vista.pintar("auriculares", eq.Ajuste(), equipos, 0.0, definiciones, {"Render": "{c}", "Capture": "{lm}"})
+        salidas = [c for c, b in vista.botones_dispositivo.items() if b.master is vista.filas_dispositivo["Render"]]
+        micros = [c for c, b in vista.botones_dispositivo.items() if b.master is vista.filas_dispositivo["Capture"]]
+        self.assertEqual(salidas, ["auriculares", "parlantes", "lenovo-lp40"])
+        self.assertEqual(micros, ["microfono", "lenovo-lp40-microfono"])
+        botones = vista.botones_dispositivo
+        self.assertEqual(botones["parlantes"].cget("text"), "✓  PARLANTES")
+        self.assertEqual(botones["parlantes"].cget("fg"), eq_color("ORB_BRIGHT"))
+        self.assertEqual(botones["auriculares"].cget("text"), "AURICULARES G533")
+        self.assertEqual(botones["microfono"].cget("text"), "AURICULARES G533")  # en la fila MICRÓFONO no se repite
+        self.assertEqual(botones["lenovo-lp40-microfono"].cget("text"), "✓  LENOVO LP40")
+        # Windows cambió de salida: la marca pasa a la otra.
+        vista.pintar("auriculares", eq.Ajuste(), equipos, 0.0, definiciones, {"Render": "{a}", "Capture": "{lm}"})
+        self.assertEqual(botones["parlantes"].cget("text"), "PARLANTES")
+        self.assertEqual(botones["auriculares"].cget("text"), "✓  AURICULARES G533")
+
+    def test_tocar_una_salida_saca_el_sonido_por_ella(self):
+        app, vista, definiciones, equipos = self._vista()
+        vista.pintar("auriculares", eq.Ajuste(), equipos, 0.0, definiciones, {"Render": "{a}", "Capture": "{b}"})
+        vista.elegir("parlantes")
+        # Aunque figure desconectada se intenta: _sonido_usar_salida vuelve a mirar qué hay conectado ahora.
+        vista.elegir("lenovo-lp40")
+        self.assertEqual([c.args[0] for c in app._sonido_usar_salida.call_args_list], ["parlantes", "lenovo-lp40"])
+        app._sonido_cargar.assert_not_called()  # lo carga _sonido_usar_salida al terminar
+        vista.elegir("microfono")  # un micrófono no cambia nada en Windows
+        self.assertEqual(app._sonido_usar_salida.call_count, 2)
+        app._sonido_cargar.assert_called_once_with("microfono", refrescar=True)
+
+    def test_las_pestanas_no_se_cortan(self):
+        """2026-12-14: con varios dispositivos la última pestaña se cortaba; ahora sigue en la línea de abajo."""
+        import time
+
+        import jarvis_ui_kit
+
+        app, vista, definiciones, equipos = self._vista(con_edifier=True)
+        self.pagina.pack(fill="both", expand=True)
+        self.root.deiconify()
+        vista.pintar("auriculares", eq.Ajuste(), equipos, 0.0, definiciones, {"Render": "{e}"})
+        for ancho in (560, 1500):
+            self.root.geometry(f"{ancho}x700")
+            for _ in range(4):
+                self.root.update()
+            fila = vista.filas_dispositivo["Render"]
+            botones = [b for b in fila.winfo_children() if isinstance(b, tk.Button)]
+            self.assertEqual(len(botones), 4)
+            for boton in botones:
+                self.assertTrue(boton.winfo_ismapped())
+                self.assertLessEqual(boton.winfo_x() + boton.winfo_width(), fila.winfo_width() + 1,
+                                     (ancho, boton.cget("text")))
+                self.assertLessEqual(boton.winfo_y() + boton.winfo_height(), fila.winfo_height() + 1)
+            lineas = {b.winfo_y() for b in botones}
+            self.assertEqual(len(lineas) > 1, ancho == 560, (ancho, lineas))
+        time.sleep(jarvis_ui_kit.DEMORA_AJUSTE_MS / 1000 + 0.05)  # que corra lo postergado antes de cerrar
+        self.root.update()
+
     def test_pinta_y_escribe_lo_que_se_mueve(self):
         import jarvis_ui_sonido
 
@@ -284,7 +554,7 @@ class VistaTests(unittest.TestCase):
         jarvis_ui_sonido.construir(app, pagina)
         vista = app._vista_sonido
         vista.entrar()
-        app._sonido_cargar.assert_called_once_with("auriculares", preparar=True)
+        app._sonido_cargar.assert_called_once_with("auriculares", preparar=True, refrescar=True)
         ajuste = eq.Ajuste(20, [float(v) for v in eq.PRESETS["mas_graves"]])
         vista.pintar("auriculares", ajuste, _equipos())
         app._sonido_ejecutar.assert_not_called()  # pintar no escribe

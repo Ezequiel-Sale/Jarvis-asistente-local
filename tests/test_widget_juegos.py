@@ -288,13 +288,16 @@ class WidgetTests(unittest.TestCase):
         self.assertEqual(set(widget.botones_ubicar), {"arriba", "centro", "abajo"})
         widget.ventana.geometry(f"{w.ANCHO}x{w.ALTO}+300+200")
         self.root.update()
+        # tests/correr.py corre cada posición pedida al monitor secundario: se mide cuánto.
+        dx, dy = widget.ventana.winfo_x() - 300, widget.ventana.winfo_y() - 200
         area = (0, 0, 1920, 1040)  # 1080 menos la barra de tareas
         with patch.object(w, "area_de_trabajo", return_value=area):
             for donde, y in (("arriba", w.MARGEN), ("centro", (1040 - w.ALTO) // 2),
                              ("abajo", 1040 - w.ALTO - w.MARGEN)):
                 widget.botones_ubicar[donde].invoke()
                 self.root.update()
-                self.assertEqual((widget.ventana.winfo_x(), widget.ventana.winfo_y()), ((1920 - w.ANCHO) // 2, y))
+                self.assertEqual((widget.ventana.winfo_x(), widget.ventana.winfo_y()),
+                                 ((1920 - w.ANCHO) // 2 + dx, y + dy))
                 self.assertEqual(self.prefs[w.PREF_POSICION], f"{(1920 - w.ANCHO) // 2},{y}")
         widget.botones_ubicar["centro"].event_generate("<Enter>")
         self.assertEqual(widget.aviso.cget("text"), "Centrar en la pantalla")

@@ -20,6 +20,11 @@ no lo pisa (``ConfigAjena``) hasta que se lo pida («usar los ajustes de Jarvis�
 
 Equalizer APO solo actúa en los dispositivos donde se instaló con su configurador (``DeviceSelector.exe``,
 como administrador y reiniciando): ``Equipo.con_apo``.
+
+Dispositivos nuevos (2026-12-14, pedido del usuario): además de los tres fijos, cada dispositivo donde se instaló
+Equalizer APO (la clave «Child APOs» de Equalizer APO en el registro) suma su ``Definicion`` (``extras``): su pestaña en
+Sonido, su ``jarvis-<clave>.txt`` (en plano) y su ``Device``/``Include`` en ``config.txt``, que se agregan solos
+la próxima vez que Jarvis lee el ecualizador. Si está desconectado, sus ajustes quedan guardados.
 """
 
 from __future__ import annotations
@@ -53,6 +58,8 @@ class Definicion:
     adaptador: str       # parte del nombre del aparato, en minúsculas (igual que jarvis_audio_devices)
     conexion: str        # nombre de la conexión en Windows por defecto
     archivo: str
+    guid: str = ""       # los que se suman solos: el dispositivo exacto
+    patron: str = ""     # y su «Device:» en config.txt («Lenovo LP40 Speakers»)
 
 
 DISPOSITIVOS = (
@@ -201,12 +208,16 @@ def texto_ajuste(ajuste: Ajuste, definicion: Definicion) -> str:
     return "\n".join(lineas) + "\n"
 
 
-def texto_config(equipos: dict[str, Equipo | None]) -> str:
+def texto_config(equipos: dict[str, Equipo | None], definiciones=DISPOSITIVOS) -> str:
     lineas = [f"{MARCA} un ajuste por dispositivo (seccion Sonido de Jarvis).",
               f"# Lo que habia antes quedo en {RESPALDO}."]
-    for definicion in DISPOSITIVOS:
+    for definicion in definiciones:
         equipo = equipos.get(definicion.clave)
-        patron = f"{equipo.adaptador} {equipo.conexion}" if equipo else f"{definicion.adaptador.title()} {definicion.conexion}"
+        if definicion.patron:
+            patron = definicion.patron
+        else:
+            patron = (f"{equipo.adaptador} {equipo.conexion}" if equipo
+                      else f"{definicion.adaptador.title()} {definicion.conexion}")
         lineas += [f"Device: {patron}", f"Include: {definicion.archivo}"]
     lineas.append("Device: all")
     return "\n".join(lineas) + "\n"
@@ -263,6 +274,107 @@ def carpeta_programa() -> Path | None:
         return None
 
 
+@dataclass(frozen=True)
+class Dispositivo:
+    """Un dispositivo de audio de Windows (registro MMDevices), conectado o no."""
+    guid: str
+    flujo: str           # «Render» o «Capture»
+    adaptador: str       # «Lenovo LP40»
+    conexion: str        # «Speakers»
+    activo: bool         # DeviceState 1 (conectado y habilitado)
+
+
+def leer_registro() -> tuple[list[Dispositivo], set[str]]:
+    """Todos los dispositivos de audio de Windows y los GUID (en minúsculas) donde está Equalizer APO."""
+    import winreg
+
+    con_apo: set[str] = set()
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, CLAVE_REGISTRO + r"\Child APOs") as clave:
+            i = 0
+            while True:
+                try:
+                    con_apo.add(winreg.EnumKey(clave, i).lower())
+                except OSError:
+                    break
+                i += 1
+    except OSError:
+        pass
+    dispositivos: list[Dispositivo] = []
+    base = r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio"
+    for flujo in ("Render", "Capture"):
+        try:
+            raiz = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{base}\\{flujo}")
+        except OSError:
+            continue
+        with raiz:
+            i = 0
+            while True:
+                try:
+                    guid = winreg.EnumKey(raiz, i)
+                except OSError:
+                    break
+                i += 1
+                try:
+                    with winreg.OpenKey(raiz, guid) as equipo:
+                        estado = winreg.QueryValueEx(equipo, "DeviceState")[0]
+                    with winreg.OpenKey(raiz, guid + r"\Properties") as props:
+                        conexion = str(winreg.QueryValueEx(props, "{a45c254e-df1c-4efd-8020-67d146a850e0},2")[0])
+                        adaptador = str(winreg.QueryValueEx(props, "{b3f8fa53-0004-438e-9003-51a46e139bfc},6")[0])
+                except OSError:
+                    continue
+                dispositivos.append(Dispositivo(guid, flujo, adaptador, conexion, estado == 1))
+    return dispositivos, con_apo
+
+
+def _es_fijo(dispositivo: Dispositivo) -> bool:
+    """¿Lo cubre uno de los tres fijos? (mismo tipo, nombre y conexión: el G533 aparece varias veces)."""
+    return any(d.flujo == dispositivo.flujo and d.adaptador in dispositivo.adaptador.lower()
+               and d.conexion.lower() == dispositivo.conexion.lower() for d in DISPOSITIVOS)
+
+
+def _clave_de(texto: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", _normalizar(texto)).strip("-") or "dispositivo"
+
+
+def extras(dispositivos: list[Dispositivo], con_apo: set[str]) -> list[Definicion]:
+    """Una ``Definicion`` por cada dispositivo con Equalizer APO que no es uno de los tres fijos."""
+    usadas = {d.clave for d in DISPOSITIVOS}
+    nuevas = []
+    for dispositivo in sorted(dispositivos, key=lambda d: (d.flujo != "Render", d.adaptador.lower(), d.guid)):
+        if dispositivo.guid.lower() not in con_apo or _es_fijo(dispositivo):
+            continue
+        entrada = dispositivo.flujo == "Capture"
+        clave = base = _clave_de(dispositivo.adaptador + (" microfono" if entrada else ""))
+        n = 2
+        while clave in usadas:
+            clave, n = f"{base}-{n}", n + 1
+        usadas.add(clave)
+        nuevas.append(Definicion(clave, dispositivo.adaptador + (" · micrófono" if entrada else ""), dispositivo.flujo,
+                                 dispositivo.adaptador.lower(), dispositivo.conexion, f"jarvis-{clave}.txt",
+                                 guid=dispositivo.guid, patron=f"{dispositivo.adaptador} {dispositivo.conexion}"))
+    return nuevas
+
+
+def equipos_para(definiciones, dispositivos: list[Dispositivo], con_apo: set[str]) -> dict[str, Equipo | None]:
+    """El dispositivo conectado de cada ``Definicion`` (None si no está)."""
+    encontrados: dict[str, Equipo | None] = {}
+    for definicion in definiciones:
+        encontrados[definicion.clave] = None
+        for dispositivo in dispositivos:
+            if not dispositivo.activo or dispositivo.flujo != definicion.flujo:
+                continue
+            if definicion.guid:
+                coincide = dispositivo.guid.lower() == definicion.guid.lower()
+            else:
+                coincide = definicion.adaptador in dispositivo.adaptador.lower()
+            if coincide:
+                encontrados[definicion.clave] = Equipo(dispositivo.guid, dispositivo.adaptador, dispositivo.conexion,
+                                                       dispositivo.guid.lower() in con_apo)
+                break
+    return encontrados
+
+
 def buscar_equipos() -> dict[str, Equipo | None]:
     """Los dispositivos activos de Windows (registro MMDevices) para cada ``Definicion``, y si tienen APO."""
     import winreg
@@ -313,10 +425,14 @@ def buscar_equipos() -> dict[str, Equipo | None]:
 # --- El ecualizador ---------------------------------------------------------------------------------
 
 class Ecualizador:
-    def __init__(self, carpeta: Path | None = None, *, equipos=buscar_equipos) -> None:
+    def __init__(self, carpeta: Path | None = None, *, equipos=None, registro=leer_registro) -> None:
+        """``equipos``: solo los tres fijos, de esa función (pruebas). Si no, del ``registro`` de Windows, con los
+        dispositivos que se suman solos."""
         self._carpeta = carpeta
         self._buscar = equipos
+        self._registro = registro
         self._equipos: dict[str, Equipo | None] | None = None
+        self._definiciones: tuple[Definicion, ...] = DISPOSITIVOS
         self._cerrojo = threading.Lock()
         self.ultimo: dict[str, Ajuste] = {}  # lo último que escribió Jarvis (para el verificador)
 
@@ -330,11 +446,77 @@ class Ecualizador:
     def equipos(self, *, refrescar: bool = False) -> dict[str, Equipo | None]:
         if self._equipos is None or refrescar:
             try:
-                self._equipos = self._buscar()
+                if self._buscar is not None:
+                    self._equipos = self._buscar()
+                else:
+                    dispositivos, con_apo = self._registro()
+                    nuevas = tuple(extras(dispositivos, con_apo))
+                    antes = {d.clave for d in self._definiciones}
+                    self._definiciones = (*DISPOSITIVOS, *nuevas)
+                    if self._equipos is not None and {d.clave for d in self._definiciones} - antes:
+                        log.info("Equalizer APO: dispositivos nuevos: %s.",
+                                 ", ".join(d.nombre for d in self._definiciones if d.clave not in antes))
+                    self._equipos = equipos_para(self._definiciones, dispositivos, con_apo)
             except Exception as error:  # el registro de Windows no se pudo leer
                 log.info("No pude leer los dispositivos de audio (%s).", error)
-                self._equipos = {d.clave: None for d in DISPOSITIVOS}
+                self._equipos = {d.clave: None for d in self._definiciones}
         return self._equipos
+
+    def definiciones(self) -> tuple[Definicion, ...]:
+        """Los tres fijos y los que se sumaron solos, en el orden de las pestañas."""
+        self.equipos()
+        return self._definiciones
+
+    def definicion(self, clave: str) -> Definicion:
+        for definicion in self.definiciones():
+            if definicion.clave == clave:
+                return definicion
+        raise ErrorEcualizador(f"No conozco el dispositivo «{clave}».")
+
+    def resolver(self, dicho: str) -> str:
+        """La clave de lo que se dijo: una clave, «auriculares», «auriculares lenovo», «parlantes edifier»."""
+        claves = {d.clave for d in self.definiciones()}
+        if dicho in claves:
+            return dicho
+        palabras = _normalizar(dicho).split()
+        tipo = next((_DISPOSITIVO_DICHO[p] for p in palabras if p in _DISPOSITIVO_DICHO), None)
+        resto = [p for p in palabras if p not in _DISPOSITIVO_DICHO and p not in ("de", "del", "los", "las", "el", "la")]
+        if not resto:
+            if tipo:
+                return tipo
+            raise ErrorEcualizador(f"No conozco el dispositivo «{dicho}».")
+        equipos = self.equipos()
+
+        def palabras_de(d: Definicion) -> str:  # con el nombre completo de Windows («Logitech G533…»)
+            equipo = equipos.get(d.clave)
+            return _normalizar(f"{d.nombre} {d.adaptador} {d.clave} {equipo.adaptador if equipo else ''}")
+
+        candidatos = [d for d in self.definiciones()
+                      if all(p in palabras_de(d).replace("-", " ").split() for p in resto)]
+        if tipo == "microfono":
+            candidatos = [d for d in candidatos if d.flujo == "Capture"]
+        elif tipo is not None:
+            candidatos = [d for d in candidatos if d.flujo == "Render"]
+        if candidatos:
+            return candidatos[0].clave
+        nombres = ", ".join(d.nombre for d in self.definiciones())
+        raise ErrorEcualizador(f"No encuentro «{dicho}» entre los dispositivos con Equalizer APO ({nombres}).")
+
+    def _sumar_nuevos(self, carpeta: Path, config: Path) -> None:
+        """``config.txt`` ya es de Jarvis: si hay dispositivos nuevos con Equalizer APO, les agrega su archivo (en
+        plano: no tenían nada) y su ``Include``. Con la lista igual no se escribe (Equalizer APO lo relee)."""
+        texto = config.read_text(encoding="utf-8", errors="replace")
+        incluidos = {m.lower() for m in re.findall(r"(?im)^\s*include\s*:\s*(\S+)", texto)}
+        definiciones = self.definiciones()
+        faltan = [d for d in definiciones if d.archivo.lower() not in incluidos]
+        if not faltan:
+            return
+        for definicion in faltan:
+            archivo = carpeta / definicion.archivo
+            if not archivo.exists():
+                _escribir(archivo, texto_ajuste(Ajuste(), definicion))
+        _escribir(config, texto_config(self.equipos(), definiciones))
+        log.info("Equalizer APO: sumé %s a config.txt.", ", ".join(d.nombre for d in faltan))
 
     def es_de_jarvis(self) -> bool:
         ruta = self.carpeta / "config.txt"
@@ -348,6 +530,7 @@ class Ecualizador:
             carpeta = self.carpeta
             config = carpeta / "config.txt"
             if self.es_de_jarvis():
+                self._sumar_nuevos(carpeta, config)
                 return
             respaldo = carpeta / RESPALDO
             if respaldo.exists() and not tomar_control:
@@ -358,24 +541,24 @@ class Ecualizador:
                 respaldo.write_text(original, encoding="utf-8")
             base = leer_ajuste(original) if not re.search(r"(?im)^\s*device\s*:", original) else Ajuste()
             equipos = self.equipos(refrescar=True)
-            for definicion in DISPOSITIVOS:
+            for definicion in self.definiciones():
                 archivo = carpeta / definicion.archivo
                 if archivo.exists():
                     continue  # ya existía (de una vez anterior): se conserva
                 equipo = equipos.get(definicion.clave)
                 inicial = base.copia() if equipo is not None and equipo.con_apo else Ajuste()
                 _escribir(archivo, texto_ajuste(inicial, definicion))
-            _escribir(config, texto_config(equipos))
+            _escribir(config, texto_config(equipos, self.definiciones()))
             log.info("Equalizer APO: config.txt con un ajuste por dispositivo (respaldo en %s).", RESPALDO)
 
     def ajuste(self, clave: str) -> Ajuste:
-        definicion = _definicion(clave)
+        definicion = self.definicion(clave)
         self.preparar()
         archivo = self.carpeta / definicion.archivo
         return leer_ajuste(archivo.read_text(encoding="utf-8", errors="replace")) if archivo.is_file() else Ajuste()
 
     def guardar(self, clave: str, ajuste: Ajuste) -> Ajuste:
-        definicion = _definicion(clave)
+        definicion = self.definicion(clave)
         ajuste = Ajuste(_limitar(ajuste.ganancia, GANANCIA_MIN, GANANCIA_MAX),
                         [_limitar(g, BANDA_MIN, BANDA_MAX) for g in ajuste.bandas], list(ajuste.extra))
         self.preparar()
@@ -487,10 +670,11 @@ def _signo(valor: float) -> str:
     return f"{valor:+g}".replace(".", ",") if valor else "0"
 
 
-def resumen(clave: str, ajuste: Ajuste, equipo: Equipo | None, pico: float | None = None) -> str:
+def resumen(clave: str, ajuste: Ajuste, equipo: Equipo | None, pico: float | None = None,
+            definicion: Definicion | None = None) -> str:
     """«Auriculares: ganancia +20 dB; graves +3, medios 0, agudos −1,5 dB (promedios).» Con ``pico`` por encima de
-    0 dB, el aviso de que puede saturar."""
-    definicion = _definicion(clave)
+    0 dB, el aviso de que puede saturar. ``definicion``: la de un dispositivo que se sumó solo."""
+    definicion = definicion or _definicion(clave)
     partes = []
     for zona in ("graves", "medios", "agudos"):
         valores = [g for f, g in zip(BANDAS, ajuste.bandas) if f in ZONAS[zona]]
@@ -500,7 +684,8 @@ def resumen(clave: str, ajuste: Ajuste, equipo: Equipo | None, pico: float | Non
         texto += (f" Puede saturar (hasta {_signo(pico)} dB por encima del máximo): decime «evitá la saturación» o "
                   "bajá la ganancia y subí el volumen de Windows.")
     if equipo is None:
-        texto += " No encuentro ese dispositivo conectado."
+        texto += (" No está conectado ahora: el ajuste queda guardado para cuando lo conectes." if definicion.guid
+                  else " No encuentro ese dispositivo conectado.")
     elif not equipo.con_apo:
         texto += (" Ojo: Equalizer APO no está activado en ese dispositivo, así que no se nota hasta activarlo "
                   "(sección Sonido → ACTIVAR, y reiniciar la PC).")
@@ -522,7 +707,10 @@ _DISPOSITIVO_DICHO = {
     "parlantes": "parlantes", "parlante": "parlantes", "altavoces": "parlantes", "bocinas": "parlantes",
 }
 _DISP_RE = "|".join(sorted(map(re.escape, _DISPOSITIVO_DICHO), key=len, reverse=True))
-_DE_DISP = rf"(?:\s+(?:de|del|a|al|en|para)\s+(?:(?:los|las|el|la|mis|mi)\s+)?(?P<disp>{_DISP_RE}))?"
+# Con una palabra más, la marca de un dispositivo que se sumó solo (2026-12-14): «de los auriculares lenovo».
+_NO_MARCA = r"(?:en|a|al|hasta|como|modo|un|poco|mas|menos|ahora|por|favor|y|que|db)\b"
+_DE_DISP = (rf"(?:\s+(?:de|del|a|al|en|para)\s+(?:(?:los|las|el|la|mis|mi)\s+)?(?P<disp>{_DISP_RE})"
+            rf"(?:\s+(?P<marca>(?!{_NO_MARCA})[a-z][a-z0-9]*))?)?")
 _CUANTO = r"(?:\s+(?P<modo>en|a|hasta)?\s*(?P<n>\d+(?:[.,]\d+)?)\s*(?:db|decibeles|decibelios|decibel)?)?"
 _ZONA_DICHA = {"graves": "graves", "bajos": "graves", "agudos": "agudos", "medios": "medios", "ganancia": "ganancia",
                "preamp": "ganancia", "preamplificador": "ganancia", "preamplificacion": "ganancia"}
@@ -559,13 +747,20 @@ _SIN_SATURAR = re.compile(rf"^(?:(?:evita|evitar|saca|sacale|saca|quita|quitale|
                           rf"saturacion|que\s+no\s+sature(?:\s+el\s+sonido)?|no\s+satures){_DE_DISP}$")
 
 
+def _disp(m: re.Match) -> str:
+    """«auriculares», «auriculares lenovo» (lo resuelve ``Ecualizador.resolver``) o «actual»."""
+    dicho = _DISPOSITIVO_DICHO.get(m.group("disp") or "", "actual")
+    marca = m.groupdict().get("marca")
+    return f"{dicho} {marca}" if marca and dicho != "actual" else dicho
+
+
 def detectar(texto: str) -> tuple[str, dict[str, object]] | None:
     """«Subí los graves de los auriculares», «bajá los agudos 2 dB», «subí la ganancia del micrófono a 10»,
     «poné el ecualizador de los parlantes en plano», «¿cómo está el ecualizador del micrófono?»,
     «evitá la saturación de los auriculares»."""
     consulta = _normalizar(texto)
     if (m := _SIN_SATURAR.fullmatch(consulta)) is not None:
-        return "audio_equalizer", {"device": _DISPOSITIVO_DICHO.get(m.group("disp") or "", "actual"),
+        return "audio_equalizer", {"device": _disp(m),
                                    "action": "sin_saturar"}
     if not re.search(rf"\b(?:{_ZONA_RE}|ecualizador|eq)\b", consulta):
         return None
@@ -575,7 +770,7 @@ def detectar(texto: str) -> tuple[str, dict[str, object]] | None:
         zona = _ZONA_DICHA[m.group("zona")]
         if zona == "ganancia" and m.group("disp") is None and m.group("verbo") in ("mas", "menos"):
             return None  # «más ganancia» sola es ambigua
-        argumentos: dict[str, object] = {"device": _DISPOSITIVO_DICHO.get(m.group("disp") or "", "actual"),
+        argumentos: dict[str, object] = {"device": _disp(m),
                                          "zone": zona}
         bajar = re.fullmatch(_BAJAR, m.group("verbo")) is not None
         if m.group("n") is not None:
@@ -590,13 +785,13 @@ def detectar(texto: str) -> tuple[str, dict[str, object]] | None:
         return "audio_equalizer", argumentos
     if (m := _PONER_GANANCIA.fullmatch(consulta)) is not None:
         valor = _numero(m.group("n")) * (-1 if m.group("menos") else 1)
-        return "audio_equalizer", {"device": _DISPOSITIVO_DICHO.get(m.group("disp") or "", "actual"),
+        return "audio_equalizer", {"device": _disp(m),
                                    "action": "set", "zone": "ganancia", "db": valor}
     if (m := _PRESET.fullmatch(consulta)) is not None:
-        return "audio_equalizer", {"device": _DISPOSITIVO_DICHO.get(m.group("disp") or "", "actual"),
+        return "audio_equalizer", {"device": _disp(m),
                                    "action": "preset", "preset": _PRESET_DICHO[m.group("preset")]}
     for patrones, extra in ((_REINICIAR, {"action": "preset", "preset": "plano"}), (_ESTADO, {"action": "status"})):
         for patron in patrones:
             if (m := patron.fullmatch(consulta)) is not None:
-                return "audio_equalizer", {"device": _DISPOSITIVO_DICHO.get(m.group("disp") or "", "actual"), **extra}
+                return "audio_equalizer", {"device": _disp(m), **extra}
     return None
