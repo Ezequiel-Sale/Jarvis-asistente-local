@@ -34,6 +34,16 @@ class TemasTests(unittest.TestCase):
     def setUp(self):
         self.tools = crear_registro_herramientas(Mock()).ollama_tools()
 
+    def test_las_de_siempre_van_primero_y_las_del_tema_al_final(self):
+        # 2026-12-13: Ollama reutiliza el prompt solo hasta la primera diferencia; con las del tema mezcladas,
+        # cambiar de tema obligaba a repasar ~11.000 tokens.
+        lista = lambda tools: [t["function"]["name"] for t in tools]  # noqa: E731 (con orden)
+        hola = lista(temas.elegir(self.tools, "hola"))
+        camaras = lista(temas.elegir(self.tools, "mostrame la cámara del frente"))
+        self.assertEqual(camaras[:len(hola)], hola)
+        self.assertIn("show_cameras", camaras[len(hola):])
+        self.assertEqual(len(camaras), len(set(camaras)))
+
     def test_screen_tools_only_when_needed(self):
         elegidas = nombres(temas.elegir(self.tools, "¿Qué hora es?"))
         self.assertIn("get_current_datetime", elegidas)

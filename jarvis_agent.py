@@ -464,8 +464,9 @@ def _request_chat(
             ) from error
         raise
     core.registrar_latencia("llm", time.perf_counter() - started)
-    logging.info("⏱️ LLM: %.2fs", time.perf_counter() - started)
     data = response.json()
+    logging.info("⏱️ LLM: %.2fs%s", time.perf_counter() - started,
+                 _detalle_tiempos(data) if isinstance(data, dict) else "")
     if not isinstance(data, dict):
         raise ValueError("Ollama devolvió una respuesta de chat inválida.")
     if data.get("error"):
@@ -478,11 +479,26 @@ def _request_chat(
     return message
 
 
+def _detalle_tiempos(datos: dict[str, Any]) -> str:
+    """« · prompt 812 tokens en 0,6 s, carga 0,0 s» con los tiempos que da Ollama al terminar (2026-12-13):
+    si el prompt tarda mucho con el modelo ya cargado, Ollama no está reutilizando lo procesado."""
+    try:
+        tokens = int(datos.get("prompt_eval_count") or 0)
+        prompt = float(datos.get("prompt_eval_duration") or 0) / 1e9
+        carga = float(datos.get("load_duration") or 0) / 1e9
+    except (TypeError, ValueError):
+        return ""
+    if not tokens and not prompt:
+        return ""
+    return f" · prompt {tokens} tokens en {prompt:.2f}s, carga {carga:.2f}s"
+
+
 def _leer_stream(response, entregar: Callable[[str], None], started: float) -> dict[str, Any]:
     contenido: list[str] = []
     tool_calls: list[Any] = []
     primero: float | None = None
     resultado_final: str | None = None
+    detalle = ""
     for linea in response.iter_lines():
         if not linea:
             continue
@@ -501,6 +517,7 @@ def _leer_stream(response, entregar: Callable[[str], None], started: float) -> d
         if datos.get("done"):
             if datos.get("done_reason"):
                 resultado_final = datos["done_reason"]
+            detalle = _detalle_tiempos(datos)
             break
     terminar = getattr(entregar, "terminar", None)
     if terminar is not None and not tool_calls:
@@ -508,9 +525,9 @@ def _leer_stream(response, entregar: Callable[[str], None], started: float) -> d
     total = time.perf_counter() - started
     core.registrar_latencia("llm", total)
     if primero is not None:
-        logging.info("⏱️ LLM: %.2fs (primer texto a los %.2fs)", total, primero)
+        logging.info("⏱️ LLM: %.2fs (primer texto a los %.2fs)%s", total, primero, detalle)
     else:
-        logging.info("⏱️ LLM: %.2fs", total)
+        logging.info("⏱️ LLM: %.2fs%s", total, detalle)
     resultado: dict[str, Any] = {"role": "assistant", "content": "".join(contenido)}
     if tool_calls:
         resultado["tool_calls"] = tool_calls
@@ -744,8 +761,6 @@ def _procesar_con_herramientas(
             "role": "system",
             "content": (
                 f"{core.cargar_contexto_db()}\n"
-                f"{jarvis_system_info.contexto_fecha_hora()}\n"
-                f"{memoria_contextual}\n"
                 "Eres JARVIS, un asistente local. Responde en español y de forma clara. "
                 + INSTRUCCION_SEGUIMIENTO +
                 "Usa herramientas únicamente cuando el usuario solicite explícitamente "
@@ -790,6 +805,10 @@ def _procesar_con_herramientas(
     puede_buscar = any(t.get("function", {}).get("name") == HERRAMIENTA_BUSQUEDA for t in tool_schemas)
     if puede_buscar:
         messages[0]["content"] += INSTRUCCION_BUSQUEDA
+    # Lo que cambia en cada consulta (la hora, los recuerdos) va al final (2026-12-13). Al principio, cada
+    # consulta obligaba a Ollama a procesar de nuevo todo el prompt (~8.000 tokens: 6,6 s con el modelo ya
+    # cargado); al final reutiliza lo ya procesado y tarda ~1,1 s.
+    messages[0]["content"] += f"\n{jarvis_system_info.contexto_fecha_hora()}\n{memoria_contextual}"
     busqueda_insistida = False
     calls_made = 0
     tool_rounds = 0

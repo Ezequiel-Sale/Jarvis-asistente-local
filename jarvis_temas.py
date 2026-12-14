@@ -114,10 +114,17 @@ def temas_de(texto: str, previo: str = "") -> set[str]:
 
 
 def elegir(tools: Sequence[dict[str, Any]], texto: str, previo: str = "") -> list[dict[str, Any]]:
-    """Las herramientas para esta frase, en el mismo orden del registro."""
+    """Las herramientas para esta frase: primero las de siempre y al final las de los temas que toca.
+
+    2026-12-13: las de los temas iban mezcladas en el orden del registro. Ollama pone las herramientas al
+    principio del prompt y reutiliza lo ya procesado solo hasta la primera diferencia: al cambiar de tema
+    repasaba ~11.000 tokens (~10 s). Con las de siempre adelante, repasa solo lo del tema y lo que sigue."""
     activos = temas_de(texto, previo)
-    ocultas: set[str] = set()
-    for nombre, (herramientas, _) in TEMAS.items():
-        if nombre not in activos:
-            ocultas |= herramientas
-    return [t for t in tools if t.get("function", {}).get("name") not in ocultas]
+    de_temas: set[str] = set()
+    for herramientas, _ in TEMAS.values():
+        de_temas |= herramientas
+    nombre = lambda t: t.get("function", {}).get("name")  # noqa: E731
+    siempre = [t for t in tools if nombre(t) not in de_temas]
+    extra = [t for tema, (herramientas, _) in TEMAS.items() if tema in activos
+             for t in tools if nombre(t) in herramientas]
+    return siempre + list({id(t): t for t in extra}.values())

@@ -94,6 +94,11 @@ class AgentToolCallTests(unittest.TestCase):
         # «¿Qué más me puedes contar?» sigue el tema anterior en vez de preguntar cuál.
         self.assertIn("seguimiento corto", payload["messages"][0]["content"])
         self.assertEqual(payload["options"]["num_predict"], 1024)
+        # 2026-12-13: lo que cambia en cada consulta va al final, para que Ollama reutilice el resto.
+        sistema = payload["messages"][0]["content"]
+        self.assertTrue(sistema.startswith("System context.\nEres JARVIS"))
+        self.assertIn("Fecha y hora actuales:", sistema.rsplit("\n", 2)[-2])
+        self.assertGreater(sistema.index("Fecha y hora actuales:"), sistema.index("schedule_routine"))
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
     @patch("jarvis_agent.core.obtener_historial", return_value=[])

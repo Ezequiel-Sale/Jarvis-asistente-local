@@ -454,6 +454,15 @@ class JarvisApp(
         )
         self.gpu_watcher.start()
         self._refresh_gpu_profile_button()
+        # La IA fuera de la placa de video (2026-12-13): si Windows sacó mucho del modelo a la RAM, se recarga
+        # cuando Jarvis está libre (sin consulta, grabación, confirmación ni juego abierto).
+        import jarvis_vram
+
+        self.vram_watcher = jarvis_vram.VigilanteVRAM(
+            lambda: (not self.busy and self.recorder is None and self._pending_plan_reply is None
+                     and not getattr(self.__dict__.get("games_watcher"), "jugando", False))
+        )
+        self.vram_watcher.start()
         self._barra_auto = self._barra_auto_preferida()
         self.taskbar_watcher = jarvis_displays.VigilanteBarras(
             self.events, lambda: self._barra_auto, monitores=jarvis_displays.numeros_monitores
@@ -1641,6 +1650,9 @@ class JarvisApp(
             vigilante_mic.stop()
         self.tv.detener()
         self.gpu_watcher.stop()
+        vigilante_vram = self.__dict__.get("vram_watcher")
+        if vigilante_vram is not None:
+            vigilante_vram.stop()
         self.taskbar_watcher.stop()
         self._stop_wakeword()
         self._stop_gestures()
