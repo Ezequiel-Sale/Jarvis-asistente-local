@@ -60,6 +60,42 @@ BOTONES_AMPLIADA = (  # (clave, ícono de jarvis_iconos)
 
 
 VOLVER_LARGO, VOLVER_CORTO = "▦  VOLVER A LA GRILLA", "▦"
+SIN_ZOOM = (1.0, 0.5, 0.5)
+ZOOM_DOBLE_CLIC = 2.5
+ZOOM_MAXIMO = 4.0
+PASO_RUEDA = 1.25
+
+
+def punto_en_cuadro(x: float, y: float, ancho: int, alto: int, fuente: tuple[int, int],
+                    zoom: tuple[float, float, float]) -> tuple[float, float]:
+    """Qué punto del cuadro entero (fracciones de 0 a 1) está bajo (x, y) del video, que muestra el recorte del
+    ``zoom`` (factor, centro x, centro y) ajustado a ``ancho``×``alto`` con bandas negras."""
+    from jarvis_cam_video import zoom_center
+
+    factor, cx, cy = zoom
+    factor = max(1.0, factor)
+    recorte_ancho, recorte_alto = fuente[0] / factor, fuente[1] / factor
+    escala = min(ancho / recorte_ancho, alto / recorte_alto)
+    visto_ancho, visto_alto = recorte_ancho * escala, recorte_alto * escala
+    fx = min(1.0, max(0.0, (x - (ancho - visto_ancho) / 2) / visto_ancho))
+    fy = min(1.0, max(0.0, (y - (alto - visto_alto) / 2) / visto_alto))
+    cx, cy = zoom_center(factor, cx, cy)
+    return cx - 0.5 / factor + fx / factor, cy - 0.5 / factor + fy / factor
+
+
+def zoom_con_rueda(zoom: tuple[float, float, float], punto: tuple[float, float],
+                   acercar: bool) -> tuple[float, float, float]:
+    """El zoom nuevo tras un paso de la rueda, dejando quieto el punto del cuadro que está bajo el mouse."""
+    from jarvis_cam_video import zoom_center
+
+    factor, cx, cy = zoom
+    cx, cy = zoom_center(factor, cx, cy)
+    nuevo = min(ZOOM_MAXIMO, factor * PASO_RUEDA) if acercar else factor / PASO_RUEDA
+    if nuevo < 1.05:
+        return SIN_ZOOM
+    px, py = punto
+    cx, cy = px - (px - cx) * factor / nuevo, py - (py - cy) * factor / nuevo
+    return (nuevo, *zoom_center(nuevo, cx, cy))
 
 
 def direccion_cruz(dx: float, dy: float) -> str:
@@ -243,6 +279,7 @@ class Tarjeta(_Acciones):
     def actualizar(self) -> None:
         central = self._central()
         worker = central.video(self.camara, "sub")
+        worker.zoom = SIN_ZOOM  # el zoom es solo de la vista ampliada
         self.pantalla.pintar(worker)
         texto, color = texto_pastilla(worker.phase.value, worker.quality, worker.retry_in_seconds)
         _poner(self.pastilla, text=texto, fg=kit.color(color))
@@ -281,6 +318,7 @@ class Miniatura:
 
     def actualizar(self) -> None:
         worker = self.vista.app._camaras().video(self.camara, "sub")
+        worker.zoom = SIN_ZOOM
         self.pantalla.pintar(worker)
         texto, color = texto_pastilla(worker.phase.value, worker.quality, worker.retry_in_seconds)
         _poner(self.pastilla, text=texto.split(" · ")[0], fg=kit.color(color))
@@ -321,7 +359,17 @@ class Ampliada(_Acciones):
         self.pantalla = _Pantalla(principal, cursor="")
         self.pantalla.lienzo.configure(highlightthickness=1, highlightbackground=t.BORDER)
         self.pantalla.lienzo.pack(side="top", fill="both", expand=True)
-        self.pantalla.video.bind("<Double-Button-1>", lambda _e: vista.ampliar(None))
+        # Zoom digital (2026-12-14, pedido del usuario): doble clic acerca en ese punto y vuelve; la rueda acerca o
+        # aleja dejando quieto lo que está bajo el mouse; con zoom, arrastrar mueve la imagen.
+        self.zoom = SIN_ZOOM
+        self._fuente: tuple[int, int] | None = None
+        self._arrastre: tuple[int, int] | None = None
+        video = self.pantalla.video
+        video.bind("<Double-Button-1>", self._doble_clic)
+        video.bind("<MouseWheel>", self._rueda)
+        video.bind("<ButtonPress-1>", lambda ev: setattr(self, "_arrastre", (ev.x, ev.y)))
+        video.bind("<B1-Motion>", self._arrastrar)
+        video.bind("<ButtonRelease-1>", lambda _ev: setattr(self, "_arrastre", None))
         self._armar_encima(self.pantalla.lienzo)
         self._armar_lateral(lateral)
         self.marco.bind("<Configure>", lambda _e: kit.postergar(self.marco, self._acomodar_lateral, clave="lateral"))
@@ -507,6 +555,53 @@ class Ampliada(_Acciones):
         self.cruz.itemconfigure("flecha", fill=t.CYAN)
         self._central().ptz(self.camara).parar()
 
+    # --- Zoom digital --------------------------------------------------------------------------------
+
+    def _punto(self, evento) -> tuple[float, float] | None:
+        video = self.pantalla.video
+        if self._fuente is None or video.winfo_width() < 2:
+            return None
+        return punto_en_cuadro(evento.x, evento.y, video.winfo_width(), video.winfo_height(), self._fuente,
+                               self.zoom)
+
+    def _poner_zoom(self, zoom: tuple[float, float, float]) -> None:
+        self.zoom = zoom
+        self.pantalla.video.configure(cursor="fleur" if zoom[0] > 1 else "")
+        # El «ZOOM 2,5×» alarga la chapa del nombre: puede hacer falta achicar «VOLVER A LA GRILLA».
+        kit.postergar(self.pantalla.lienzo, self._acomodar_encima, clave="encima")
+
+    def _doble_clic(self, evento) -> None:
+        if self.zoom[0] > 1:
+            self._poner_zoom(SIN_ZOOM)
+            return
+        punto = self._punto(evento)
+        if punto is not None:
+            from jarvis_cam_video import zoom_center
+
+            self._poner_zoom((ZOOM_DOBLE_CLIC, *zoom_center(ZOOM_DOBLE_CLIC, *punto)))
+
+    def _rueda(self, evento) -> None:
+        punto = self._punto(evento)
+        if punto is not None:
+            self._poner_zoom(zoom_con_rueda(self.zoom, punto, evento.delta > 0))
+
+    def _arrastrar(self, evento) -> None:
+        from jarvis_cam_video import zoom_center
+
+        factor, cx, cy = self.zoom
+        if self._arrastre is None or factor <= 1 or self._fuente is None:
+            return
+        video = self.pantalla.video
+        ancho, alto = video.winfo_width(), video.winfo_height()
+        recorte_ancho, recorte_alto = self._fuente[0] / factor, self._fuente[1] / factor
+        escala = min(ancho / recorte_ancho, alto / recorte_alto)
+        x0, y0 = self._arrastre
+        self._arrastre = (evento.x, evento.y)
+        # Un píxel de pantalla es 1/(lo visto) del recorte, y el recorte es 1/factor del cuadro.
+        cx -= (evento.x - x0) / (recorte_ancho * escala) / factor
+        cy -= (evento.y - y0) / (recorte_alto * escala) / factor
+        self.zoom = (factor, *zoom_center(factor, cx, cy))
+
     # --- Posiciones guardadas -----------------------------------------------------------------------
 
     def _texto_panel(self, padre: tk.Misc, texto: str) -> tk.Label:
@@ -625,6 +720,7 @@ class Ampliada(_Acciones):
         self._pista_clave = "sirena" if armada else None
 
     def _pintar_lente(self, lente: str) -> None:
+        self._poner_zoom(SIN_ZOOM)  # cambia el cuadro: el punto acercado ya no sería el mismo
         self._aviso(f"Lentes: {LENTES[lente].lower()}.")
 
     def _pintar_boton(self, clave: str, icono: str, activo: bool, color_activo: str, color: str) -> None:
@@ -661,8 +757,12 @@ class Ampliada(_Acciones):
     def actualizar(self) -> None:
         central = self._central()
         worker = central.video(self.camara, "main")
+        worker.zoom = self.zoom
+        self._fuente = getattr(worker, "source_size", None)
         self.pantalla.pintar(worker)
         texto, color = texto_pastilla(worker.phase.value, worker.quality, worker.retry_in_seconds)
+        if self.zoom[0] > 1:
+            texto += f"  ·  ZOOM {self.zoom[0]:.1f}×".replace(".", ",")
         _poner(self.pastilla, text=texto, fg=kit.color(color))
         estado = central.estado(self.camara)
         hablando = central.transmitiendo() == self.camara["ip"]

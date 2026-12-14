@@ -180,6 +180,10 @@ class CaptureWorker:
         self.using_fallback = False
         self.retry_at = None  # time.monotonic() del próximo reintento
         self.lens = "both"
+        # Zoom digital de Jarvis (2026-12-14): (factor, centro x, centro y), el centro como fracción del cuadro
+        # (ya separadas las lentes). Se recorta el cuadro original antes de escalar, para perder lo menos posible.
+        self.zoom = (1.0, 0.5, 0.5)
+        self.source_size = None  # (ancho, alto) del último cuadro, ya separadas las lentes
 
     # --- API para la UI -------------------------------------------------
 
@@ -284,12 +288,34 @@ class CaptureWorker:
 
     def _publish(self, frame):
         frame = split_lenses(frame, self.lens)
+        self.source_size = (frame.shape[1], frame.shape[0])
+        frame = zoom_frame(frame, *self.zoom)
         width, height = self._target_size
         if width >= 2 and height >= 2:
             frame = fit_frame(frame, width, height)
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         with self._lock:
             self._frame = _Frame(rgb, self._frame.frame_id + 1, (width, height))
+
+
+def zoom_center(factor, cx, cy):
+    """El centro más cercano a (cx, cy) con el que el recorte de un zoom ``factor`` no se sale del cuadro."""
+    if factor <= 1:
+        return 0.5, 0.5
+    half = 0.5 / factor
+    return min(max(cx, half), 1 - half), min(max(cy, half), 1 - half)
+
+
+def zoom_frame(frame, factor, cx, cy):
+    """El pedazo del cuadro que se ve con un zoom ``factor`` centrado en (cx, cy) (fracciones del cuadro)."""
+    if factor <= 1:
+        return frame
+    height, width = frame.shape[:2]
+    crop_width, crop_height = max(1, round(width / factor)), max(1, round(height / factor))
+    cx, cy = zoom_center(factor, cx, cy)
+    left = min(max(0, round(cx * width - crop_width / 2)), width - crop_width)
+    top = min(max(0, round(cy * height - crop_height / 2)), height - crop_height)
+    return frame[top:top + crop_height, left:left + crop_width]
 
 
 def fit_frame(frame, width, height):

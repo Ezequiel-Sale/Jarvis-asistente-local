@@ -55,10 +55,48 @@ class FuncionesTests(unittest.TestCase):
         self.assertEqual(lista, [("1", "Posición 1")])
 
 
+class ZoomTests(unittest.TestCase):
+    def test_recorte_del_zoom(self):
+        import numpy as np
+        from jarvis_cam_video import zoom_center, zoom_frame
+
+        cuadro = np.arange(100 * 200).reshape(100, 200)
+        self.assertIs(zoom_frame(cuadro, 1.0, 0.5, 0.5), cuadro)
+        recorte = zoom_frame(cuadro, 2.0, 0.5, 0.5)
+        self.assertEqual(recorte.shape, (50, 100))
+        self.assertEqual(recorte[0, 0], cuadro[25, 50])
+        esquina = zoom_frame(cuadro, 2.0, 0.0, 1.0)  # el centro se corre para no salirse del cuadro
+        self.assertEqual(esquina[0, 0], cuadro[50, 0])
+        self.assertEqual(zoom_center(4.0, 0.0, 1.0), (0.125, 0.875))
+
+    def test_punto_bajo_el_mouse(self):
+        # Cuadro 1600×900 en un video de 800×600: bandas de 75 px arriba y abajo.
+        self.assertEqual(u.punto_en_cuadro(400, 300, 800, 600, (1600, 900), u.SIN_ZOOM), (0.5, 0.5))
+        self.assertEqual(u.punto_en_cuadro(0, 75, 800, 600, (1600, 900), u.SIN_ZOOM), (0.0, 0.0))
+        # Con zoom 2× centrado en (0.25, 0.25), el centro del video es ese punto.
+        x, y = u.punto_en_cuadro(400, 300, 800, 600, (1600, 900), (2.0, 0.25, 0.25))
+        self.assertAlmostEqual(x, 0.25)
+        self.assertAlmostEqual(y, 0.25)
+
+    def test_rueda_deja_quieto_el_punto(self):
+        zoom = u.zoom_con_rueda(u.SIN_ZOOM, (0.5, 0.5), acercar=True)
+        self.assertEqual(zoom, (u.PASO_RUEDA, 0.5, 0.5))
+        self.assertEqual(u.zoom_con_rueda((1.2, 0.5, 0.5), (0.5, 0.5), acercar=False), u.SIN_ZOOM)
+        factor = u.ZOOM_MAXIMO
+        for _ in range(3):
+            factor = u.zoom_con_rueda((factor, 0.5, 0.5), (0.5, 0.5), acercar=True)[0]
+        self.assertEqual(factor, u.ZOOM_MAXIMO)
+        # El punto bajo el mouse queda en el mismo lugar de la pantalla: (p - c) * factor se mantiene.
+        f2, cx, cy = u.zoom_con_rueda((2.0, 0.5, 0.5), (0.6, 0.55), acercar=True)
+        self.assertAlmostEqual((0.6 - cx) * f2, (0.6 - 0.5) * 2.0)
+
+
 class _Worker:
     phase = types.SimpleNamespace(value="live")
     quality = "main"
     retry_in_seconds = None
+    zoom = (1.0, 0.5, 0.5)
+    source_size = (1600, 900)
 
     def set_target_size(self, ancho, alto):
         pass
@@ -79,7 +117,8 @@ class _Central:
 
     def video(self, camara, calidad="sub"):
         self.calidades[camara["ip"]] = calidad
-        return _Worker()
+        self.workers = getattr(self, "workers", {})
+        return self.workers.setdefault(camara["ip"], _Worker())
 
     def transmitiendo(self):
         return None
@@ -149,6 +188,23 @@ class AmpliadaTests(unittest.TestCase):
         self.root.update()
         self.assertEqual(ampliada._volver.cget("text"), u.VOLVER_LARGO)
         self.assertAlmostEqual(barra.winfo_x(), (lienzo.winfo_width() - barra.winfo_reqwidth()) // 2, delta=2)  # centrada
+
+    def test_doble_clic_acerca_y_vuelve(self):
+        ampliada = self._ampliada()
+        ampliada.actualizar()
+        video = ampliada.pantalla.video
+        evento = types.SimpleNamespace(x=video.winfo_width() // 2, y=video.winfo_height() // 2)
+        ampliada._doble_clic(evento)
+        self.assertEqual(ampliada.zoom[0], u.ZOOM_DOBLE_CLIC)
+        ampliada.actualizar()
+        self.assertEqual(self.central.workers["1"].zoom, ampliada.zoom)  # la grande recibe el zoom
+        self.assertEqual(self.central.workers["2"].zoom, u.SIN_ZOOM)  # la miniatura no
+        self.assertIn("ZOOM 2,5×", ampliada.pastilla.cget("text"))
+        ampliada._arrastre = (evento.x, evento.y)
+        ampliada._arrastrar(types.SimpleNamespace(x=evento.x - 40, y=evento.y))
+        self.assertGreater(ampliada.zoom[1], 0.5)  # arrastrar a la izquierda muestra lo de la derecha
+        ampliada._doble_clic(evento)
+        self.assertEqual(ampliada.zoom, u.SIN_ZOOM)
 
     def test_cruz_mueve_y_frena(self):
         ampliada = self._ampliada()
