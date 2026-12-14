@@ -625,6 +625,38 @@ class WidgetJuegos:
             tk.Label(self.lista, text="Ningún juego con ese nombre." if self.filtro.get().strip() else
                      "No encontré juegos.", bg=self._clave, fg=t.MUTED, font=("Segoe UI", _f(9))).pack(pady=14)
         self._dibujar_acciones()
+        self.ventana.after(80, self._ajustar_alto)
+
+    # --- Alto justo (2026-12-14, pedido del usuario) ----------------------------------------------
+    # Al estirarlo para abajo quedaba un hueco vacío debajo de la última fila cuando no había juegos para
+    # llenarlo: el alto no pasa de lo que ocupan los juegos (sin contar el mínimo de ``MINIMO``).
+
+    def _ajustable(self) -> bool:
+        """Con la lista entera a la vista: ni cargando ni con algo escrito en el buscador (se achicaría al tipear)."""
+        return (self.visible and getattr(self.app, "_games", None) is not None
+                and not self.filtro.get().strip())
+
+    def _cromo(self) -> int | None:
+        """Lo que ocupa todo menos la caja de los juegos (cabecera, buscador, panel de acciones, pie)."""
+        lienzo = self.lienzo.winfo_height()
+        return self.ventana.winfo_height() - lienzo if lienzo > 1 else None
+
+    def _alto_justo(self, cromo: int | None) -> int | None:
+        if cromo is None:
+            return None
+        return max(_px(MINIMO[1]), cromo + self.lista.winfo_reqheight())
+
+    def _ajustar_alto(self) -> None:
+        """Después de dibujar: si sobra lugar debajo de la última fila, achica el widget (el borde de arriba queda)."""
+        if not self._ajustable() or self._estirando is not None:
+            return
+        self.ventana.update_idletasks()
+        justo = self._alto_justo(self._cromo())
+        if justo is None or self.ventana.winfo_height() <= justo + 1:
+            return
+        ancho = self.ventana.winfo_width()
+        self.ventana.geometry(f"{ancho}x{justo}+{self.ventana.winfo_x()}+{self.ventana.winfo_y()}")
+        self._guardar(PREF_TAMANO, f"{ancho}x{justo}")
 
     def _cantidad_acciones(self, nombre: str) -> int:
         try:
@@ -1031,6 +1063,7 @@ class WidgetJuegos:
         v = self.ventana
         self._estirando = (evento.x_root, evento.y_root, v.winfo_width(), v.winfo_height(), v.winfo_x(),
                            v.winfo_y(), esquina)
+        self._cromo_estirar = self._cromo() if self._ajustable() else None
 
     def _estirar(self, evento) -> None:
         if self._estirando is None:
@@ -1039,6 +1072,10 @@ class WidgetJuegos:
         dx, dy = evento.x_root - x0, evento.y_root - y0
         nuevo = tamano_de(f"{ancho - dx if 'w' in esquina else ancho + dx}x"
                           f"{alto - dy if 'n' in esquina else alto + dy}")
+        # No más alto que la última fila (las columnas pueden cambiar en el mismo arrastre: se mide cada vez).
+        justo = self._alto_justo(self.__dict__.get("_cromo_estirar"))
+        if justo is not None and nuevo[1] > justo:
+            nuevo = (nuevo[0], justo)
         # Arriba o a la izquierda: el lado opuesto queda donde estaba.
         x = vx + ancho - nuevo[0] if "w" in esquina else vx
         y = vy + alto - nuevo[1] if "n" in esquina else vy

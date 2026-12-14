@@ -247,9 +247,42 @@ class WidgetTests(unittest.TestCase):
         w.WidgetJuegos.al_fondo.assert_called()
         widget.ocultar()
 
+    def test_alto_justo_a_la_ultima_fila(self):
+        """2026-12-14: estirado para abajo quedaba un hueco vacío debajo de los juegos."""
+        app = _App(self.root, [_juego(f"Juego {n}") for n in range(5)], {})  # 3 filas de tarjetas
+        widget = w.WidgetJuegos(app)
+        widget.mostrar()
+        widget.ventana.geometry(f"{w.ANCHO}x{w.ALTO}+300+100")
+        self.root.update()
+        justo = widget._alto_justo(widget._cromo())
+        self.assertGreater(justo, w.MINIMO[1])
+        # Estirar hacia abajo no pasa de la última fila.
+        evento = lambda x, y: SimpleNamespace(x_root=x, y_root=y)
+        widget._empezar_estirar(evento(600, 600))
+        widget._estirar(evento(600, 1400))
+        self.root.update()
+        widget._soltar_estirar(evento(600, 1400))
+        self.assertLessEqual(abs(widget.ventana.winfo_height() - justo), 1)
+        # Si ya estaba más alto (o al ensancharlo entran más por fila), se achica solo al dibujar.
+        widget.ventana.geometry(f"{w.ANCHO}x1300+300+100")
+        self.root.update()
+        widget._dibujar()
+        widget._ajustar_alto()
+        self.root.update()
+        self.assertLess(widget.ventana.winfo_height(), 1300)
+        self.assertEqual(widget.ventana.winfo_y(), 100)  # el borde de arriba queda
+        # Con algo escrito en el buscador no se toca (se achicaría al tipear).
+        widget.ventana.geometry(f"{w.ANCHO}x1300+300+100")
+        widget.filtro.set("Juego 1")
+        self.root.update()
+        widget._ajustar_alto()
+        self.root.update()
+        self.assertEqual(widget.ventana.winfo_height(), 1300)
+        widget.ocultar()
+
     def test_botones_para_ubicarlo(self):
         """2026-12-14: centrado arriba, en el medio o abajo del monitor, sin la barra de tareas."""
-        app = _App(self.root, [_juego("Juego")], {})
+        app = _App(self.root, [_juego(f"Juego {n}") for n in range(12)], {})  # que el alto justo no lo achique
         widget = w.WidgetJuegos(app)
         widget.mostrar()
         self.assertEqual(set(widget.botones_ubicar), {"arriba", "centro", "abajo"})
@@ -269,7 +302,7 @@ class WidgetTests(unittest.TestCase):
 
     def test_top_left_corner_keeps_the_opposite_side(self):
         """2026-11-25: en 4K la agarradera de abajo a la derecha quedaba fuera de la pantalla."""
-        app = _App(self.root, [_juego("Juego")], {})
+        app = _App(self.root, [_juego(f"Juego {n}") for n in range(12)], {})  # que el alto justo no lo achique
         widget = w.WidgetJuegos(app)
         widget.mostrar()
         self.assertEqual(set(widget.agarraderas), {"nw", "ne", "sw", "se"})
