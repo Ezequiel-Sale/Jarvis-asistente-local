@@ -582,7 +582,11 @@ El `.exe` usa siempre el `init_db.sql` empaquetado (`_MEIPASS`), no el que haya 
   - **`Central`:** maneja el video, el audio, la voz (una cámara a la vez), el PTZ, la luz, la sirena y las fotos.
   - **Sección «Cámaras»** (`jarvis_ui_camaras`):
     - grilla en vivo con el canal secundario;
-    - ampliada en HD con la cruz PTZ y las posiciones guardadas;
+    - ampliada en HD (`Ampliada`, 2026-12-14, opción A del lienzo «Vista Cámaras: 3 diseños nuevos»):
+      - **Sobre el video:** el nombre y el estado; «VOLVER A LA GRILLA» (queda en «▦» si no entra al lado del nombre); una barra de botones con íconos de `jarvis_iconos` (escuchar, hablar, luz, foto, lentes y, aparte, la sirena de dos clics), centrada, con un cartelito al pasar el mouse. La cruz redonda para mover (`tk.Canvas`, `direccion_cruz`: mueve mientras se mantiene apretada, frena en el centro) va en la columna derecha, sobre las posiciones: sobre el video tapaba la imagen (pedido del usuario), y la columna derecha baja de 260 a 210 px con la sección de menos de 900 px: con la ventana angosta se pisaban.
+      - **Debajo:** las detecciones de Frigate de la última hora de esa cámara, como marcas de color por tipo (persona, auto, animal), leídas cada 60 s. Un clic abre Grabaciones en modo detecciones con esa cámara y hoy (`VistaCamaras.ver_detecciones`).
+      - **A la derecha:** las otras cámaras en miniatura, con su canal secundario en vivo (un clic la amplía; por eso ampliar ya no corta el video de las demás), y las posiciones guardadas, con «+ GUARDAR ACTUAL» (`Central.guardar_preset`, nombre «Posición N» con el primer N libre).
+      - **La grilla:** sigue con `Tarjeta`, solo en SD.
     - grabaciones de la SD en un reproductor en streaming (`jarvis_cam_reproductor`): al elegir una se baja **a memoria** por DVRIP, `LectorXm` separa el XM a medida que llega, el video se decodifica cuadro a cuadro con PyAV y el audio A-law sale a 48 kHz; pausa, barra para saltar (hasta lo ya bajado) y nada se escribe en disco salvo con «DESCARGAR» (MP4 en Vídeos\Jarvis\Cámaras). La SD manda la grabación más o menos en tiempo real: el primer cuadro tarda unos 5 s;
     - el video corre solo con la sección a la vista y la ventana visible.
   - **Herramientas:** `show_cameras`, `camera_light` (LOW desde 2026-12-05, para rutinas automáticas), `camera_siren` (HIGH, con confirmación) y `camera_snapshot`. Se ofrecen al modelo solo con el tema «camaras» de `jarvis_temas`.

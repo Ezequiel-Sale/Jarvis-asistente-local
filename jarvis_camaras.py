@@ -371,6 +371,13 @@ class Central:
 
         jarvis_cam_ptz.PtzPresetClient(camara).goto(token)
 
+    def guardar_preset(self, camara: dict, nombre: str) -> list[tuple[str, str]]:
+        """Guarda donde mira ahora la cámara como ``nombre`` y devuelve la lista nueva."""
+        import jarvis_cam_ptz
+
+        jarvis_cam_ptz.PtzPresetClient(camara).save(nombre)
+        return self.presets(camara)
+
     # Luz blanca
     def luz(self, camara: dict, prender: bool | None = None) -> bool:
         """Prende o apaga la luz (al apagar vuelve al modo que tenía). Bloquea: llamar desde un hilo."""

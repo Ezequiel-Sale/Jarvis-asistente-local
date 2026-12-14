@@ -2,7 +2,8 @@
 
 Dos vistas:
 - **En vivo:** una tarjeta por cámara (video del canal secundario) con escuchar, hablar, luz, sirena,
-  lentes, foto y ampliar. Ampliada: una sola cámara en HD con el control PTZ y las posiciones guardadas.
+  lentes, foto y ampliar. Ampliada (``Ampliada``, 2026-12-14): una cámara en HD con los botones como íconos
+  sobre el video, las detecciones de Frigate de la última hora debajo y, a la derecha, las otras cámaras en chico, una cruz redonda para moverla y las posiciones guardadas.
 - **Grabaciones:** las de la tarjeta SD de cada cámara por día, en un reproductor en streaming
   (``jarvis_cam_reproductor``): se bajan a memoria y se ven mientras llegan; «DESCARGAR» las guarda en
   Vídeos\\Jarvis\\Cámaras.
@@ -49,123 +50,95 @@ def describir_grabacion(grabacion) -> str:
             f"    {grabacion.kind.upper():<10}  {mb:5.1f} MB")
 
 
-class Tarjeta:
-    """Una cámara en la grilla (o ampliada)."""
+COLOR_ANIMAL = "#F5A524"  # perros y gatos en la barra de detecciones (ningún tema tiene un naranja)
+VENTANA_DETECCIONES = 3600  # la barra de la vista ampliada muestra la última hora
+REFRESCO_DETECCIONES = 60  # segundos entre lecturas de Frigate
+BOTONES_AMPLIADA = (  # (clave, ícono de jarvis_iconos)
+    ("escuchar", "auriculares"), ("hablar", "mic"), ("luz", "luz"), ("foto", "foto"), ("lentes", "lentes"),
+    ("sirena", "sirena"),
+)
 
-    def __init__(self, vista: "VistaCamaras", padre: tk.Misc, camara: dict, ampliada: bool) -> None:
-        self.vista = vista
-        self.camara = camara
-        self.ampliada = ampliada
-        app = vista.app
+
+VOLVER_LARGO, VOLVER_CORTO = "▦  VOLVER A LA GRILLA", "▦"
+
+
+def direccion_cruz(dx: float, dy: float) -> str:
+    """Hacia dónde apunta un clic en la cruz redonda, con (dx, dy) medidos desde su centro (y hacia abajo)."""
+    if abs(dx) > abs(dy):
+        return "derecha" if dx > 0 else "izquierda"
+    return "abajo" if dy > 0 else "arriba"
+
+
+def marcas_detecciones(eventos: list[dict], desde: float, hasta: float) -> list[tuple[float, float, str | None]]:
+    """(inicio, fin, etiqueta) de cada detección, con inicio y fin como fracción de la barra (0 a 1)."""
+    import jarvis_frigate
+
+    total = max(1.0, hasta - desde)
+    marcas = []
+    for evento in eventos:
+        inicio = evento.get("start_time") or desde
+        fin = evento.get("end_time") or hasta  # sigue pasando
+        a = min(1.0, max(0.0, (inicio - desde) / total))
+        b = min(1.0, max(a, (fin - desde) / total))
+        marcas.append((a, b, jarvis_frigate.etiqueta(evento)))
+    return marcas
+
+
+def color_deteccion(que: str | None) -> str:
+    if que == "persona":
+        return t.VIOLET
+    if que == "auto":
+        return t.CYAN
+    return COLOR_ANIMAL
+
+
+def nombre_posicion_nueva(nombres: list[str]) -> str:
+    """«Posición N» con el primer N libre."""
+    n = 1
+    while f"Posición {n}" in nombres:
+        n += 1
+    return f"Posición {n}"
+
+
+class _Pantalla:
+    """Un video: el marco que da el lugar y la etiqueta que muestra el último cuadro."""
+
+    def __init__(self, padre: tk.Misc, *, alto: int | None = None, cursor: str = "hand2") -> None:
+        self.lienzo = tk.Frame(padre, bg=t.BG, **({"height": alto} if alto else {}))
+        self.lienzo.pack_propagate(False)
+        self.video = tk.Label(self.lienzo, bg=t.BG, fg=t.MUTED, text="", font=("Segoe UI", 10), cursor=cursor)
+        self.video.place(x=0, y=0, relwidth=1, relheight=1)
         self._ultimo = -1
         self._foto = None
+
+    def pintar(self, worker) -> None:
+        from PIL import Image, ImageTk
+
+        ancho, alto = self.lienzo.winfo_width(), self.lienzo.winfo_height()
+        if ancho > 2 and alto > 2:
+            worker.set_target_size(ancho, alto)
+        imagen, numero = worker.latest_frame()
+        if imagen is not None and numero != self._ultimo:
+            self._ultimo = numero
+            self._foto = ImageTk.PhotoImage(Image.fromarray(imagen), master=self.video)
+            self.video.configure(image=self._foto, text="")
+
+    def olvidar(self) -> None:
+        self._ultimo = -1
+
+
+class _Acciones:
+    """Lo que hacen los botones de una cámara, en la grilla y ampliada."""
+
+    marco: tk.Frame
+
+    def __init__(self, vista: "VistaCamaras", camara: dict) -> None:
+        self.vista = vista
+        self.camara = camara
         self._sirena_armada = False
-
-        self.marco = tk.Frame(padre, bg=t.PANEL, highlightthickness=1, highlightbackground=t.BORDER)
-        cabecera = tk.Frame(self.marco, bg=t.PANEL, padx=12, pady=8)
-        cabecera.pack(fill="x")
-        tk.Label(cabecera, text=camara["nombre"], bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 11, "bold")).pack(
-            side="left")
-        self.pastilla = tk.Label(cabecera, text="●  CONECTANDO…", bg=t.PANEL, fg=t.MUTED,
-                                 font=("Consolas", 8, "bold"))
-        self.pastilla.pack(side="left", padx=(12, 0))
-        app._ui_button(cabecera, "⤡  VOLVER A LA GRILLA" if ampliada else "⤢  AMPLIAR",
-                       lambda: vista.ampliar(None if ampliada else camara)).pack(side="right")
-
-        cuerpo = tk.Frame(self.marco, bg=t.PANEL)
-        cuerpo.pack(fill="both", expand=True)
-        self.lienzo = tk.Frame(cuerpo, bg=t.BG)
-        self.lienzo.pack(side="left", fill="both", expand=True)
-        self.lienzo.pack_propagate(False)
-        self.video = tk.Label(self.lienzo, bg=t.BG, fg=t.MUTED, text="", font=("Segoe UI", 10),
-                              cursor="hand2")
-        self.video.place(x=0, y=0, relwidth=1, relheight=1)
-        self.video.bind("<Double-Button-1>", lambda _e: vista.ampliar(None if ampliada else camara))
-        if ampliada:
-            self._panel_ptz(cuerpo)
-
-        self.estado = tk.Label(self.marco, text="", bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 9), anchor="w",
-                               padx=12)
-        self.estado.pack(fill="x", pady=(6, 0))
-        botones = tk.Frame(self.marco, bg=t.PANEL, padx=10, pady=8)
-        botones.pack(fill="x")
-        self.b_escuchar = app._ui_button(botones, "🔊  ESCUCHAR", self._escuchar)
-        self.b_hablar = app._ui_button(botones, "🎙  HABLAR", self._hablar)
-        self.b_luz = app._ui_button(botones, "💡  LUZ", self._luz)
-        self.b_sirena = app._ui_button(botones, "🚨  SIRENA", self._sirena, fg=t.ERROR)
-        self.b_lentes = app._ui_button(botones, "◫  " + LENTES[self._central().estado(camara).lente], self._lentes,
-                                       fg=t.MUTED)
-        self.b_foto = app._ui_button(botones, "📷  FOTO", self._foto_ahora, fg=t.MUTED)
-        for i, boton in enumerate((self.b_escuchar, self.b_hablar, self.b_luz, self.b_sirena, self.b_lentes,
-                                   self.b_foto)):
-            botones.grid_columnconfigure(i, weight=1, uniform="b")
-            boton.grid(row=0, column=i, sticky="ew", padx=3)
 
     def _central(self):
         return self.vista.app._camaras()
-
-    # --- PTZ (solo ampliada) ---------------------------------------------------------------------
-
-    def _panel_ptz(self, padre: tk.Misc) -> None:
-        app = self.vista.app
-        # Ancho fijo: con ``kit.nota`` (que se ajusta al ancho de su padre) el panel se encogía y los textos
-        # quedaban de una sílaba por renglón (2026-12-03).
-        e = kit.escala(padre)
-        self._ancho_panel = round(220 * e)
-        panel = tk.Frame(padre, bg=t.PANEL, padx=14, pady=10, width=self._ancho_panel)
-        panel.pack(side="right", fill="y")
-        panel.pack_propagate(False)
-        kit.titulo_seccion(panel, "MOVER LA CÁMARA").pack(anchor="w")
-        cruz = tk.Frame(panel, bg=t.PANEL)
-        cruz.pack(pady=(8, 12))
-        for direccion, texto, fila, col in (("arriba", "▲", 0, 1), ("izquierda", "◀", 1, 0),
-                                            ("derecha", "▶", 1, 2), ("abajo", "▼", 2, 1)):
-            boton = tk.Button(cruz, text=texto, width=4, bg=t.PANEL_LIGHT, fg=t.CYAN, relief="flat",
-                              activebackground=t.HOVER, font=("Segoe UI", 14, "bold"), cursor="hand2")
-            boton.grid(row=fila, column=col, padx=3, pady=3)
-            boton.bind("<ButtonPress-1>", lambda _e, d=direccion: self._central().ptz(self.camara).mover(d))
-            boton.bind("<ButtonRelease-1>", lambda _e: self._central().ptz(self.camara).parar())
-        tk.Label(cruz, text="■", bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 12)).grid(row=1, column=1)
-        self._texto_panel(panel, "Mantené apretada una flecha.").pack(anchor="w")
-        kit.titulo_seccion(panel, "POSICIONES GUARDADAS").pack(anchor="w", pady=(14, 4))
-        self.presets = tk.Frame(panel, bg=t.PANEL)
-        self.presets.pack(fill="x")
-        app._ui_button(panel, "↻  ACTUALIZAR", self._cargar_presets, fg=t.MUTED).pack(anchor="w", pady=(6, 0))
-        self._cargar_presets()
-
-    def _texto_panel(self, padre: tk.Misc, texto: str) -> tk.Label:
-        return tk.Label(padre, text=texto, bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 9), anchor="w", justify="left",
-                        wraplength=self._ancho_panel - 30)
-
-    def _cargar_presets(self) -> None:
-        def trabajo():
-            try:
-                return self._central().presets(self.camara)
-            except Exception as exc:
-                logging.info("%s: no se pudieron leer las posiciones: %s", self.camara["nombre"], exc)
-                return exc
-
-        self.vista.en_hilo(trabajo, self._mostrar_presets)
-
-    def _mostrar_presets(self, lista) -> None:
-        if not self.presets.winfo_exists():
-            return
-        for hijo in self.presets.winfo_children():
-            hijo.destroy()
-        if isinstance(lista, Exception) or not lista:
-            texto = "No se pudieron leer." if isinstance(lista, Exception) else "La cámara no tiene posiciones."
-            self._texto_panel(self.presets, texto).pack(anchor="w")
-            return
-        for token, nombre in lista:
-            self.vista.app._ui_button(self.presets, f"⌖  {nombre}", lambda tk_=token, n=nombre: self._ir(tk_, n)).pack(
-                fill="x", pady=2)
-
-    def _ir(self, token: str, nombre: str) -> None:
-        self.vista.en_hilo(lambda: self._central().ir_a_preset(self.camara, token),
-                           lambda r: self._aviso(f"Yendo a «{nombre}»." if not isinstance(r, Exception)
-                                                 else f"No se pudo ir a «{nombre}»."))
-
-    # --- Botones ----------------------------------------------------------------------------------
 
     def _aviso(self, texto: str) -> None:
         self._central().estado(self.camara).aviso = texto
@@ -185,7 +158,7 @@ class Tarjeta:
     def _sirena(self) -> None:
         if not self._sirena_armada:  # dos clics: la sirena se escucha en toda la cuadra
             self._sirena_armada = True
-            self.b_sirena.configure(text="🚨  ¿SEGURO? CLIC")
+            self._pintar_sirena(True)
             self.marco.after(3000, self._desarmar_sirena)
             return
         self._desarmar_sirena()
@@ -193,12 +166,17 @@ class Tarjeta:
 
     def _desarmar_sirena(self) -> None:
         self._sirena_armada = False
-        if self.b_sirena.winfo_exists():
-            self.b_sirena.configure(text="🚨  SIRENA")
+        if self.marco.winfo_exists():
+            self._pintar_sirena(False)
+
+    def _pintar_sirena(self, armada: bool) -> None:
+        pass
 
     def _lentes(self) -> None:
-        lente = self._central().cambiar_lente(self.camara)
-        self.b_lentes.configure(text="◫  " + LENTES[lente])
+        self._pintar_lente(self._central().cambiar_lente(self.camara))
+
+    def _pintar_lente(self, lente: str) -> None:
+        pass
 
     def _foto_ahora(self) -> None:
         def hecho(r):
@@ -208,21 +186,64 @@ class Tarjeta:
                 self._aviso(f"Foto guardada en Imágenes\\Jarvis\\Cámaras ({r.name}).")
         self.vista.en_hilo(lambda: self._central().foto(self.camara), hecho)
 
-    # --- Cada cuadro --------------------------------------------------------------------------------
+    @staticmethod
+    def _texto_estado(estado) -> str:
+        partes = [p for p in (estado.voz, estado.audio if estado.escuchando or "no" in estado.audio.lower() else "",
+                              estado.ptz, estado.aviso) if p]
+        return "   ·   ".join(partes)
+
+
+class Tarjeta(_Acciones):
+    """Una cámara en la grilla (canal secundario)."""
+
+    def __init__(self, vista: "VistaCamaras", padre: tk.Misc, camara: dict) -> None:
+        super().__init__(vista, camara)
+        app = vista.app
+
+        self.marco = tk.Frame(padre, bg=t.PANEL, highlightthickness=1, highlightbackground=t.BORDER)
+        cabecera = tk.Frame(self.marco, bg=t.PANEL, padx=12, pady=8)
+        cabecera.pack(fill="x")
+        tk.Label(cabecera, text=camara["nombre"], bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 11, "bold")).pack(
+            side="left")
+        self.pastilla = tk.Label(cabecera, text="●  CONECTANDO…", bg=t.PANEL, fg=t.MUTED,
+                                 font=("Consolas", 8, "bold"))
+        self.pastilla.pack(side="left", padx=(12, 0))
+        app._ui_button(cabecera, "⤢  AMPLIAR", lambda: vista.ampliar(camara)).pack(side="right")
+
+        self.pantalla = _Pantalla(self.marco)
+        self.pantalla.lienzo.pack(fill="both", expand=True)
+        self.pantalla.video.bind("<Double-Button-1>", lambda _e: vista.ampliar(camara))
+
+        self.estado = tk.Label(self.marco, text="", bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 9), anchor="w",
+                               padx=12)
+        self.estado.pack(fill="x", pady=(6, 0))
+        botones = tk.Frame(self.marco, bg=t.PANEL, padx=10, pady=8)
+        botones.pack(fill="x")
+        self.b_escuchar = app._ui_button(botones, "🔊  ESCUCHAR", self._escuchar)
+        self.b_hablar = app._ui_button(botones, "🎙  HABLAR", self._hablar)
+        self.b_luz = app._ui_button(botones, "💡  LUZ", self._luz)
+        self.b_sirena = app._ui_button(botones, "🚨  SIRENA", self._sirena, fg=t.ERROR)
+        self.b_lentes = app._ui_button(botones, "◫  " + LENTES[self._central().estado(camara).lente], self._lentes,
+                                       fg=t.MUTED)
+        self.b_foto = app._ui_button(botones, "📷  FOTO", self._foto_ahora, fg=t.MUTED)
+        for i, boton in enumerate((self.b_escuchar, self.b_hablar, self.b_luz, self.b_sirena, self.b_lentes,
+                                   self.b_foto)):
+            botones.grid_columnconfigure(i, weight=1, uniform="b")
+            boton.grid(row=0, column=i, sticky="ew", padx=3)
+
+    def _pintar_sirena(self, armada: bool) -> None:
+        self.b_sirena.configure(text="🚨  ¿SEGURO? CLIC" if armada else "🚨  SIRENA")
+
+    def _pintar_lente(self, lente: str) -> None:
+        self.b_lentes.configure(text="◫  " + LENTES[lente])
+
+    def olvidar_cuadro(self) -> None:
+        self.pantalla.olvidar()
 
     def actualizar(self) -> None:
-        from PIL import Image, ImageTk
-
         central = self._central()
-        worker = central.video(self.camara, "main" if self.ampliada else "sub")
-        ancho, alto = self.lienzo.winfo_width(), self.lienzo.winfo_height()
-        if ancho > 2 and alto > 2:
-            worker.set_target_size(ancho, alto)
-        imagen, numero = worker.latest_frame()
-        if imagen is not None and numero != self._ultimo:
-            self._ultimo = numero
-            self._foto = ImageTk.PhotoImage(Image.fromarray(imagen), master=self.video)
-            self.video.configure(image=self._foto, text="")
+        worker = central.video(self.camara, "sub")
+        self.pantalla.pintar(worker)
         texto, color = texto_pastilla(worker.phase.value, worker.quality, worker.retry_in_seconds)
         _poner(self.pastilla, text=texto, fg=kit.color(color))
         estado = central.estado(self.camara)
@@ -232,9 +253,433 @@ class Tarjeta:
         _poner(self.b_hablar, text="■  CORTAR" if hablando_aca else "🎙  HABLAR",
                fg=t.ERROR if hablando_aca else t.CYAN)
         _poner(self.b_luz, text="💡  LUZ: SÍ" if estado.luz else "💡  LUZ", fg=t.VIOLET if estado.luz else t.CYAN)
-        partes = [p for p in (estado.voz, estado.audio if estado.escuchando or "no" in estado.audio.lower() else "",
-                              estado.ptz, estado.aviso) if p]
-        _poner(self.estado, text="   ·   ".join(partes))
+        _poner(self.estado, text=self._texto_estado(estado))
+
+
+class Miniatura:
+    """Otra cámara en la columna de la vista ampliada: su video en chico (canal secundario); un clic la amplía."""
+
+    def __init__(self, vista: "VistaCamaras", padre: tk.Misc, camara: dict, alto: int) -> None:
+        self.vista = vista
+        self.camara = camara
+        self.marco = tk.Frame(padre, bg=t.PANEL, padx=8, pady=8, highlightthickness=1,
+                              highlightbackground=t.BORDER, cursor="hand2")
+        self.pantalla = _Pantalla(self.marco, alto=alto)
+        self.pantalla.lienzo.pack(fill="x")
+        pie = tk.Frame(self.marco, bg=t.PANEL)
+        pie.pack(fill="x", pady=(6, 0))
+        nombre = tk.Label(pie, text=camara["nombre"].upper(), bg=t.PANEL, fg=t.TEXT, font=("Consolas", 9, "bold"),
+                          anchor="w")
+        nombre.pack(side="left")
+        self.pastilla = tk.Label(pie, text="●  CONECTANDO…", bg=t.PANEL, fg=t.MUTED, font=("Consolas", 8, "bold"))
+        self.pastilla.pack(side="right")
+        for widget in (self.marco, self.pantalla.lienzo, self.pantalla.video, pie, nombre, self.pastilla):
+            widget.bind("<Button-1>", lambda _e: vista.ampliar(camara))
+
+    def olvidar_cuadro(self) -> None:
+        self.pantalla.olvidar()
+
+    def actualizar(self) -> None:
+        worker = self.vista.app._camaras().video(self.camara, "sub")
+        self.pantalla.pintar(worker)
+        texto, color = texto_pastilla(worker.phase.value, worker.quality, worker.retry_in_seconds)
+        _poner(self.pastilla, text=texto.split(" · ")[0], fg=kit.color(color))
+
+
+class Ampliada(_Acciones):
+    """Una cámara grande (2026-12-14, opción A del lienzo «Vista Cámaras: 3 diseños nuevos»): el video en HD con
+    la barra de botones encima, las detecciones de Frigate de la última hora debajo y, a la derecha, las otras
+    cámaras en chico, la cruz para moverla y las posiciones guardadas. La cruz iba sobre el video, abajo a la
+    derecha, y tapaba parte de la imagen: el usuario la pidió en la columna, en el hueco libre."""
+
+    def __init__(self, vista: "VistaCamaras", padre: tk.Misc, camara: dict) -> None:
+        super().__init__(vista, camara)
+        self._e = kit.escala(padre)
+        self._botones: dict[str, tk.Button] = {}
+        self._pista_clave: str | None = None
+        self._pista_visible = False
+        self._detecciones = None  # None: sin leer; Exception; o (desde, hasta, eventos)
+        self._det_version = 0
+        self._det_cuando = 0.0
+        self._det_leyendo = False
+        self._barra_clave = None
+        self._cruz_tema = None
+        self.miniaturas: list[Miniatura] = []
+
+        self.marco = tk.Frame(padre, bg=t.BG)
+        self._ancho_lateral = round(260 * self._e)
+        lateral = tk.Frame(self.marco, bg=t.BG, width=self._ancho_lateral)
+        lateral.pack(side="right", fill="y", padx=(16, 0))
+        lateral.pack_propagate(False)
+        principal = tk.Frame(self.marco, bg=t.BG)
+        principal.pack(side="left", fill="both", expand=True)
+
+        # Primero lo de abajo, para que el video se quede con lo que sobra.
+        self._armar_detecciones(principal)
+        self.estado = tk.Label(principal, text="", bg=t.BG, fg=t.MUTED, font=("Segoe UI", 9), anchor="w")
+        self.estado.pack(side="bottom", fill="x", pady=(8, 0))
+        self.pantalla = _Pantalla(principal, cursor="")
+        self.pantalla.lienzo.configure(highlightthickness=1, highlightbackground=t.BORDER)
+        self.pantalla.lienzo.pack(side="top", fill="both", expand=True)
+        self.pantalla.video.bind("<Double-Button-1>", lambda _e: vista.ampliar(None))
+        self._armar_encima(self.pantalla.lienzo)
+        self._armar_lateral(lateral)
+        self.marco.bind("<Configure>", lambda _e: kit.postergar(self.marco, self._acomodar_lateral, clave="lateral"))
+
+    # --- Armado ------------------------------------------------------------------------------------
+
+    def _armar_encima(self, lienzo: tk.Frame) -> None:
+        """Lo que va sobre el video: nombre, volver, botones y el cartelito de cada botón."""
+        app = self.vista.app
+        e = self._e
+        margen = round(14 * e)
+        chapa = tk.Frame(lienzo, bg=t.PANEL, padx=10, pady=6)
+        chapa.place(x=margen, y=margen)
+        tk.Label(chapa, text=self.camara["nombre"].upper(), bg=t.PANEL, fg=t.TEXT,
+                 font=("Consolas", 10, "bold")).pack(side="left")
+        self.pastilla = tk.Label(chapa, text="●  CONECTANDO…", bg=t.PANEL, fg=t.MUTED, font=("Consolas", 8, "bold"))
+        self.pastilla.pack(side="left", padx=(10, 0))
+        self._chapa = chapa
+        self._volver = app._ui_button(lienzo, VOLVER_LARGO, lambda: self.vista.ampliar(None))
+        self._volver.place(relx=1, x=-margen, y=margen, anchor="ne")
+        self._volver_largo = 0  # ancho con el texto entero (se mide al acomodar)
+
+        self._barra = tk.Frame(lienzo, bg=t.PANEL, padx=6, pady=6, highlightthickness=1,
+                               highlightbackground=t.BORDER_STRONG)
+        self._barra.place(relx=0.5, rely=1, y=-round(16 * e), anchor="s")
+        self._pista_x = None
+        self._tam_icono = getattr(app, "_tam_icono", lambda base: base)(20)
+        lado = round(40 * e)
+        comandos = {"escuchar": self._escuchar, "hablar": self._hablar, "luz": self._luz,
+                    "foto": self._foto_ahora, "lentes": self._lentes, "sirena": self._sirena}
+        for clave, icono in BOTONES_AMPLIADA:
+            if clave == "sirena":  # aparte: es la única que molesta a los vecinos
+                tk.Frame(self._barra, bg=t.BORDER_STRONG, width=1).pack(side="left", fill="y", padx=6)
+            # Con imagen desde el principio: sin ella, ``width`` se mide en letras y la barra «medía» 1.700 px.
+            foto = app._iconos().foto(icono, t.ERROR if clave == "sirena" else t.CYAN, self._tam_icono)
+            boton = tk.Button(self._barra, command=comandos[clave], relief="flat", bd=0, bg=t.PANEL_LIGHT,
+                              activebackground=t.HOVER, cursor="hand2", image=foto, width=lado, height=lado)
+            boton.pack(side="left", padx=2)
+            boton.bind("<Enter>", lambda _e, c=clave: setattr(self, "_pista_clave", c))
+            boton.bind("<Leave>", lambda _e: setattr(self, "_pista_clave", None))
+            self._botones[clave] = boton
+        self.pista = tk.Label(lienzo, text="", bg=t.PANEL, fg=t.TEXT, font=("Consolas", 8, "bold"), padx=8, pady=3)
+        lienzo.bind("<Configure>", lambda _e: kit.postergar(lienzo, self._acomodar_encima, clave="encima"), add="+")
+
+    def _acomodar_encima(self) -> None:
+        """La barra, centrada sobre el video; «VOLVER A LA GRILLA» queda en «▦» cuando no entra al lado del nombre
+        (2026-12-14: con la ventana angosta tapaba el estado del video)."""
+        lienzo = self.pantalla.lienzo
+        if not lienzo.winfo_exists():
+            return
+        ancho = lienzo.winfo_width()
+        if ancho < 50:
+            return
+        m = round(16 * self._e)
+        x_barra = max(0, (ancho - self._barra.winfo_reqwidth()) // 2)
+        self._barra.place_configure(relx=0, x=x_barra, rely=1, y=-m, anchor="sw")
+        self._pista_x = x_barra
+        if self._pista_visible:
+            self.pista.place_forget()
+            self._pista_visible = False
+
+        if self._volver.cget("text") == VOLVER_LARGO:
+            self._volver_largo = self._volver.winfo_reqwidth()
+        entra = self._chapa.winfo_reqwidth() + self._volver_largo + 3 * round(14 * self._e) <= ancho
+        _poner(self._volver, text=VOLVER_LARGO if entra else VOLVER_CORTO)
+
+    def _acomodar_lateral(self) -> None:
+        """La columna derecha se angosta con la ventana chica, para dejarle más lugar al video."""
+        if not self.marco.winfo_exists():
+            return
+        ancho = round((260 if self.marco.winfo_width() >= 900 * self._e else 210) * self._e)
+        if ancho == self._ancho_lateral:
+            return
+        self._ancho_lateral = ancho
+        self._lateral.configure(width=ancho)
+        for miniatura in self.miniaturas:
+            miniatura.pantalla.lienzo.configure(height=self._alto_miniatura())
+        for hijo in self.presets.winfo_children():
+            if isinstance(hijo, tk.Label):
+                hijo.configure(wraplength=ancho - 40)
+
+    def _alto_miniatura(self) -> int:
+        return round((self._ancho_lateral - 18) * 9 / 16 * 0.85)
+
+    def _armar_lateral(self, lateral: tk.Frame) -> None:
+        app = self.vista.app
+        self._lateral = lateral
+        # Abajo, las posiciones y encima la cruz; arriba, las otras cámaras con el lugar que quede. (La guía de voz
+        # ya está en la cabecera de la sección.)
+        posiciones = kit.tarjeta(lateral, padx=12, pady=12)
+        posiciones.pack(side="bottom", fill="x", pady=(14, 0))
+        lado_cruz = round(128 * self._e)
+        self.cruz = tk.Canvas(lateral, width=lado_cruz, height=lado_cruz, bg=t.BG, highlightthickness=0, bd=0,
+                              cursor="hand2")
+        self.cruz.pack(side="bottom", pady=(8, 0))
+        self.cruz.bind("<ButtonPress-1>", self._apretar_cruz)
+        self.cruz.bind("<ButtonRelease-1>", self._soltar_cruz)
+        self._dibujar_cruz()
+        kit.titulo_seccion(lateral, "MOVER LA CÁMARA", fondo="BG").pack(side="bottom", anchor="w", pady=(14, 0))
+        kit.titulo_seccion(posiciones, "POSICIONES GUARDADAS").pack(anchor="w")
+        self.presets = tk.Frame(posiciones, bg=t.PANEL)
+        self.presets.pack(fill="x", pady=(8, 0))
+        fila = tk.Frame(posiciones, bg=t.PANEL)
+        fila.pack(fill="x", pady=(8, 0))
+        app._ui_button(fila, "+  GUARDAR ACTUAL", self._guardar_posicion).pack(side="left", fill="x", expand=True)
+        app._ui_button(fila, "↻", self._cargar_presets, fg=t.MUTED).pack(side="left", padx=(6, 0))
+
+        otras = [c for c in self._central().camaras if c["ip"] != self.camara["ip"]]
+        if otras:
+            kit.titulo_seccion(lateral, "OTRAS CÁMARAS", fondo="BG").pack(side="top", anchor="w")
+            alto = self._alto_miniatura()
+            for camara in otras:
+                miniatura = Miniatura(self.vista, lateral, camara, alto)
+                miniatura.marco.pack(side="top", fill="x", pady=(8, 0))
+                self.miniaturas.append(miniatura)
+        self._cargar_presets()
+
+    def _armar_detecciones(self, padre: tk.Frame) -> None:
+        caja = kit.tarjeta(padre, padx=16, pady=12)
+        caja.configure(cursor="hand2")
+        caja.pack(side="bottom", fill="x", pady=(10, 0))
+        arriba = tk.Frame(caja, bg=t.PANEL)
+        arriba.pack(fill="x")
+        titulo = kit.titulo_seccion(arriba, "DETECCIONES · ÚLTIMA HORA")
+        titulo.pack(side="left")
+        self.rango = tk.Label(arriba, text="", bg=t.PANEL, fg=t.MUTED, font=("Consolas", 8, "bold"))
+        self.rango.pack(side="right")
+        self.barra_det = tk.Canvas(caja, height=round(26 * self._e), bg=t.PANEL_LIGHT, highlightthickness=0, bd=0,
+                                   cursor="hand2")
+        self.barra_det.pack(fill="x", pady=(8, 6))
+        leyenda = tk.Frame(caja, bg=t.PANEL)
+        leyenda.pack(fill="x")
+        clic = [caja, arriba, titulo, self.rango, self.barra_det, leyenda]
+        for texto, color in (("Persona", t.VIOLET), ("Auto", t.CYAN), ("Animal", COLOR_ANIMAL)):
+            punto = tk.Label(leyenda, text="●", bg=t.PANEL, fg=color, font=("Segoe UI", 9))
+            punto.pack(side="left")
+            nombre = tk.Label(leyenda, text=texto, bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 9))
+            nombre.pack(side="left", padx=(2, 14))
+            clic += [punto, nombre]
+        self.det_estado = tk.Label(leyenda, text="Clic para ver los clips", bg=t.PANEL, fg=t.MUTED,
+                                   font=("Segoe UI", 9))
+        self.det_estado.pack(side="right")
+        clic.append(self.det_estado)
+        for widget in clic:
+            widget.bind("<Button-1>", lambda _e: self.vista.ver_detecciones(self.camara))
+
+    # --- Cruz para mover la cámara ------------------------------------------------------------------
+
+    def _dibujar_cruz(self) -> None:
+        c = self.cruz
+        lado = int(c.cget("width"))
+        c.delete("all")
+        self._cruz_tema = t.PANEL
+        c.create_oval(2, 2, lado - 2, lado - 2, fill=t.PANEL, outline=t.BORDER_STRONG)
+        centro = lado / 2
+        r = lado * 0.13
+        c.create_oval(centro - r, centro - r, centro + r, centro + r, fill=t.PANEL_LIGHT, outline=t.BORDER_STRONG)
+        s = lado * 0.045
+        c.create_rectangle(centro - s, centro - s, centro + s, centro + s, fill=t.MUTED, outline="")
+        distancia, tam = lado * 0.33, lado * 0.075
+        for direccion, dx, dy in (("arriba", 0, -1), ("abajo", 0, 1), ("izquierda", -1, 0), ("derecha", 1, 0)):
+            x, y = centro + dx * distancia, centro + dy * distancia
+            base_x, base_y = x - dx * tam * 0.7, y - dy * tam * 0.7
+            c.create_polygon(x + dx * tam, y + dy * tam, base_x - dy * tam, base_y + dx * tam,
+                             base_x + dy * tam, base_y - dx * tam, fill=t.CYAN, outline="",
+                             tags=("flecha", f"flecha_{direccion}"))
+
+    def _apretar_cruz(self, evento) -> None:
+        lado = int(self.cruz.cget("width"))
+        dx, dy = evento.x - lado / 2, evento.y - lado / 2
+        distancia = (dx * dx + dy * dy) ** 0.5
+        ptz = self._central().ptz(self.camara)
+        if distancia > lado / 2:
+            return
+        if distancia < lado * 0.15:  # el centro: frenar
+            ptz.parar()
+            return
+        direccion = direccion_cruz(dx, dy)
+        self.cruz.itemconfigure(f"flecha_{direccion}", fill=t.ORB_BRIGHT)
+        ptz.mover(direccion)
+
+    def _soltar_cruz(self, _evento=None) -> None:
+        self.cruz.itemconfigure("flecha", fill=t.CYAN)
+        self._central().ptz(self.camara).parar()
+
+    # --- Posiciones guardadas -----------------------------------------------------------------------
+
+    def _texto_panel(self, padre: tk.Misc, texto: str) -> tk.Label:
+        return tk.Label(padre, text=texto, bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 9), anchor="w", justify="left",
+                        wraplength=self._ancho_lateral - 40)
+
+    def _cargar_presets(self) -> None:
+        def trabajo():
+            try:
+                return self._central().presets(self.camara)
+            except Exception as exc:
+                logging.info("%s: no se pudieron leer las posiciones: %s", self.camara["nombre"], exc)
+                return exc
+
+        self.vista.en_hilo(trabajo, self._mostrar_presets)
+
+    def _mostrar_presets(self, lista) -> None:
+        if not self.presets.winfo_exists():
+            return
+        for hijo in self.presets.winfo_children():
+            hijo.destroy()
+        if isinstance(lista, Exception) or not lista:
+            texto = ("No se pudieron leer." if isinstance(lista, Exception)
+                     else "Todavía no hay posiciones. Mové la cámara y guardala.")
+            self._texto_panel(self.presets, texto).pack(anchor="w")
+            return
+        for token, nombre in lista:
+            self.vista.app._ui_button(self.presets, f"⌖  {nombre}", lambda tk_=token, n=nombre: self._ir(tk_, n)).pack(
+                fill="x", pady=2)
+
+    def _ir(self, token: str, nombre: str) -> None:
+        self.vista.en_hilo(lambda: self._central().ir_a_preset(self.camara, token),
+                           lambda r: self._aviso(f"Yendo a «{nombre}»." if not isinstance(r, Exception)
+                                                 else f"No se pudo ir a «{nombre}»."))
+
+    def _guardar_posicion(self) -> None:
+        nombre = nombre_posicion_nueva([n for _token, n in self._central().estado(self.camara).presets])
+
+        def hecho(r):
+            if isinstance(r, Exception):
+                self._aviso(f"No se pudo guardar la posición: {r}")
+                return
+            self._aviso(f"Guardé «{nombre}».")
+            self._mostrar_presets(r)
+
+        self.vista.en_hilo(lambda: self._central().guardar_preset(self.camara, nombre), hecho)
+
+    # --- Detecciones de la última hora -------------------------------------------------------------
+
+    def _leer_detecciones(self) -> None:
+        import time
+
+        ahora = time.time()
+        if self._det_leyendo or ahora - self._det_cuando < REFRESCO_DETECCIONES:
+            return
+        self._det_cuando = ahora
+        if self.vista.app.__dict__.get("_frigate") is None:
+            if not isinstance(self._detecciones, RuntimeError):
+                self._detecciones = RuntimeError("Frigate no está andando.")
+                self._det_version += 1
+            return
+        self._det_leyendo = True
+        camara = self.camara
+
+        def trabajo():
+            import jarvis_frigate
+
+            hasta = time.time()
+            desde = hasta - VENTANA_DETECCIONES
+            eventos = jarvis_frigate.eventos_entre(desde, hasta, [jarvis_frigate.nombre_frigate(camara)])
+            return desde, hasta, jarvis_frigate.utiles(eventos)
+
+        def hecho(resultado):
+            self._det_leyendo = False
+            if isinstance(resultado, Exception):
+                logging.info("%s: no se pudieron leer las detecciones: %s", camara["nombre"], resultado)
+            self._detecciones = resultado
+            self._det_version += 1
+
+        self.vista.en_hilo(trabajo, hecho)
+
+    def _dibujar_detecciones(self) -> None:
+        c = self.barra_det
+        ancho, alto = c.winfo_width(), c.winfo_height()
+        clave = (ancho, alto, self._det_version, t.PANEL)
+        if ancho < 10 or clave == self._barra_clave:
+            return
+        self._barra_clave = clave
+        c.delete("all")
+        r = self._detecciones
+        mensaje = ""
+        if r is None:
+            mensaje = "Buscando detecciones…"
+        elif isinstance(r, RuntimeError):
+            mensaje = str(r)
+        elif isinstance(r, Exception):
+            mensaje = "No se pudo leer Frigate."
+        else:
+            desde, hasta, eventos = r
+            _poner(self.rango, text=f"{dt.datetime.fromtimestamp(desde):%H:%M} — "
+                                    f"{dt.datetime.fromtimestamp(hasta):%H:%M}")
+            for a, b, que in marcas_detecciones(eventos, desde, hasta):
+                x0 = a * ancho
+                c.create_rectangle(x0, 5, max(x0 + 4, b * ancho), alto - 5, fill=color_deteccion(que), outline="")
+            c.create_line(ancho - 1, 0, ancho - 1, alto, fill=t.ERROR, width=2)
+            if not eventos:
+                mensaje = "Sin detecciones en la última hora."
+            _poner(self.det_estado, text=f"{len(eventos)} · clic para ver los clips" if eventos
+                   else "Clic para ver las de hoy")
+        if mensaje:
+            c.create_text(ancho / 2, alto / 2, text=mensaje, fill=t.MUTED, font=("Segoe UI", 9))
+
+    # --- Cada cuadro ----------------------------------------------------------------------------------
+
+    def _pintar_sirena(self, armada: bool) -> None:
+        self._pista_clave = "sirena" if armada else None
+
+    def _pintar_lente(self, lente: str) -> None:
+        self._aviso(f"Lentes: {LENTES[lente].lower()}.")
+
+    def _pintar_boton(self, clave: str, icono: str, activo: bool, color_activo: str, color: str) -> None:
+        foto = self.vista.app._iconos().foto(icono, t.BG if activo else color, self._tam_icono)
+        _poner(self._botones[clave], bg=color_activo if activo else t.PANEL_LIGHT, image=str(foto))
+
+    def _actualizar_pista(self, estado, hablando: bool) -> None:
+        clave = "sirena" if self._sirena_armada else self._pista_clave
+        if clave is None:
+            if self._pista_visible:
+                self.pista.place_forget()
+                self._pista_visible = False
+            return
+        textos = {"escuchar": "DEJAR DE ESCUCHAR" if estado.escuchando else "ESCUCHAR",
+                  "hablar": "CORTAR" if hablando else "HABLAR",
+                  "luz": "APAGAR LA LUZ" if estado.luz else "PRENDER LA LUZ",
+                  "foto": "SACAR UNA FOTO",
+                  "lentes": f"LENTES: {LENTES[estado.lente]}",
+                  "sirena": "¿SEGURO? CLIC DE NUEVO" if self._sirena_armada else "SIRENA (DOS CLICS)"}
+        _poner(self.pista, text=textos[clave], fg=t.ERROR if clave == "sirena" else t.TEXT)
+        if not self._pista_visible:
+            y = -(self._barra.winfo_height() + round(24 * self._e))
+            if self._pista_x is None:
+                self.pista.place(relx=0.5, rely=1, y=y, anchor="s")
+            else:  # alineada con el borde izquierdo de la barra
+                self.pista.place(x=self._pista_x, rely=1, y=y, anchor="sw")
+            self._pista_visible = True
+
+    def olvidar_cuadro(self) -> None:
+        self.pantalla.olvidar()
+        for miniatura in self.miniaturas:
+            miniatura.olvidar_cuadro()
+
+    def actualizar(self) -> None:
+        central = self._central()
+        worker = central.video(self.camara, "main")
+        self.pantalla.pintar(worker)
+        texto, color = texto_pastilla(worker.phase.value, worker.quality, worker.retry_in_seconds)
+        _poner(self.pastilla, text=texto, fg=kit.color(color))
+        estado = central.estado(self.camara)
+        hablando = central.transmitiendo() == self.camara["ip"]
+        self._pintar_boton("escuchar", "auriculares", estado.escuchando, t.VIOLET, t.CYAN)
+        self._pintar_boton("hablar", "mic", hablando, t.ERROR, t.CYAN)
+        self._pintar_boton("luz", "luz", estado.luz, t.VIOLET, t.CYAN)
+        self._pintar_boton("foto", "foto", False, t.CYAN, t.CYAN)
+        self._pintar_boton("lentes", "lentes", False, t.CYAN, t.CYAN)
+        self._pintar_boton("sirena", "sirena", self._sirena_armada, t.ERROR, t.ERROR)
+        _poner(self.estado, text=self._texto_estado(estado))
+        self._actualizar_pista(estado, hablando)
+        if self._cruz_tema != t.PANEL:
+            self._dibujar_cruz()
+        for miniatura in self.miniaturas:
+            miniatura.actualizar()
+        self._leer_detecciones()
+        self._dibujar_detecciones()
 
 
 def _poner(widget: tk.Widget, **opciones) -> None:
@@ -316,9 +761,11 @@ class VistaCamaras:
                      "(config_cameras.json) la primera vez; agregalas ahí y volvé a abrir esta sección.",
                      fondo="BG").pack(anchor="w")
             return
-        mostrar = [self.ampliada] if self.ampliada else camaras
-        for camara in mostrar:
-            self.tarjetas.append(Tarjeta(self, self.vivo, camara, ampliada=self.ampliada is not None))
+        if self.ampliada:
+            self.tarjetas.append(Ampliada(self, self.vivo, self.ampliada))
+        else:
+            for camara in camaras:
+                self.tarjetas.append(Tarjeta(self, self.vivo, camara))
         self._columnas = 0
         self._acomodar()
 
@@ -343,11 +790,18 @@ class VistaCamaras:
         self.ampliada = camara
         if camara is None:
             self.app._camaras().detener_video()  # la ampliada iba en HD: la grilla vuelve a SD
-        else:
-            for otra in self.app._camaras().camaras:
-                if otra["ip"] != camara["ip"]:
-                    self.app._camaras().detener_video(otra)
+        # Ampliada, las otras siguen en SD: son las miniaturas de la columna derecha.
         self.armar()
+
+    def ver_detecciones(self, camara: dict) -> None:
+        """La barra de detecciones de la vista ampliada: Grabaciones con las detecciones de hoy de esa cámara."""
+        grabaciones = self.grabaciones
+        grabaciones.cerrar_reproductor()
+        grabaciones.camara = camara
+        grabaciones.dia = dt.date.today()
+        if grabaciones.modo != "frigate":
+            grabaciones._alternar_fuente(cargar=False)
+        self.alternar_grabaciones(True)
 
     def alternar_grabaciones(self, mostrar: bool | None = None) -> None:
         self._en_grabaciones = not self._en_grabaciones if mostrar is None else mostrar
@@ -391,7 +845,7 @@ class VistaCamaras:
         if not visible:
             self.app._camaras().detener_video()  # en la bandeja no se decodifica nada
             for tarjeta in self.tarjetas:
-                tarjeta._ultimo = -1
+                tarjeta.olvidar_cuadro()
         elif self._en_grabaciones:
             try:
                 self.grabaciones.actualizar()
@@ -514,7 +968,7 @@ class Grabaciones:
                       fondo="BG").pack(side="left", padx=(0, 6))
         self.cargar()
 
-    def _alternar_fuente(self) -> None:
+    def _alternar_fuente(self, cargar: bool = True) -> None:
         self.cerrar_reproductor()
         self.modo = "frigate" if self.modo == "sd" else "sd"
         self.b_fuente.configure(text="💾  GRABACIONES DE LA SD" if self.modo == "frigate" else "🛡  DETECCIONES")
@@ -522,7 +976,8 @@ class Grabaciones:
         self.titulo.configure(text="Elegí una detección: se reproduce sin guardarse." if self.modo == "frigate"
                               else "Elegí una grabación de la lista: se reproduce sin guardarse.", fg=t.MUTED)
         self.video.configure(image="", text="")
-        self.cargar()
+        if cargar:
+            self.cargar()
 
     def _mostrar_lista(self) -> None:
         """La caja de una línea para las grabaciones de la SD; las tarjetas para las detecciones."""
