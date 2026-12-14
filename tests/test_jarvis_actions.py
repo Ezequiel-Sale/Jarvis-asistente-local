@@ -226,7 +226,7 @@ class ActionLogTests(unittest.TestCase):
 
 @patch("jarvis_agent.jarvis_memory.buscar_recuerdos", return_value=[])
 @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-@patch("jarvis_agent.core.obtener_historial", return_value=[])
+@patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
 class AgentCancellationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.registry = ToolRegistry()

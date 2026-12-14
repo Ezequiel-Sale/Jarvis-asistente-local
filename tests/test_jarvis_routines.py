@@ -454,7 +454,7 @@ class JarvisRoutineTests(unittest.TestCase):
         self.assertEqual(executed, ["high"])
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_creating_routine_through_agent_requires_approval_and_persists(
         self,

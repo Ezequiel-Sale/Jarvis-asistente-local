@@ -747,7 +747,7 @@ def _procesar_con_herramientas(
         return aclaracion
     fallos: list[str] = []
 
-    historial = core.obtener_historial(conversacion_id, core.MAX_CONTEXT_MESSAGES)
+    historial = core.obtener_historial_en_bloques(conversacion_id)
     recuerdos = jarvis_memory.buscar_recuerdos(texto)
     memoria_contextual = (
         "Recuerdos explícitos del usuario que pueden ser relevantes. "
@@ -805,10 +805,11 @@ def _procesar_con_herramientas(
     puede_buscar = any(t.get("function", {}).get("name") == HERRAMIENTA_BUSQUEDA for t in tool_schemas)
     if puede_buscar:
         messages[0]["content"] += INSTRUCCION_BUSQUEDA
-    # Lo que cambia en cada consulta (la hora, los recuerdos) va al final (2026-12-13). Al principio, cada
-    # consulta obligaba a Ollama a procesar de nuevo todo el prompt (~8.000 tokens: 6,6 s con el modelo ya
-    # cargado); al final reutiliza lo ya procesado y tarda ~1,1 s.
-    messages[0]["content"] += f"\n{jarvis_system_info.contexto_fecha_hora()}\n{memoria_contextual}"
+    # Lo que cambia en cada consulta (la hora, los recuerdos) va al final del último mensaje (2026-12-13). Este
+    # modelo solo reutiliza lo ya procesado desde puntos de control cerca del final de la consulta anterior
+    # (~1.000 tokens): en el mensaje de sistema quedaba antes del historial y se procesaba todo de nuevo (~9 s).
+    messages[-1]["content"] = (f"{texto}\n\n[Contexto: {jarvis_system_info.contexto_fecha_hora()} "
+                               f"{memoria_contextual}]")
     busqueda_insistida = False
     calls_made = 0
     tool_rounds = 0

@@ -68,7 +68,7 @@ class AgentToolCallTests(unittest.TestCase):
         )
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[("user", "Earlier question")])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[("user", "Earlier question")])
     @patch("jarvis_agent.requests.post")
     def test_plain_answer_does_not_execute_tools(
         self,
@@ -94,14 +94,16 @@ class AgentToolCallTests(unittest.TestCase):
         # «¿Qué más me puedes contar?» sigue el tema anterior en vez de preguntar cuál.
         self.assertIn("seguimiento corto", payload["messages"][0]["content"])
         self.assertEqual(payload["options"]["num_predict"], 1024)
-        # 2026-12-13: lo que cambia en cada consulta va al final, para que Ollama reutilice el resto.
+        # 2026-12-13: lo que cambia en cada consulta va al final del último mensaje, para que Ollama reutilice
+        # el resto (este modelo solo vuelve a puntos de control cerca del final de la consulta anterior).
         sistema = payload["messages"][0]["content"]
         self.assertTrue(sistema.startswith("System context.\nEres JARVIS"))
-        self.assertIn("Fecha y hora actuales:", sistema.rsplit("\n", 2)[-2])
-        self.assertGreater(sistema.index("Fecha y hora actuales:"), sistema.index("schedule_routine"))
+        self.assertNotIn("Fecha y hora actuales:", sistema)
+        ultimo = payload["messages"][-1]["content"]
+        self.assertTrue(ultimo.startswith("Saluda\n\n[Contexto: Fecha y hora actuales:"))
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_answer_cut_by_length_says_so(self, post: Mock, _history: Mock, _context: Mock) -> None:
         respuesta = _response({"role": "assistant", "content": "1. Uno\n2. Do"})
@@ -114,7 +116,7 @@ class AgentToolCallTests(unittest.TestCase):
         self.assertIsNone(media.detectar_comando("cuentame mas"))
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_relevant_memories_are_included_as_context(
         self,
@@ -132,12 +134,12 @@ class AgentToolCallTests(unittest.TestCase):
             self.registry,
             Mock(return_value=False),
         )
-        system_message = post.call_args.kwargs["json"]["messages"][0]["content"]
-        self.assertIn("Prefiero Brave como navegador", system_message)
+        ultimo = post.call_args.kwargs["json"]["messages"][-1]["content"]
+        self.assertIn("Prefiero Brave como navegador", ultimo)  # al final, con la hora (2026-12-13)
         self.assertEqual(answer, "Usas Brave.")
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_tool_call_runs_and_result_is_returned_to_ollama(
         self,
@@ -178,7 +180,7 @@ class AgentToolCallTests(unittest.TestCase):
         )
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_multi_action_plan_is_approved_before_ordered_execution(
         self,
@@ -293,7 +295,7 @@ class AgentToolCallTests(unittest.TestCase):
         )
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_three_step_fenced_plan_is_approved_then_executed_in_order(
         self,
@@ -342,7 +344,7 @@ class AgentToolCallTests(unittest.TestCase):
         )
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_retries_once_when_model_omits_tools_then_executes_complete_three_step_plan(
         self,
@@ -397,7 +399,7 @@ class AgentToolCallTests(unittest.TestCase):
         )
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_incomplete_three_action_plan_does_not_run_any_step(
         self,
@@ -427,7 +429,7 @@ class AgentToolCallTests(unittest.TestCase):
         approve_plan.assert_not_called()
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_action_request_without_tool_calls_never_claims_success(
         self,
@@ -460,7 +462,7 @@ class AgentToolCallTests(unittest.TestCase):
         self.assertEqual(post.call_count, 2)
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_concatenated_json_calls_use_the_plan_confirmation_flow(
         self,
@@ -501,7 +503,7 @@ class AgentToolCallTests(unittest.TestCase):
         )
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_approved_plan_covers_its_high_risk_steps(
         self,
@@ -562,7 +564,7 @@ class AgentToolCallTests(unittest.TestCase):
         )
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_power_and_similar_steps_still_ask_inside_an_approved_plan(
         self, post: Mock, _historial: Mock, _contexto: Mock
@@ -588,7 +590,7 @@ class AgentToolCallTests(unittest.TestCase):
         confirmation.assert_called_once()
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_plan_scope_wraps_the_approved_plan_and_adds_its_notices(
         self, post: Mock, _historial: Mock, _contexto: Mock
@@ -633,7 +635,7 @@ class AgentToolCallTests(unittest.TestCase):
 
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_rejected_plan_never_executes_any_step(
         self,
@@ -686,7 +688,7 @@ class AgentToolCallTests(unittest.TestCase):
         )
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_invalid_plan_step_prevents_all_execution_and_preview(
         self,
@@ -731,7 +733,7 @@ class AgentToolCallTests(unittest.TestCase):
         self.assertNotIn("tools", post.call_args_list[1].kwargs["json"])
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_plan_stops_after_first_failed_step(
         self,
@@ -792,7 +794,7 @@ class AgentToolCallTests(unittest.TestCase):
         self.assertTrue(second_result["cancelled"])
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_strict_json_tool_envelope_works_with_qwen_output(
         self,
@@ -822,7 +824,7 @@ class AgentToolCallTests(unittest.TestCase):
         self.assertEqual(messages[-1]["role"], "tool")
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_confirmed_tool_waits_for_explicit_approval(
         self,
@@ -859,7 +861,7 @@ class AgentToolCallTests(unittest.TestCase):
         self.assertEqual(self.executed, [{"url": "https://example.com"}])
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_declined_confirmation_never_executes_tool(
         self,
@@ -896,7 +898,7 @@ class AgentToolCallTests(unittest.TestCase):
         self.assertTrue(json.loads(follow_up[-1]["content"])["cancelled"])
 
     @patch("jarvis_agent.core.cargar_contexto_db", return_value="System context.")
-    @patch("jarvis_agent.core.obtener_historial", return_value=[])
+    @patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[])
     @patch("jarvis_agent.requests.post")
     def test_invalid_tool_arguments_never_prompt_or_execute(
         self,
@@ -981,7 +983,7 @@ class WebSearchFallbackTests(unittest.TestCase):
             _response({"role": "assistant", "content": self.no_se}),
             _response({"role": "assistant", "content": "MCP es un protocolo abierto.\n\nFuentes: x"}),
         ]
-        with patch("jarvis_agent.core.obtener_historial", return_value=[]):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[]):
             answer = procesar_con_herramientas("¿Qué es MCP?", "c", self.registry, Mock(return_value=True))
         self.assertEqual(self.busquedas, ["¿Qué es MCP?"])
         self.assertTrue(answer.startswith("MCP es un protocolo abierto."))
@@ -998,19 +1000,20 @@ class WebSearchFallbackTests(unittest.TestCase):
         ]
         historial = [("user", "¿Qué es MCP?"), ("assistant", self.no_se),
                      ("user", "hola"), ("assistant", "Hola, ¿en qué te ayudo?")]
-        with patch("jarvis_agent.core.obtener_historial", return_value=historial):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=historial):
             answer = procesar_con_herramientas("¿Qué es MCP?", "c", self.registry, Mock(return_value=True))
         self.assertEqual(answer, self.no_se)  # no insiste en bucle
         self.assertEqual(len(self.busquedas), 1)
         # (la lista de mensajes es la misma en todas las llamadas: crece después)
         enviados = [m["content"] for m in post.call_args_list[0].kwargs["json"]["messages"][1:4]]
-        self.assertEqual(enviados, ["hola", "Hola, ¿en qué te ayudo?", "¿Qué es MCP?"])
+        self.assertEqual(enviados[:2], ["hola", "Hola, ¿en qué te ayudo?"])
+        self.assertTrue(enviados[2].startswith("¿Qué es MCP?\n\n[Contexto:"))
 
     @patch("jarvis_agent.requests.post")
     def test_without_search_tool_nothing_changes(self, post: Mock) -> None:
         post.return_value = _response({"role": "assistant", "content": self.no_se})
         historial = [("user", "¿Qué es MCP?"), ("assistant", self.no_se)]
-        with patch("jarvis_agent.core.obtener_historial", return_value=historial):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=historial):
             answer = procesar_con_herramientas("¿Qué es MCP?", "c", ToolRegistry(), Mock(return_value=True))
         self.assertEqual(answer, self.no_se)
         self.assertEqual(post.call_count, 1)
@@ -1022,7 +1025,7 @@ class WebSearchFallbackTests(unittest.TestCase):
     def test_explicit_request_searches_without_asking_the_model(self, post: Mock) -> None:
         """2026-11-16: «Busca en internet cuándo…» → «no puedo buscar en tiempo real»."""
         post.return_value = _response({"role": "assistant", "content": "El próximo amistoso es el 20."})
-        with patch("jarvis_agent.core.obtener_historial", return_value=[]):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[]):
             answer = procesar_con_herramientas(
                 "Busca en internet cuándo es el próximo amistoso de la selección", "c",
                 self.registry, Mock(return_value=True))
@@ -1038,7 +1041,7 @@ class WebSearchFallbackTests(unittest.TestCase):
                                                        "real. Te recomiendo que consultes un sitio confiable."}),
             _response({"role": "assistant", "content": "Juega el 20."}),
         ]
-        with patch("jarvis_agent.core.obtener_historial", return_value=[]):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[]):
             answer = procesar_con_herramientas("¿Cuándo juega la selección?", "c", self.registry,
                                                Mock(return_value=True))
         self.assertEqual(self.busquedas, ["¿Cuándo juega la selección?"])
@@ -1054,7 +1057,7 @@ class WebSearchFallbackTests(unittest.TestCase):
             _response({"role": "assistant", "content": self.LLAMADA_ESCRITA}),
             _response({"role": "assistant", "content": "Argentina juega el 20 contra Islandia.\n\nFuentes: x"}),
         ]
-        with patch("jarvis_agent.core.obtener_historial", return_value=[]):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[]):
             answer = procesar_con_herramientas("googlea cuándo es el próximo amistoso", "c", self.registry,
                                                Mock(return_value=True))
         self.assertTrue(answer.startswith("Argentina juega el 20"))
@@ -1067,7 +1070,7 @@ class WebSearchFallbackTests(unittest.TestCase):
     @patch("jarvis_agent.requests.post")
     def test_written_call_is_never_shown(self, post: Mock) -> None:
         post.return_value = _response({"role": "assistant", "content": self.LLAMADA_ESCRITA})
-        with patch("jarvis_agent.core.obtener_historial", return_value=[]):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[]):
             answer = procesar_con_herramientas("googlea cuándo es el próximo amistoso", "c", self.registry,
                                                Mock(return_value=True))
         self.assertNotIn("{", answer)
@@ -1086,7 +1089,7 @@ class WebSearchFallbackTests(unittest.TestCase):
             _response(buscar("otra más")),  # ya no hay herramientas: se le pide responder
             _response({"role": "assistant", "content": "Juega a las 20 h en Córdoba."}),
         ]
-        with patch("jarvis_agent.core.obtener_historial", return_value=[]):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[]):
             answer = procesar_con_herramientas("¿A qué hora juega Argentina contra Costa Rica?", "c",
                                                self.registry, Mock(return_value=True))
         self.assertEqual(len(self.busquedas), 2)
@@ -1098,7 +1101,7 @@ class WebSearchFallbackTests(unittest.TestCase):
         llamada = {"role": "assistant", "content": "", "tool_calls": [
             {"function": {"name": "web_search", "arguments": {"query": "x"}}}]}
         post.return_value = _response(llamada)
-        with patch("jarvis_agent.core.obtener_historial", return_value=[]):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[]):
             answer = procesar_con_herramientas("¿A qué hora juega Argentina?", "c", self.registry,
                                                Mock(return_value=True))
         self.assertTrue(answer.startswith("Encontré resultados, pero no pude redactar la respuesta."))
@@ -1109,12 +1112,12 @@ class WebSearchFallbackTests(unittest.TestCase):
         from jarvis_agent import AVISO_SIN_ACCION
 
         post.return_value = _response({"role": "assistant", "content": "Puse Jarvis a la izquierda del monitor 2."})
-        with patch("jarvis_agent.core.obtener_historial", return_value=[]):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[]):
             answer = procesar_con_herramientas("deja a Jarvis donde quieras", "c", self.registry,
                                                Mock(return_value=True))
         self.assertEqual(answer, AVISO_SIN_ACCION)
         post.return_value = _response({"role": "assistant", "content": "Python es un lenguaje de programación."})
-        with patch("jarvis_agent.core.obtener_historial", return_value=[]):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[]):
             answer = procesar_con_herramientas("¿Qué es Python?", "c", self.registry, Mock(return_value=True))
         self.assertEqual(answer, "Python es un lenguaje de programación.")
 
@@ -1133,7 +1136,7 @@ class WebSearchFallbackTests(unittest.TestCase):
                 {"function": {"name": "focus_window", "arguments": {"app": "jarvis"}}}]}),
             _response({"role": "assistant", "content": "Jarvis está al frente."}),
         ]
-        with patch("jarvis_agent.core.obtener_historial", return_value=[]):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[]):
             answer = procesar_con_herramientas("trae a Jarvis al frente", "c", self.registry,
                                                Mock(return_value=True))
         self.assertEqual(hechas, ["jarvis"])
@@ -1154,7 +1157,7 @@ class WebSearchFallbackTests(unittest.TestCase):
             {"function": {"name": "set_system_volume", "arguments": {"percentage": 20}}}]}
         post.side_effect = [_response(llamada), _response({"role": "assistant", "content": "Anotado."})]
         confirmar = Mock(return_value=False)
-        with patch("jarvis_agent.core.obtener_historial", return_value=[]):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[]):
             answer = procesar_con_herramientas("Me gusta tener el volumen bajo a la noche", "c", self.registry,
                                                confirmar)
         confirmar.assert_called_once()
@@ -1163,7 +1166,7 @@ class WebSearchFallbackTests(unittest.TestCase):
         # Si de verdad lo pide, no se pregunta de más.
         post.side_effect = [_response(llamada), _response({"role": "assistant", "content": "Listo."})]
         confirmar.reset_mock()
-        with patch("jarvis_agent.core.obtener_historial", return_value=[]):
+        with patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=[]):
             procesar_con_herramientas("Bajá el volumen al 20", "c", self.registry, confirmar)
         confirmar.assert_not_called()
         self.assertEqual(hechas, [20])
@@ -1179,7 +1182,7 @@ class WebSearchFallbackTests(unittest.TestCase):
             lambda app: hechas.append(app) or "Listo.", label="Controlar ventanas")
         post.return_value = _response({"role": "assistant", "content": "", "tool_calls": [
             {"function": {"name": "focus_window", "arguments": {"app": "brave"}}}]})
-        with patch("jarvis_core.obtener_historial", return_value=[]):
+        with patch("jarvis_core.obtener_historial_en_bloques", return_value=[]):
             answer = procesar_con_herramientas("trae Brave", "c", self.registry, Mock(return_value=True))
         self.assertTrue(hechas)
         self.assertTrue(answer.startswith("Listo. Acciones ya completadas: «Controlar ventanas»"))
@@ -1238,7 +1241,7 @@ class DelegarPantallaTests(unittest.TestCase):
     def setUp(self) -> None:
         for objetivo, valor in (("jarvis_agent.jarvis_memory.buscar_recuerdos", []),
                                 ("jarvis_agent.core.cargar_contexto_db", "Contexto."),
-                                ("jarvis_agent.core.obtener_historial", [])):
+                                ("jarvis_agent.core.obtener_historial_en_bloques", [])):
             parche = patch(objetivo, return_value=valor)
             parche.start()
             self.addCleanup(parche.stop)

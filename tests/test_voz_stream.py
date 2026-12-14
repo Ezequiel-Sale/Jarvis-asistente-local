@@ -265,7 +265,7 @@ class AgentStreamTests(unittest.TestCase):
             return {"role": "assistant", "content": "Hecho, abrí la pestaña."}
 
         with patch.object(agent, "_solicitar_chat", side_effect=solicitar), patch.object(
-            agent.core, "obtener_historial", return_value=[]
+            agent.core, "obtener_historial_en_bloques", return_value=[]
         ), patch.object(agent.core, "cargar_contexto_db", return_value=""), patch.object(
             agent.jarvis_memory, "buscar_recuerdos", return_value=[]
         ):

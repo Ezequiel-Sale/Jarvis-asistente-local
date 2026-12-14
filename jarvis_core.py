@@ -492,6 +492,31 @@ def obtener_historial(
     return [(str(role), str(content)) for role, content in reversed(rows)]
 
 
+# 2026-12-13: el historial del agente avanza de a bloques. Con los últimos 12 mensajes, cada orden corría el
+# principio del historial y Ollama, con este modelo (capas recurrentes: solo reutiliza desde puntos de control
+# cerca del final de la consulta anterior), procesaba de nuevo todo el prompt (~11.000 tokens, ~9 s).
+BLOQUE_HISTORIAL = 8
+
+
+def obtener_historial_en_bloques(
+    conversacion_id: str,
+    minimo: int = MAX_CONTEXT_MESSAGES,
+    bloque: int = BLOQUE_HISTORIAL,
+) -> list[tuple[str, str]]:
+    """Los mensajes desde un inicio que solo cambia cada ``bloque`` mensajes: entre ``minimo`` y
+    ``minimo + bloque - 1`` (o todos, si hay menos)."""
+    with conexion_db() as connection:
+        total = connection.execute(
+            "SELECT COUNT(*) FROM mensajes WHERE conversacion_id = ?", (conversacion_id,)
+        ).fetchone()[0]
+        inicio = max(0, (total - minimo) // bloque * bloque)
+        rows = connection.execute(
+            "SELECT rol, contenido FROM mensajes WHERE conversacion_id = ? ORDER BY id LIMIT -1 OFFSET ?",
+            (conversacion_id, inicio),
+        ).fetchall()
+    return [(str(role), str(content)) for role, content in rows]
+
+
 def obtener_historial_con_fecha(
     conversacion_id: str,
     limite: int = 50,
