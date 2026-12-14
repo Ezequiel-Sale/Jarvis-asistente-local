@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import ttk
 
 import jarvis_gestos
+from jarvis_orbe import marca_encendida, orbe_voz
 import jarvis_theme
 from jarvis_actions import CancellationToken
 from jarvis_ui_vistas import BOTONES as BOTONES_VISTAS, TITULOS as TITULOS_VISTAS, VISTAS
@@ -1847,6 +1848,10 @@ class JarvisUIMixin:
             if not self.root.winfo_exists():
                 return
             self._orb_phase = (self._orb_phase + (5 if self._orb_mode == "listening" else 1.2)) % 360
+            # Voz (2026-12-14, jarvis_orbe): el nivel del micrófono de la escucha; sube enseguida y baja suave.
+            detector = self.__dict__.get("wakeword_detector")
+            nivel = float(getattr(detector, "nivel", 0.0) or 0.0) if detector is not None else 0.0
+            self._orb_voz = orbe_voz(self.__dict__.get("_orb_voz", 0.0), nivel)
             self._draw_orb()
             self.root.after(40, self._animate_orb)
 
@@ -1881,7 +1886,8 @@ class JarvisUIMixin:
                 else:
                     self._orb_pulse_started = 0.0
             breathe = 0.018 * math.sin(math.radians(self._orb_phase * 2))
-            scale = 1 + pulse * 0.09 + (breathe if active else breathe * 0.25)
+            voz = self.__dict__.get("_orb_voz", 0.0)
+            scale = 1 + pulse * 0.09 + (breathe if active else breathe * 0.25) + voz * 0.05
             radius = base_radius * scale
 
             for inset, color, line_width in (
@@ -1906,6 +1912,9 @@ class JarvisUIMixin:
                 outer = radius * (0.93 if index % 6 else 0.96)
                 inner = radius * (0.88 if index % 6 else 0.84)
                 color = glow if active and index % 3 == 0 else ORB_TICK
+                if marca_encendida(index, voz):  # con voz, se encienden desde arriba y se alargan
+                    color = ORB_BRIGHT
+                    outer += radius * (0.03 + 0.06 * voz)
                 canvas.create_line(
                     center_x + math.cos(angle) * inner,
                     center_y + math.sin(angle) * inner,
@@ -1934,7 +1943,7 @@ class JarvisUIMixin:
                         start=start,
                         extent=extent,
                         style=tk.ARC,
-                        outline=color if active or processing else ORB_ARC_IDLE,
+                        outline=color if active or processing or voz > 0.1 else ORB_ARC_IDLE,
                         width=3 if ring_index == 0 else 2,
                         tags="orb",
                     )

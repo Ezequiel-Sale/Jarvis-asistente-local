@@ -163,6 +163,16 @@ def umbral_voz(ruido: float) -> float:
     return max(ruido * 3.0, MINIMO_UMBRAL_VOZ)
 
 
+def nivel_voz(energia: float, ruido: float) -> float:
+    """Cuánta voz hay en un bloque, de 0 (silencio o solo el fondo) a 1 (voz fuerte): lo que muestra el orbe
+    (2026-12-14, pedido del usuario: «no sé si me escucha o no»). Cero por debajo del umbral de voz; a 4 umbrales
+    por encima llega a 1 (con el G533 la voz normal anda por 3-4 umbrales)."""
+    umbral = umbral_voz(ruido)
+    if energia <= umbral:
+        return 0.0
+    return min(1.0, (energia - umbral) / (umbral * 3.0))
+
+
 def es_voz(energias: deque[float], energia: float) -> tuple[bool, float]:
     """¿Un bloque de la escucha sin «Hey Jarvis» empieza una frase? Devuelve (es voz, ruido de fondo).
 
@@ -222,6 +232,24 @@ def reproducir_pitido() -> None:
     )
 
 
+class MicrofonoCambiado(Exception):
+    """Windows cambió de micrófono predeterminado: se vuelve a abrir la escucha con el nuevo."""
+
+
+REVISAR_MICROFONO = 5.0  # s entre consultas del micrófono predeterminado de Windows
+
+
+def microfono_de_windows() -> str:
+    """GUID del micrófono predeterminado de Windows ("" si no se pudo leer)."""
+    try:
+        import jarvis_audio_devices
+
+        return jarvis_audio_devices.predeterminados().get("Capture", "")
+    except Exception:
+        logging.debug("No se pudo leer el micrófono predeterminado.", exc_info=True)
+        return ""
+
+
 def disponible() -> bool:
     import jarvis_core
 
@@ -250,6 +278,7 @@ class DetectorPalabraActivacion(threading.Thread):
         escucha_libre: Callable[[], bool] | None = None,
         continua: Callable[[], bool] | None = None,
         pausado: Callable[[], bool] | None = None,
+        microfono_actual: Callable[[], str] = microfono_de_windows,
     ) -> None:
         """``escucha_libre``: mientras devuelva True (hay una confirmación abierta),
         cualquier frase corta se graba sin esperar «Hey Jarvis» y se publica como
@@ -263,7 +292,39 @@ class DetectorPalabraActivacion(threading.Thread):
         # 2026-12-02: la escucha se pausó (p. ej. WhatsApp empezó a grabar un audio) mientras se grababa una
         # frase: se descarta en vez de terminarla y transcribirla.
         self.pausado = pausado or (lambda: False)
+        # 2026-12-14: al apagar y prender la supresión de ruido de AMD, Windows pasó un momento al G533 directo,
+        # la escucha se reabrió con ese y siguió ahí (sin filtro, con ruido 300) aunque Windows volvió a «AMD
+        # Streaming Audio». Ahora sigue al predeterminado: si cambia, se vuelve a abrir.
+        self.microfono_actual = microfono_actual
+        self._microfono_abierto = ""
+        self._revisado = 0.0
         self._stop_event = threading.Event()
+        # Nivel de voz del último bloque (0 a 1) para el orbe: lo lee el hilo de Tk (un float, sin Tk acá).
+        self.nivel = 0.0
+        self._fondo: deque[float] = deque(maxlen=int(5 / SEGUNDOS_POR_BLOQUE))
+
+    def _leer(self, stream) -> bytes:
+        """Lee un bloque y actualiza ``nivel`` (también mientras Jarvis no escucha órdenes: el orbe muestra si
+        el micrófono recibe la voz)."""
+        bloque = stream.read(BLOQUE, exception_on_overflow=False)
+        energia = rms(bloque)
+        self.nivel = nivel_voz(energia, estimar_ruido(self._fondo))
+        self._fondo.append(energia)
+        return bloque
+
+    def _cambio_el_microfono(self) -> bool:
+        """Cada 5 s: ¿Windows usa otro micrófono que el de la escucha abierta?"""
+        ahora = time.monotonic()
+        if ahora - self._revisado < REVISAR_MICROFONO:
+            return False
+        self._revisado = ahora
+        actual = self.microfono_actual()
+        if not actual:
+            return False
+        if not self._microfono_abierto:
+            self._microfono_abierto = actual
+            return False
+        return actual != self._microfono_abierto
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -282,6 +343,9 @@ class DetectorPalabraActivacion(threading.Thread):
             try:
                 self._escuchar()
                 return
+            except MicrofonoCambiado:
+                logging.info("Windows cambió el micrófono predeterminado: vuelvo a abrir la escucha.")
+                continue
             except OSError as error:
                 desde = getattr(self, "_escuchando_desde", None)
                 if desde is not None and time.monotonic() - desde >= self.ESTABLE_DESDE:
@@ -318,6 +382,8 @@ class DetectorPalabraActivacion(threading.Thread):
             audio.terminate()
             raise
         self._escuchando_desde = time.monotonic()
+        self._microfono_abierto = self.microfono_actual()
+        self._revisado = time.monotonic()
         try:  # 2026-12-13: para saber si se usa el micrófono con supresión de ruido (AMD) o el directo
             logging.info("Micrófono de la escucha: %s.", audio.get_default_input_device_info().get("name"))
         except Exception:
@@ -330,7 +396,9 @@ class DetectorPalabraActivacion(threading.Thread):
         previos: deque[bytes] = deque(maxlen=PREVIO_FRASE)
         try:
             while not self._stop_event.is_set():
-                bloque = stream.read(BLOQUE, exception_on_overflow=False)
+                if self._cambio_el_microfono():  # solo entre frases: nunca corta una grabación
+                    raise MicrofonoCambiado()
+                bloque = self._leer(stream)
                 if not self.puede_escuchar() or time.monotonic() < bloqueado_hasta:
                     modelo.reset()
                     previos.clear()
@@ -401,7 +469,7 @@ class DetectorPalabraActivacion(threading.Thread):
         voz = sum(1 for b in bloques if rms(b) >= umbral)
         silencio = 0.0
         while not self._stop_event.is_set():
-            bloque = stream.read(BLOQUE, exception_on_overflow=False)
+            bloque = self._leer(stream)
             if self.pausado():
                 logging.info("Grabación descartada: la escucha se pausó a mitad de camino.")
                 self.ultima_cortada = False
@@ -442,7 +510,7 @@ class DetectorPalabraActivacion(threading.Thread):
         for bloque in bloques:
             terminado = segmentador.agregar(rms(bloque)) and segmentador.hablo
         while not terminado and not self._stop_event.is_set():
-            bloque = stream.read(BLOQUE, exception_on_overflow=False)
+            bloque = self._leer(stream)
             if self.pausado():
                 logging.info("Grabación descartada: la escucha se pausó a mitad de camino.")
                 self.ultima_cortada = False
@@ -473,7 +541,7 @@ class DetectorPalabraActivacion(threading.Thread):
         segmentador = SegmentadorVoz(ruido)
         bloques: list[bytes] = []
         while not self._stop_event.is_set():
-            bloque = stream.read(BLOQUE, exception_on_overflow=False)
+            bloque = self._leer(stream)
             if self.pausado():
                 logging.info("Grabación descartada: la escucha se pausó a mitad de camino.")
                 self.ultima_cortada = False

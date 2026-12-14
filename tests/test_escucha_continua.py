@@ -266,7 +266,8 @@ class DetectorLoopTests(unittest.TestCase):
         import types
 
         eventos: queue.Queue = queue.Queue()
-        detector = ww.DetectorPalabraActivacion(eventos, lambda: True, continua=lambda: True)
+        detector = ww.DetectorPalabraActivacion(eventos, lambda: True, continua=lambda: True,
+                                                microfono_actual=lambda: "")
         bloques = [_bloque(0)] * 20 + [_bloque(3000)] * 10 + [_bloque(0)] * 40
         mic = _MicrofonoFalso(bloques)
         original = mic.read
@@ -424,6 +425,36 @@ class MicrofonoCaidoTests(unittest.TestCase):
         detector = ww.DetectorPalabraActivacion(eventos, lambda: True)
         detector.ESPERA_REINTENTO = 0
         return detector, eventos
+
+    def test_sigue_al_microfono_de_windows(self) -> None:
+        """2026-12-14: al reactivar la supresión de ruido de AMD, Windows pasó un momento al G533 y la escucha
+        quedó ahí. Si el predeterminado cambia, se vuelve a abrir enseguida (sin contarlo como falla)."""
+        actual = {"guid": "{amd}"}
+        detector = ww.DetectorPalabraActivacion(queue.Queue(), lambda: True, microfono_actual=lambda: actual["guid"])
+        detector._microfono_abierto = "{amd}"
+        self.assertFalse(detector._cambio_el_microfono())
+        actual["guid"] = "{g533}"
+        self.assertFalse(detector._cambio_el_microfono())  # todavía no pasaron 5 s
+        detector._revisado -= ww.REVISAR_MICROFONO
+        self.assertTrue(detector._cambio_el_microfono())
+        actual["guid"] = ""  # no se pudo leer: no se toca nada
+        detector._revisado -= ww.REVISAR_MICROFONO
+        self.assertFalse(detector._cambio_el_microfono())
+
+        eventos = queue.Queue()
+        detector = ww.DetectorPalabraActivacion(eventos, lambda: True, microfono_actual=lambda: "")
+        detector.ESPERA_REINTENTO = 60  # si lo contara como caída, el test se quedaría esperando
+        intentos = []
+
+        def escuchar():
+            intentos.append(1)
+            if len(intentos) < 3:
+                raise ww.MicrofonoCambiado()
+
+        detector._escuchar = escuchar
+        detector.run()
+        self.assertEqual(len(intentos), 3)
+        self.assertTrue(eventos.empty())
 
     def test_reopens_the_microphone_after_it_drops(self) -> None:
         detector, eventos = self.detector()
