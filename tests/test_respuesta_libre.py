@@ -40,6 +40,30 @@ class ShortAnswerRecordingTests(unittest.TestCase):
         detector = ww.DetectorPalabraActivacion(queue.Queue(), lambda: True)
         self.assertIsNone(detector._grabar_respuesta(_Microfono([10] * 15), 50, []))
 
+    def test_el_ventilador_se_aprende_como_fondo(self) -> None:
+        # 2026-12-13: un ventilador (300) más fuerte que el umbral del silencio de antes (50 → 150) se tomaba
+        # como voz para siempre: solo se aprendía el fondo de lo que quedaba por debajo del umbral.
+        from collections import deque
+
+        energias = deque([50.0] * 60, maxlen=60)  # 5 s de silencio
+        self.assertTrue(ww.es_voz(energias, 300.0)[0])  # arranca el ventilador: al principio parece voz
+        for _ in range(60):
+            ww.es_voz(energias, 300.0)
+        voz, ruido = ww.es_voz(energias, 300.0)
+        self.assertFalse(voz)  # ya es el fondo
+        self.assertEqual(ruido, 300.0)
+        self.assertTrue(ww.es_voz(energias, 2000.0)[0])  # un «sí» por encima del ventilador sí es voz
+
+    def test_lo_grabado_tambien_ensena_el_fondo(self) -> None:
+        from collections import deque
+
+        detector = ww.DetectorPalabraActivacion(queue.Queue(), lambda: True)
+        energias = deque(maxlen=60)
+        ruta = detector._grabar_respuesta(_Microfono([2000] * 5 + [10] * 15), 50, [_bloque(2000)], energias)
+        self.assertIsNotNone(ruta)
+        self.addCleanup(os.remove, ruta)
+        self.assertEqual(list(energias)[:5], [2000.0] * 5)
+
     def test_voice_threshold(self) -> None:
         self.assertEqual(ww.umbral_voz(50), 150)  # 2026-12-04: piso 80 (antes 300)
         self.assertEqual(ww.umbral_voz(200), 600)

@@ -107,6 +107,20 @@ class RecordingTests(unittest.TestCase):
         guardar.assert_not_called()
 
     @patch("jarvis_wakeword.guardar_wav")
+    def test_phrase_is_dropped_when_a_confirmation_opens(self, guardar: Mock) -> None:
+        """2026-12-13: con ruido de fondo la frase seguía hasta 25 s y el «sí» a la confirmación que abrió
+        la orden anterior quedaba adentro; la confirmación vencía."""
+        lecturas = []
+        detector = ww.DetectorPalabraActivacion(queue.Queue(), lambda: True, continua=lambda: True,
+                                                escucha_libre=lambda: len(lecturas) > 5)
+        mic = _MicrofonoFalso([_bloque(3000)] * 300)
+        mic_leer = mic.read
+        mic.read = lambda n, exception_on_overflow=False: (lecturas.append(1), mic_leer(n))[1]
+        self.assertIsNone(detector._grabar_frase(mic, 0.0, [_bloque(3000)]))
+        self.assertLess(len(lecturas), 10)  # se cortó enseguida, no a los 25 s
+        guardar.assert_not_called()
+
+    @patch("jarvis_wakeword.guardar_wav")
     def test_clicks_and_coughs_are_dropped(self, guardar: Mock) -> None:
         detector = self._detector()
         mic = _MicrofonoFalso([_bloque(3000)] + [_bloque(0)] * 30)

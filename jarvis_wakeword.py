@@ -163,6 +163,18 @@ def umbral_voz(ruido: float) -> float:
     return max(ruido * 3.0, MINIMO_UMBRAL_VOZ)
 
 
+def es_voz(energias: deque[float], energia: float) -> tuple[bool, float]:
+    """¿Un bloque de la escucha sin «Hey Jarvis» empieza una frase? Devuelve (es voz, ruido de fondo).
+
+    2026-12-13: el bloque entra al fondo (``energias``) siempre. Antes solo entraban los que quedaban por
+    debajo del umbral: un ventilador más fuerte que eso nunca subía el ruido estimado, todo contaba como
+    voz, el «sí» de una confirmación no terminaba (tope de 4 s) y se descartaba sin aviso.
+    """
+    ruido = estimar_ruido(energias)
+    energias.append(energia)
+    return energia >= umbral_voz(ruido), ruido
+
+
 def guardar_wav(bloques: list[bytes]) -> str:
     descriptor, ruta = tempfile.mkstemp(suffix=".wav", prefix="jarvis_orden_")
     os.close(descriptor)
@@ -306,6 +318,10 @@ class DetectorPalabraActivacion(threading.Thread):
             audio.terminate()
             raise
         self._escuchando_desde = time.monotonic()
+        try:  # 2026-12-13: para saber si se usa el micrófono con supresión de ruido (AMD) o el directo
+            logging.info("Micrófono de la escucha: %s.", audio.get_default_input_device_info().get("name"))
+        except Exception:
+            logging.debug("No se pudo leer el nombre del micrófono.", exc_info=True)
         logging.info("Palabra de activación «Hey Jarvis» lista.")
         self.events.put(("wakeword_ready",))
         energias: deque[float] = deque(maxlen=int(5 / SEGUNDOS_POR_BLOQUE))
@@ -323,12 +339,12 @@ class DetectorPalabraActivacion(threading.Thread):
                 if self.escucha_libre is not None and self.escucha_libre():
                     # Confirmación abierta: responder «sí»/«no» sin «Hey Jarvis».
                     modelo.reset()
-                    ruido = estimar_ruido(energias)
-                    if energia < umbral_voz(ruido):
-                        energias.append(energia)
+                    voz, ruido = es_voz(energias, energia)
+                    if not voz:
                         previos.append(bloque)
                         continue
-                    ruta = self._grabar_respuesta(stream, ruido, [*list(previos)[-PREVIO_RESPUESTA:], bloque])
+                    ruta = self._grabar_respuesta(stream, ruido, [*list(previos)[-PREVIO_RESPUESTA:], bloque],
+                                                  energias)
                     previos.clear()
                     bloqueado_hasta = time.monotonic() + 0.5
                     if ruta is not None:
@@ -336,12 +352,11 @@ class DetectorPalabraActivacion(threading.Thread):
                     continue
                 if self.continua is not None and self.continua():
                     modelo.reset()
-                    ruido = estimar_ruido(energias)
-                    if energia < umbral_voz(ruido):
-                        energias.append(energia)
+                    voz, ruido = es_voz(energias, energia)
+                    if not voz:
                         previos.append(bloque)
                         continue
-                    ruta = self._grabar_frase(stream, ruido, [*previos, bloque])
+                    ruta = self._grabar_frase(stream, ruido, [*previos, bloque], energias)
                     previos.clear()
                     if ruta is not None:
                         self.events.put(("continuous_utterance", ruta, True) if getattr(self, "ultima_cortada", False)
@@ -373,11 +388,13 @@ class DetectorPalabraActivacion(threading.Thread):
                 except Exception:
                     logging.debug("No se pudo cerrar el micrófono caído.", exc_info=True)
 
-    def _grabar_respuesta(self, stream, ruido: float, previos: list[bytes]) -> str | None:
+    def _grabar_respuesta(self, stream, ruido: float, previos: list[bytes],
+                          energias: deque[float] | None = None) -> str | None:
         """Graba una respuesta corta hasta 0,8 s de silencio (máx. 4 s).
 
         Las frases largas se descartan: una respuesta es «sí», «no», «confirmo»…
-        y así una conversación de fondo no se toma por una confirmación.
+        y así una conversación de fondo no se toma por una confirmación. ``energias`` recibe lo grabado
+        (2026-12-13): un ruido que aparece mientras se graba también se aprende.
         """
         umbral = umbral_voz(ruido)
         bloques = list(previos)
@@ -390,7 +407,10 @@ class DetectorPalabraActivacion(threading.Thread):
                 self.ultima_cortada = False
                 return None
             bloques.append(bloque)
-            if rms(bloque) >= umbral:
+            energia = rms(bloque)
+            if energias is not None:
+                energias.append(energia)
+            if energia >= umbral:
                 voz += 1
                 silencio = 0.0
             else:
@@ -398,19 +418,25 @@ class DetectorPalabraActivacion(threading.Thread):
             if silencio >= SILENCIO_RESPUESTA - _EPS:
                 break
             if len(bloques) * SEGUNDOS_POR_BLOQUE >= MAXIMO_RESPUESTA:
+                logging.info("Respuesta descartada: el sonido siguió %.0f s sin pausa (ruido %.0f, umbral %.0f).",
+                             MAXIMO_RESPUESTA, ruido, umbral)
                 return None  # demasiado larga para ser una respuesta
         duracion_voz = voz * SEGUNDOS_POR_BLOQUE
         if not MINIMO_VOZ_RESPUESTA <= duracion_voz <= MAXIMO_VOZ_RESPUESTA:
+            logging.debug("Respuesta descartada: %.2f s de voz.", duracion_voz)
             return None
         return guardar_wav(bloques)
 
-    def _grabar_frase(self, stream, ruido: float, previos: list[bytes]) -> str | None:
+    def _grabar_frase(self, stream, ruido: float, previos: list[bytes],
+                      energias: deque[float] | None = None) -> str | None:
         """Escucha continua: graba la frase hasta el silencio (máx. ``MAXIMO_FRASE``).
 
-        Se descarta si la voz dura menos de 0,35 s (un golpe, una tos, un clic).
+        Se descarta si la voz dura menos de 0,35 s (un golpe, una tos, un clic). ``energias``: el fondo de
+        antes (siembra el piso desde el primer bloque) y recibe lo grabado (2026-12-13).
         """
         segmentador = SegmentadorVoz(ruido, espera_inicio=0.0, silencio_final=SILENCIO_FRASE,
                                      maximo=MAXIMO_FRASE, ignorar_inicio=0.0)
+        segmentador.energias.extend(energias or ())
         bloques = list(previos)
         terminado = False
         for bloque in bloques:
@@ -421,8 +447,18 @@ class DetectorPalabraActivacion(threading.Thread):
                 logging.info("Grabación descartada: la escucha se pausó a mitad de camino.")
                 self.ultima_cortada = False
                 return None
+            if self.escucha_libre is not None and self.escucha_libre():
+                # 2026-12-13: la frase anterior abrió una confirmación (cambio de monitores) mientras el fondo
+                # seguía grabando hasta el tope de 25 s; el «sí» quedaba dentro de este trozo y la confirmación
+                # vencía. Se descarta y el bucle pasa enseguida a escuchar la respuesta.
+                logging.info("Frase descartada: se abrió una confirmación; se escucha la respuesta.")
+                self.ultima_cortada = False
+                return None
             bloques.append(bloque)
-            terminado = segmentador.agregar(rms(bloque))
+            energia = rms(bloque)
+            if energias is not None:
+                energias.append(energia)
+            terminado = segmentador.agregar(energia)
         voz = len(segmentador._voz) * SEGUNDOS_POR_BLOQUE
         # Se cortó por el tope mientras seguías hablando (no por un silencio): el resto viene después.
         self.ultima_cortada = (segmentador.duracion >= MAXIMO_FRASE - _EPS
