@@ -60,6 +60,10 @@ FIGURAS: dict[str, tuple] = {
                  ("punto", 8, 17)),
     "musica": (("linea", (9, 17.5), (9, 6), (20, 4), (20, 15.5)), ("circulo", 6.5, 17.5, 2.6),
                ("circulo", 17.5, 15.5, 2.6)),
+    # Ubicar el widget de juegos (2026-12-14): una pantalla con el widget arriba, en el medio o abajo.
+    "pos_arriba": (("rect_redondo", 2.5, 4, 21.5, 20, 2), ("rect", 8, 7, 16, 9.5)),
+    "pos_centro": (("rect_redondo", 2.5, 4, 21.5, 20, 2), ("rect", 8, 10.75, 16, 13.25)),
+    "pos_abajo": (("rect_redondo", 2.5, 4, 21.5, 20, 2), ("rect", 8, 14.5, 16, 17)),
     # Botones sobre el video de una cámara ampliada (2026-12-14). Escuchar y hablar usan «auriculares» y «mic».
     "luz": (("arco", 6, 3, 18, 15, 135, 45), ("linea", (7.8, 13.2), (9, 16.5), (15, 16.5), (16.2, 13.2)),
             ("linea", (9.5, 19), (14.5, 19)), ("linea", (10.5, 21.5), (13.5, 21.5))),

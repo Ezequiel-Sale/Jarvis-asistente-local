@@ -85,6 +85,16 @@ class _App:
         return [dict(p) for p in self.acciones.get(nombre.casefold(), [])]
 
 
+class UbicarTests(unittest.TestCase):
+    def test_posicion_para(self):
+        area = (1920, 0, 3840, 1040)  # el segundo monitor
+        self.assertEqual(w.posicion_para("arriba", area, (400, 600), 32), (2680, 32))
+        self.assertEqual(w.posicion_para("centro", area, (400, 600), 32), (2680, 220))
+        self.assertEqual(w.posicion_para("abajo", area, (400, 600), 32), (2680, 408))
+        # Más alto que el monitor: no se sale por arriba.
+        self.assertEqual(w.posicion_para("abajo", area, (400, 1200), 32), (2680, 0))
+
+
 class WidgetTests(unittest.TestCase):
     def setUp(self):
         try:
@@ -235,6 +245,26 @@ class WidgetTests(unittest.TestCase):
             self.root.update()
             time.sleep(0.02)
         w.WidgetJuegos.al_fondo.assert_called()
+        widget.ocultar()
+
+    def test_botones_para_ubicarlo(self):
+        """2026-12-14: centrado arriba, en el medio o abajo del monitor, sin la barra de tareas."""
+        app = _App(self.root, [_juego("Juego")], {})
+        widget = w.WidgetJuegos(app)
+        widget.mostrar()
+        self.assertEqual(set(widget.botones_ubicar), {"arriba", "centro", "abajo"})
+        widget.ventana.geometry(f"{w.ANCHO}x{w.ALTO}+300+200")
+        self.root.update()
+        area = (0, 0, 1920, 1040)  # 1080 menos la barra de tareas
+        with patch.object(w, "area_de_trabajo", return_value=area):
+            for donde, y in (("arriba", w.MARGEN), ("centro", (1040 - w.ALTO) // 2),
+                             ("abajo", 1040 - w.ALTO - w.MARGEN)):
+                widget.botones_ubicar[donde].invoke()
+                self.root.update()
+                self.assertEqual((widget.ventana.winfo_x(), widget.ventana.winfo_y()), ((1920 - w.ANCHO) // 2, y))
+                self.assertEqual(self.prefs[w.PREF_POSICION], f"{(1920 - w.ANCHO) // 2},{y}")
+        widget.botones_ubicar["centro"].event_generate("<Enter>")
+        self.assertEqual(widget.aviso.cget("text"), "Centrar en la pantalla")
         widget.ocultar()
 
     def test_top_left_corner_keeps_the_opposite_side(self):

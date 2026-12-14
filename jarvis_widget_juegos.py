@@ -166,6 +166,52 @@ def _en_pantalla(x: int, y: int) -> bool:
         return True
 
 
+UBICACIONES = (  # (dónde, ícono de jarvis_iconos, texto del pie al pasar el mouse)
+    ("arriba", "pos_arriba", "Centrar arriba"),
+    ("centro", "pos_centro", "Centrar en la pantalla"),
+    ("abajo", "pos_abajo", "Centrar abajo"),
+)
+
+
+def area_de_trabajo(x: int, y: int) -> tuple[int, int, int, int] | None:
+    """(izquierda, arriba, derecha, abajo) del monitor de ese punto, sin la barra de tareas."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
+                        ("dwFlags", wintypes.DWORD)]
+
+        user32 = ctypes.windll.user32
+        user32.MonitorFromPoint.restype = wintypes.HMONITOR
+        monitor = user32.MonitorFromPoint(wintypes.POINT(x, y), 2)  # MONITOR_DEFAULTTONEAREST
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(info)
+        if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return None
+        r = info.rcWork
+        return r.left, r.top, r.right, r.bottom
+    except Exception:
+        logging.debug("No se pudo leer el área del monitor.", exc_info=True)
+        return None
+
+
+def posicion_para(donde: str, area: tuple[int, int, int, int], tamano: tuple[int, int],
+                  margen: int = MARGEN) -> tuple[int, int]:
+    """Esquina de arriba a la izquierda para dejar el widget centrado a lo ancho y arriba, en el medio o abajo."""
+    izquierda, arriba, derecha, abajo = area
+    ancho, alto = tamano
+    x = izquierda + max(0, (derecha - izquierda - ancho) // 2)
+    if donde == "arriba":
+        y = arriba + margen
+    elif donde == "abajo":
+        y = abajo - alto - margen
+    else:
+        y = arriba + (abajo - arriba - alto) // 2
+    return x, max(arriba, y)
+
+
 class WidgetJuegos:
     def __init__(self, app) -> None:
         self.app = app
@@ -473,6 +519,18 @@ class WidgetJuegos:
             otra.bind("<ButtonRelease-1>", self._soltar_estirar)
             self.agarraderas[esquina] = otra
         tk.Label(pie, text="● JARVIS", bg=self._clave, fg=t.CYAN, font=("Segoe UI", _f(8), "bold")).pack(side="right")
+        # Ubicar el widget (2026-12-14, pedido del usuario): centrado arriba, en el medio o abajo de su monitor.
+        ubicar = tk.Frame(pie, bg=self._clave)
+        ubicar.pack(side="left")
+        self.botones_ubicar = {}
+        for donde, icono, texto in UBICACIONES:
+            foto = self._icono(icono, t.ORB_BRIGHT, _px(16))
+            boton = self._boton(ubicar, "", lambda d=donde: self.ubicar(d), image=foto, ancho=_px(24),
+                                height=_px(20))
+            boton.pack(side="left", padx=(0, 4))
+            boton.bind("<Enter>", lambda _e, x=texto: self.aviso.configure(text=x, fg=t.TEXT))
+            boton.bind("<Leave>", lambda _e: self._aviso_normal())
+            self.botones_ubicar[donde] = boton
         # El aviso va último: con el widget angosto se recorta él, no «JARVIS» ni la agarradera.
         self.aviso = tk.Label(pie, text="", bg=self._clave, fg=t.MUTED, font=("Segoe UI", _f(8)), anchor="w")
         self.aviso.pack(side="left", fill="x", expand=True, padx=(8, 0))  # deja lugar a «◣»
@@ -1003,6 +1061,29 @@ class WidgetJuegos:
         if self._arrastre is not None:
             dx, dy = self._arrastre
             self.ventana.geometry(f"+{evento.x_root - dx}+{evento.y_root - dy}")
+
+    def _icono(self, nombre: str, color: str, tamano: int):
+        """Íconos de línea propios del widget (su caché vive mientras viva Jarvis)."""
+        cache = self.__dict__.get("_cache_iconos")
+        if cache is None:
+            import jarvis_iconos
+
+            cache = self._cache_iconos = jarvis_iconos.Iconos(self.app.root)
+        return cache.foto(nombre, color, tamano)
+
+    def ubicar(self, donde: str) -> None:
+        """«arriba», «centro» o «abajo»: centrado a lo ancho en el monitor donde está, sin la barra de tareas."""
+        if not self.visible:
+            return
+        ancho, alto = self.ventana.winfo_width(), self.ventana.winfo_height()
+        centro = (self.ventana.winfo_x() + ancho // 2, self.ventana.winfo_y() + alto // 2)
+        area = area_de_trabajo(*centro) or (0, 0, self.app.root.winfo_screenwidth(),
+                                             self.app.root.winfo_screenheight())
+        x, y = posicion_para(donde, area, (ancho, alto))
+        self.ventana.geometry(f"+{x}+{y}")
+        self.ventana.update_idletasks()
+        self._guardar(PREF_POSICION, f"{x},{y}")
+        self.al_fondo()
 
     def _soltar(self, _evento) -> None:
         if self._arrastre is None:
