@@ -266,9 +266,14 @@ class Verificador:
         self.ruta_huella.unlink(missing_ok=True)
         self._huella, self._huella_leida = None, True
 
-    def buscar_tramo(self, muestras: np.ndarray, exigencia: str) -> tuple[int, int, float] | None:
+    def buscar_tramo(self, muestras: np.ndarray, exigencia: str, *,
+                     de_punta_a_punta: bool = False) -> tuple[int, int, float] | None:
         """Tu voz dentro de un trozo largo con otras voces o sonido de fondo: ``(inicio, fin, parecido)``
-        en muestras (con margen) del tramo continuo que más se parece a tu huella, o None."""
+        en muestras (con margen) del tramo continuo que más se parece a tu huella, o None.
+
+        ``de_punta_a_punta`` (para un trozo que ya pasó entero como tu voz): de la primera a la última ventana
+        que se parece a tu huella. 2026-12-13: una orden larga («pensá y decime…», 10 s de voz) se cortaba en
+        la primera pausa con ventanas menos parecidas y se transcribía solo un pedazo de 3 s."""
         propia = self.huella()
         if propia is None:
             return None
@@ -287,13 +292,17 @@ class Verificador:
         if not validos:
             return None
         mejor, centro = max(validos)
+        margen = int(MARGEN_TRAMO * FRECUENCIA)
+        if de_punta_a_punta:
+            izquierda, derecha = min(i for _, i in validos), max(i for _, i in validos)
+            return (max(0, inicios[izquierda] - margen), min(len(muestras), inicios[derecha] + ventana + margen),
+                    mejor)
         izquierda = derecha = centro
         minimo = umbral - TOLERANCIA_TRAMO
         while izquierda > 0 and parecidos[izquierda - 1] is not None and parecidos[izquierda - 1] >= minimo:
             izquierda -= 1
         while derecha < len(inicios) - 1 and parecidos[derecha + 1] is not None and parecidos[derecha + 1] >= minimo:
             derecha += 1
-        margen = int(MARGEN_TRAMO * FRECUENCIA)
         return (max(0, inicios[izquierda] - margen), min(len(muestras), inicios[derecha] + ventana + margen),
                 mejor)
 

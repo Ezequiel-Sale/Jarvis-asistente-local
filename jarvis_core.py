@@ -804,14 +804,29 @@ def borrar_historial_conversaciones() -> str:
     return conversacion_id
 
 
+def texto_para_piper(texto: str, *, simple: bool = False) -> str:
+    """El texto que se le manda a Piper (2026-12-13). Unos puntos suspensivos «…» seguidos de un cierre
+    («…, …»», «(hola, …)») dejan una oración sin nada que decir y Piper falla con «# channels not specified»:
+    la respuesta entera se quedaba sin voz. Con ``simple`` quedan solo letras, números y la puntuación
+    común (el segundo intento, por si aparece otra combinación rara)."""
+    texto = texto.replace("…", "...")
+    if simple:
+        texto = re.sub(r"[^\w\s.,;:¿?¡!%-]", " ", texto)
+        texto = re.sub(r"[ \t]+", " ", texto)
+    return texto
+
+
 def generar_audio_tts(
     respuesta: str,
     identificador: str | None = None,
     *,
     voz: str | None = None,
     hablante: str | None = None,
+    _simple: bool = False,
 ) -> str:
     """Sintetiza con Piper. Sin ``voz`` usa la elegida (``VOZ_PIPER``/``VOZ_HABLANTE``)."""
+    original = respuesta
+    respuesta = texto_para_piper(respuesta, simple=_simple)
     if identificador is None:
         identificador = guardar_respuesta(respuesta)
     RESPONSES_DIR.mkdir(parents=True, exist_ok=True)
@@ -881,7 +896,15 @@ def generar_audio_tts(
         logging.info("⏱️ TTS: %.2fs", time.perf_counter() - inicio)
         registrar_latencia("tts", time.perf_counter() - inicio)
         return str(ruta_salida)
-    except (OSError, ValueError, KeyError, RuntimeError) as e:
+    except RuntimeError as e:
+        if not _simple and "channels not specified" in str(e) and any(ch.isalnum() for ch in original):
+            logging.warning("Piper no pudo con algún signo del texto; reintento con el texto simplificado.")
+            return generar_audio_tts(original, identificador, voz=voz, hablante=hablante, _simple=True)
+        ERROR_COUNTER.labels(modulo="TTS").inc()
+        logging.error("TTS falló tras %.2fs: %s", time.perf_counter() - inicio, e)
+        registrar_latencia("tts", time.perf_counter() - inicio, ok=False)
+        raise
+    except (OSError, ValueError, KeyError) as e:
         ERROR_COUNTER.labels(modulo="TTS").inc()
         logging.error("TTS falló tras %.2fs: %s", time.perf_counter() - inicio, e)
         registrar_latencia("tts", time.perf_counter() - inicio, ok=False)

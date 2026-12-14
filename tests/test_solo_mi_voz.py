@@ -136,6 +136,19 @@ class VerifierTests(unittest.TestCase):
         self.assertLess(fin - inicio, 5.0)  # solo tu tramo (con margen), no los 11 s
         self.assertIsNone(self.ver.buscar_tramo(_voz(8.0, 5000), "media"))  # sin tu voz: nada
 
+    def test_accepted_clip_keeps_your_voice_from_first_to_last_window(self) -> None:
+        """2026-12-13: una orden larga ya aceptada se cortaba en la primera pausa (3 s de 10)."""
+        mia = self.ver.huella_de(_voz(2.0, 200))[0]
+        self.ver.guardar_huella([mia])
+        # Tu voz, una pausa con otro sonido en el medio y tu voz de nuevo; después, un video.
+        clip = np.concatenate([_voz(3.0, 200), _voz(1.5, 5000), _voz(3.0, 200), _voz(4.0, 5000)])
+        continuo = self.ver.buscar_tramo(clip, "media")
+        entero = self.ver.buscar_tramo(clip, "media", de_punta_a_punta=True)
+        self.assertLess(continuo[1] - continuo[0], 4.5 * h.FRECUENCIA)  # el de antes: solo un pedazo
+        self.assertLessEqual(entero[0], 0.5 * h.FRECUENCIA)
+        self.assertGreaterEqual(entero[1], 7.5 * h.FRECUENCIA)  # las dos partes de tu frase
+        self.assertLess(entero[1], 10.0 * h.FRECUENCIA)  # sin el video del final
+
     def test_damaged_print_means_not_registered(self) -> None:
         (self.carpeta / h.ARCHIVO_HUELLA).write_text("{roto", encoding="utf-8")
         self.assertFalse(h.Verificador(self.carpeta).registrada())

@@ -838,7 +838,8 @@ class VozMixin:
             muestras = jarvis_hablante.leer_wav(audio_path)
             if not aceptado and jarvis_hablante.solo_voz(muestras)[1] < self.TRAMO_DESDE:
                 return None
-            tramo = self.speaker_verifier.buscar_tramo(muestras, self._speaker_strictness)
+            # Si el trozo entero ya pasó, solo se recortan las puntas (un video antes o después de tu frase).
+            tramo = self.speaker_verifier.buscar_tramo(muestras, self._speaker_strictness, de_punta_a_punta=aceptado)
         except Exception:
             logging.exception("No se pudo buscar tu voz dentro del trozo.")
             return audio_path if aceptado else None

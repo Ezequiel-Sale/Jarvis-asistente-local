@@ -240,7 +240,43 @@ def _frase_especifica(herramienta: str, a: dict) -> str | None:
     if herramienta == "screen_click":
         texto = f" y escribir «{a['text']}»" if a.get("text") else ""
         return f"Hacer clic en la pantalla{texto}"
+    if herramienta == "schedule_routine":
+        return _describir_rutina(a)
     return None
+
+
+def _describir_rutina(a: dict) -> str:
+    """«Programar rutina» en texto (2026-12-13, pedido del usuario: se mostraba el JSON de los pasos):
+    nombre, cuándo se ejecuta y la lista de pasos, cada uno en palabras."""
+    import jarvis_routines
+
+    lineas = [f"Nombre: {a['name']}"] if a.get("name") else []
+    try:
+        disparador = jarvis_routines._validate_trigger(str(a.get("trigger") or "time"))
+        if disparador == jarvis_routines.DISPARADOR_FRASE:
+            frases = tuple(f.strip() for f in str(a.get("phrases") or a.get("name") or "").split(",") if f.strip())
+        else:
+            frases = (str(a["program"]),) if a.get("program") else ()
+        dias = jarvis_routines._parse_days(a.get("days") or "1,2,3,4,5,6,7")
+        cuando = jarvis_routines.describir_disparador(disparador, str(a.get("time") or ""), dias, frases)
+        lineas.append(f"Cuándo: {cuando}{', una sola vez' if a.get('once') else ''}")
+    except (ValueError, TypeError):
+        pass
+    try:
+        pasos = json.loads(a.get("steps_json") or "[]")
+    except (TypeError, ValueError):
+        pasos = None
+    if isinstance(pasos, list) and pasos:
+        lineas.append("Pasos:")
+        for numero, paso in enumerate(pasos, 1):
+            if isinstance(paso, dict) and paso.get("tool"):
+                argumentos = paso.get("arguments") if isinstance(paso.get("arguments"), dict) else {}
+                lineas.append(f"  {numero}. {describir_paso(str(paso['tool']), argumentos) or paso['tool']}")
+    elif a.get("steps_json"):
+        lineas.append("Pasos: no se pudieron leer")
+    if "automatic" in a:
+        lineas.append("Se ejecuta sin preguntar" if a["automatic"] else "Pregunta antes de ejecutarse")
+    return "\n".join(lineas)
 
 
 def describir_paso(herramienta: str, argumentos: dict) -> str:
