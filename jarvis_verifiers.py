@@ -235,7 +235,18 @@ def crear_verificadores(host: VerifierHost) -> dict[str, Verificador]:
             return Verificacion(True, "Equalizer APO tiene el ajuste nuevo.")
         return Verificacion(False, "el archivo de Equalizer APO no quedó con el ajuste nuevo.")
 
+    def verificar_luces(arguments: Mapping[str, object], _result: object) -> Verificacion:
+        """Relee los focos: prendidos o apagados, en color o en blanco, y el brillo pedido."""
+        import jarvis_focos
+
+        try:
+            bien, motivo = jarvis_focos.comprobar(dict(arguments))
+        except (RuntimeError, ValueError) as error:
+            return Verificacion(False, str(error))
+        return Verificacion(bien, motivo)
+
     return {
+        "lights_control": verificar_luces,
         "audio_equalizer": verificar_ecualizador,
         "games_widget": verificar_widget_juegos,
         "set_theme": verificar_tema,

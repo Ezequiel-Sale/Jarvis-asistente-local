@@ -86,6 +86,7 @@ from jarvis_app_movil import MovilMixin
 from jarvis_app_ajustes import AjustesMixin
 from jarvis_app_juego import JuegoMixin
 from jarvis_app_tv import TvMixin
+from jarvis_app_focos import FocosMixin
 from jarvis_app_herramientas import HerramientasMixin
 from jarvis_app_gestos import GestosMixin
 from jarvis_player import AudioPlayerMixin
@@ -118,6 +119,7 @@ class JarvisApp(
     AjustesMixin,
     JuegoMixin,
     TvMixin,
+    FocosMixin,
     HerramientasMixin,
     GestosMixin,
     VistasMixin,

@@ -38,3 +38,5 @@ google-auth==2.62.2
 google-auth-oauthlib==1.5.0
 google-auth-httplib2==0.4.4
 msal==1.39.0
+# Focos inteligentes Tuya por la red local (AURA, 2026-12-15). tinytuya trae cryptography y colorama.
+tinytuya==1.22.0

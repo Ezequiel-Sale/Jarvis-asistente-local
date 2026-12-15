@@ -35,6 +35,8 @@ class ToolEventHost(Protocol):
     def _tool_set_jarvis_audio(self, enabled: bool) -> str: ...
     def _tool_audio_equalizer(self, **argumentos) -> str: ...
     def _tool_restart_noise_suppression(self) -> str: ...
+    def _tool_lights_control(self, **argumentos) -> str: ...
+    def _tool_lights_status(self, light: str | None = None) -> str: ...
 
     def _tool_pause_listening(self, seconds: int = 60) -> str: ...
 
@@ -1372,6 +1374,48 @@ def crear_registro_herramientas(
         host._tool_tv_status,
         label="Estado de la tele",
         timeout_seconds=15,
+    )
+    import jarvis_focos
+
+    registry.register(
+        "lights_control",
+        (
+            "Controla los focos inteligentes de la casa (Wi-Fi, Tuya): on/off/toggle (prender, apagar, "
+            "alternar), brightness (level 1-100; 0 apaga), brighter/dimmer (subir o bajar el brillo), color "
+            "(color: " + ", ".join(jarvis_focos.COLORES) + "; level opcional), white (blanco; temperature "
+            "0 cálido a 100 frío, level opcional). light es el nombre o lugar del foco («cuarto») o «todas»; "
+            "vacío si hay uno solo. No es la luz nocturna de Windows ni la luz de las cámaras."
+        ),
+        {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": list(jarvis_focos.ACCIONES)},
+                "light": {"type": "string", "maxLength": 60},
+                "level": {"type": "integer", "minimum": 0, "maximum": 100},
+                "color": {"type": "string", "enum": list(jarvis_focos.COLORES)},
+                "temperature": {"type": "integer", "minimum": 0, "maximum": 100},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+        lambda **argumentos: host._tool_lights_control(**argumentos),
+        risk=ToolRisk.LOW,  # solo luces: así las rutinas por horario las usan sin preguntar, como la tele
+        label="Control de las luces",
+        timeout_seconds=30,
+        verifier=verificadores.get("lights_control"),
+    )
+    registry.register(
+        "lights_status",
+        "Solo lectura. Si los focos inteligentes están prendidos, en blanco o en color, y su brillo.",
+        {
+            "type": "object",
+            "properties": {"light": {"type": "string", "maxLength": 60}},
+            "required": [],
+            "additionalProperties": False,
+        },
+        lambda **argumentos: host._tool_lights_status(**argumentos),
+        label="Estado de las luces",
+        timeout_seconds=30,
     )
     registry.register(
         "show_commands_help",

@@ -24,6 +24,7 @@ CORREO = "correo"
 SISTEMA = "sistema"
 CAMARAS = "camaras"
 SONIDO = "sonido"
+LUCES = "luces"
 
 # Medido 2026-11-19 (bonsai-2:27b): ocultar las de tele, GPU, monitores y rutinas empeoró casos ajenos
 # («Abrí una pestaña nueva y andá a github.com»: 3/3 bien con todas, 0/3 sin ellas). Por eso solo se
@@ -98,6 +99,11 @@ TEMAS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
         frozenset({"audio_equalizer", "restart_noise_suppression"}),
         re.compile(r"\b(?:ecualiz\w*|equalizer|eq|graves|agudos|medios|bajos|ganancia|preamp\w*|"
                    r"microfono|auriculares|parlantes|sonido|supresion|ruido|adrenalin|amd)\b"),
+    ),
+    # 2026-12-15 (AURA): los focos inteligentes, solo si se habla de luces.
+    LUCES: (
+        frozenset({"lights_control", "lights_status"}),
+        re.compile(r"\b(?:luz|luces|focos?|lamparas?|brillo|ilumin\w*|oscur\w*|cuarto|habitacion|pieza)\b"),
     ),
     CORREO: (
         frozenset({"email_unread", "email_read", "email_send", "calendar_events", "calendar_create", "connect_account"}),

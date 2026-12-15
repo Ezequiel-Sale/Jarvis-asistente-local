@@ -123,6 +123,7 @@ _ROUTINE_ALLOWED_TOOLS = frozenset(
         "video_fullscreen",
         "video_theater",
         "tv_control",
+        "lights_control",
         "press_window_button",
         "routine_wait",
         "say_text",

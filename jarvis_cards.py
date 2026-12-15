@@ -38,7 +38,7 @@ ICONOS = {
     "list_top_processes": "📊", "list_open_applications": "🗂",
     "get_current_datetime": "🕒", "morning_briefing": "☀", "undo_last_action": "↶",
     "show_commands_help": "?", "find_files": "🔎", "open_file": "📄",
-    "tv_control": "📺", "tv_open_app": "📺", "tv_status": "📺", "press_window_button": "🖱", "routine_wait": "⏳", "say_text": "🗣", "notify_phone": "📱",
+    "tv_control": "📺", "tv_open_app": "📺", "tv_status": "📺", "lights_control": "💡", "lights_status": "💡", "press_window_button": "🖱", "routine_wait": "⏳", "say_text": "🗣", "notify_phone": "📱",
     "close_program": "✖", "get_jarvis_diagnostics": "🩺",
 }
 ORIGENES = {"directo": "directo", "agente": "IA", "rutina": "rutina", "frase": "frase", "pantalla": "pantalla",
@@ -195,6 +195,16 @@ def _frase_especifica(herramienta: str, a: dict) -> str | None:
         return {"power_on": "Encender la tele", "power_off": "Apagar la tele", "mute": "Silenciar la tele",
                 "play": "Dar play en la tele", "pause": "Pausar la tele", "play_pause": "Pausar o reanudar la tele",
                 "home": "Ir al inicio de la tele", "back": "Volver atrás en la tele"}.get(accion, f"Tele: {accion}")
+    if herramienta == "lights_control" and accion:
+        cual = "las luces" if a.get("light") in (None, "", "todas") else f"la luz «{a['light']}»"
+        if accion == "brightness":
+            return f"Poner {cual} al {a.get('level', '?')} %"
+        if accion == "color":
+            return f"Poner {cual} en {a.get('color', 'color')}"
+        if accion == "white":
+            return f"Poner {cual} en blanco"
+        return {"on": f"Prender {cual}", "off": f"Apagar {cual}", "toggle": f"Prender o apagar {cual}",
+                "brighter": f"Subir el brillo de {cual}", "dimmer": f"Bajar el brillo de {cual}"}.get(accion)
     if herramienta == "tv_open_app" and a.get("app"):
         import jarvis_tv
 
