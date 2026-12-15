@@ -85,6 +85,12 @@ class ScreenActivity : Activity() {
     private lateinit var padChip: View
     private lateinit var audioChip: TextView
     private lateinit var keys: LinearLayout
+    private lateinit var handle: TextView
+    private var keysWanted = false
+
+    /** En pantalla completa las barras se ocultan solas (2026-12-15, pedido del usuario: tapaban el vídeo). */
+    private val hideBars = Runnable { setBars(false) }
+    private val BARS_MS = 3500L
     private var sender: TouchpadSender? = null
     private var touchpadOn = false
 
@@ -267,6 +273,7 @@ class ScreenActivity : Activity() {
             "Tab" to "tab", "Alt+Tab" to "alttab", "⊞" to "win")) {
             keys.addView(chip(label, R.color.cyan) {
                 if (action == "type") typeOnPc() else sender?.key(action)
+                if (landscape) setBars(true)  // usándolas, no se van
             }.apply { background = rounded(getColor(R.color.panel_light), getColor(R.color.border)); gravity = Gravity.CENTER },
                 LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(3) })
         }
@@ -322,6 +329,16 @@ class ScreenActivity : Activity() {
         fullTitle = monoLabel("", getColor(R.color.accent_light), 12f)
         topBar.addView(fullTitle, LinearLayout.LayoutParams(0, -2, 1f))
         fullKeysSlot = FrameLayout(this)
+        // Con las barras ocultas, un botoncito en la esquina las vuelve a mostrar (con el touchpad, el toque es un clic
+        // en la PC y no sirve para eso).
+        handle = TextView(this).apply {
+            contentDescription = "Mostrar los controles"
+            centerIcon(R.drawable.ic_menu, getColor(R.color.accent_light), 20)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x9905070C.toInt()) }
+            alpha = 0.7f
+            visibility = View.GONE
+            setOnClickListener { setBars(true) }
+        }
 
         screenRoot = FrameLayout(this).apply { setBackgroundColor(getColor(R.color.bg)) }
         setContentView(screenRoot)
@@ -364,9 +381,13 @@ class ScreenActivity : Activity() {
             fullscreen.addView(keys, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
                 setMargins(dp(8), 0, dp(8), dp(8))
             })
+            (handle.parent as? ViewGroup)?.removeView(handle)
+            fullscreen.addView(handle, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.START).apply {
+                setMargins(dp(10), dp(10), 0, 0)
+            })
             screenRoot.addView(fullscreen, FrameLayout.LayoutParams(-1, -1))
-            topBar.visibility = View.VISIBLE
             systemBars(false)
+            setBars(true)
         } else {
             stage.fixedRatio = true
             stage.background = rounded(getColor(R.color.panel_light), getColor(R.color.border_strong))
@@ -375,9 +396,11 @@ class ScreenActivity : Activity() {
             keysSlot.addView(keys, FrameLayout.LayoutParams(-1, -2))
             screenRoot.addView(panel, FrameLayout.LayoutParams(-1, -1))
             systemBars(true)
+            ui.removeCallbacks(hideBars)
+            info.visibility = View.VISIBLE
+            quality.visibility = View.VISIBLE
+            keys.visibility = if (keysWanted) View.VISIBLE else View.GONE
         }
-        info.visibility = View.VISIBLE
-        quality.visibility = View.VISIBLE
     }
 
     private fun exitFullscreen() {
@@ -476,13 +499,23 @@ class ScreenActivity : Activity() {
         setOnClickListener { action() }
     }
 
-    /** En pantalla completa, un toque muestra u oculta la barra de arriba y los datos del vídeo. */
+    /** En pantalla completa, un toque muestra u oculta la barra de arriba, los datos del vídeo y las teclas. */
     private fun toggleBars() {
         if (!landscape) return
-        val state = if (topBar.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+        setBars(topBar.visibility != View.VISIBLE)
+    }
+
+    /** Muestra u oculta los controles de la pantalla completa; a la vista, se van solos a los ``BARS_MS``. */
+    private fun setBars(show: Boolean) {
+        ui.removeCallbacks(hideBars)
+        if (!landscape) return
+        val state = if (show) View.VISIBLE else View.GONE
         topBar.visibility = state
         info.visibility = state
         quality.visibility = state
+        keys.visibility = if (show && keysWanted) View.VISIBLE else View.GONE
+        handle.visibility = if (show) View.GONE else View.VISIBLE
+        if (show) ui.postDelayed(hideBars, BARS_MS)
     }
 
     // --- Puntero, «¿Qué es esto?», touchpad y audio -------------------------------------
@@ -573,7 +606,8 @@ class ScreenActivity : Activity() {
         }
         paintCard(padChip, on, R.color.violet)
         padSubtitle.text = if (on) "Activado · riesgo alto" else "Desactivado"
-        keys.visibility = if (on) View.VISIBLE else View.GONE
+        keysWanted = on
+        keys.visibility = if (on && (!landscape || topBar.visibility == View.VISIBLE)) View.VISIBLE else View.GONE
     }
 
     private fun typeOnPc() {

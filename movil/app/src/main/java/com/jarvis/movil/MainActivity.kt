@@ -68,6 +68,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        findViewById<android.widget.FrameLayout>(R.id.aura_slot).addView(AuraBadge(this))
         prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
         status = findViewById(R.id.status)
         setup = findViewById(R.id.setup)

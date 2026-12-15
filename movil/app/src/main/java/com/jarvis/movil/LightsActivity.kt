@@ -202,6 +202,7 @@ class LightsActivity : JarvisActivity() {
 
     private fun render(answer: JSONObject) {
         data = answer
+        AuraBadge.remember(this, answer)
         val all = lights()
         val ids = (0 until all.length()).map { all.getJSONObject(it).optString("id") }
         if (selected !in ids && !(selected == "all" && ids.size > 1)) selected = ids.firstOrNull()

@@ -247,8 +247,138 @@ fun Activity.header(section: String, vararg trailing: View): LinearLayout = Line
         letterSpacing = 0.22f
     })
     names.addView(monoLabel(section.uppercase(), getColor(R.color.muted), 10f))
-    addView(names, LinearLayout.LayoutParams(0, -2, 1f))
+    addView(names, LinearLayout.LayoutParams(-2, -2))
+    // AURA al lado de Jarvis, en todas las pantallas (2026-12-15, como en la PC).
+    addView(View(this@header).apply { setBackgroundColor(getColor(R.color.border_strong)) },
+        LinearLayout.LayoutParams(dp(1), dp(26)).apply { marginStart = dp(12); marginEnd = dp(10) })
+    addView(AuraBadge(this@header, active = section.startsWith("AURA"), compact = trailing.size > 1))
+    addView(View(this@header), LinearLayout.LayoutParams(0, 1, 1f))
     for (view in trailing) addView(view)
+}
+
+/**
+ * Insignia de AURA (2026-12-15): un punto con el halo del color de las luces, «AURA» y cuántas están prendidas.
+ * Tocarla abre la última pantalla de AURA (Luces, Tele o Cámaras). Los datos salen de /api/lights: los guarda
+ * ``remember`` (la pantalla de Luces cada vez que se actualiza) y, si tienen más de 30 s, se piden al mostrarla.
+ */
+class AuraBadge(context: Context, private val active: Boolean = false, private val compact: Boolean = false) :
+    LinearLayout(context) {
+    private val dot = object : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = context.dp(2).toFloat()
+            color = context.getColor(R.color.violet)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val cx = width / 2f
+            val cy = height / 2f
+            val r = minOf(width, height) / 2f
+            val c = color
+            if (on > 0 && c != null) {
+                paint.shader = android.graphics.RadialGradient(cx, cy, r, intArrayOf(c, android.graphics.Color.argb(110,
+                    android.graphics.Color.red(c), android.graphics.Color.green(c), android.graphics.Color.blue(c)),
+                    android.graphics.Color.TRANSPARENT), floatArrayOf(0f, 0.45f, 1f), android.graphics.Shader.TileMode.CLAMP)
+                canvas.drawCircle(cx, cy, r, paint)
+            } else canvas.drawCircle(cx, cy, r * 0.42f, ring)
+        }
+    }
+    private val name = TextView(context)
+    private val detail = TextView(context)
+    private val prefs = context.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+    private val on get() = prefs.getInt("aura_on", 0)
+    private val total get() = prefs.getInt("aura_total", 0)
+    private val color: Int? get() = prefs.getString("aura_color", null)?.let {
+        try { android.graphics.Color.parseColor(it) } catch (e: IllegalArgumentException) { null }
+    }
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        contentDescription = "AURA: luces, tele y cámaras"
+        background = RippleDrawable(ColorStateList.valueOf(context.getColor(R.color.hover)), null, null)
+        setPadding(context.dp(2), context.dp(4), context.dp(6), context.dp(4))
+        addView(dot, LayoutParams(context.dp(22), context.dp(22)))
+        val texts = LinearLayout(context).apply { orientation = VERTICAL; setPadding(context.dp(6), 0, 0, 0) }
+        name.apply {
+            text = "AURA"
+            textSize = 14f
+            typeface = headingFont()
+            letterSpacing = 0.18f
+            setTextColor(context.getColor(if (active) R.color.cyan else R.color.violet))
+        }
+        detail.apply {
+            textSize = 9f
+            typeface = headingFont()
+            letterSpacing = 0.08f
+            setTextColor(context.getColor(R.color.muted))
+        }
+        texts.addView(name)
+        if (!compact) texts.addView(detail)  // con dos botones a la derecha no entra (p. ej. Pantalla)
+        addView(texts)
+        paint()
+        setOnClickListener {
+            val activity = context as? Activity ?: return@setOnClickListener
+            val target = when (prefs.getString("aura", "lights")) {
+                "tv" -> TvActivity::class.java
+                "cameras" -> CamerasActivity::class.java
+                else -> LightsActivity::class.java
+            }
+            if (activity.javaClass == target) return@setOnClickListener
+            activity.startActivity(Intent(activity, target)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+            @Suppress("DEPRECATION")
+            activity.overridePendingTransition(0, 0)
+        }
+    }
+
+    private fun paint() {
+        detail.text = when {
+            total == 0 -> "LUCES · TELE"
+            on == 1 -> "1 PRENDIDA"
+            on > 1 -> "$on PRENDIDAS"
+            else -> "APAGADAS"
+        }
+        dot.invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        paint()
+        if (System.currentTimeMillis() - prefs.getLong("aura_leido", 0) < 30_000) return
+        val client = context.jarvisApi() ?: return
+        kotlin.concurrent.thread(name = "aura") {
+            try {
+                remember(context, client.getJson("/api/lights", 20000))
+                post { paint() }
+            } catch (e: Exception) {
+                // Sin PC o sin luces: queda lo último que se supo.
+            }
+        }
+    }
+
+    companion object {
+        /** Guarda cuántas luces hay prendidas y el color de la primera (para todas las insignias). */
+        fun remember(context: Context, data: org.json.JSONObject) {
+            val lights = data.optJSONArray("lights") ?: org.json.JSONArray()
+            var on = 0
+            var color: String? = null
+            for (i in 0 until lights.length()) {
+                val state = lights.getJSONObject(i).optJSONObject("state") ?: continue
+                if (!state.optBoolean("encendida")) continue
+                on++
+                if (color == null) color = when (state.optString("modo")) {
+                    "color", "musica" -> state.optString("color").takeIf { it.startsWith("#") } ?: "#3D8BFF"
+                    "escena" -> "#C25BFF"
+                    else -> if (state.optInt("temperatura") > 50) "#E8F3FF" else "#FFC777"
+                }
+            }
+            context.getSharedPreferences("jarvis", Context.MODE_PRIVATE).edit()
+                .putInt("aura_on", on).putInt("aura_total", lights.length()).putString("aura_color", color)
+                .putLong("aura_leido", System.currentTimeMillis()).apply()
+        }
+    }
 }
 
 /** Píldora de estado del encabezado («● PC EN LÍNEA»). */
@@ -290,8 +420,8 @@ abstract class JarvisActivity : Activity() {
 }
 
 /**
- * Pestañas de abajo: Chat · Pantalla · Música · AURA · Atajos · Equipo · Ajustes, con íconos de trazo. AURA
- * (2026-12-15) reúne Luces, Tele y Cámaras (``auraBar`` arriba) y abre la última de las tres que se vio.
+ * Pestañas de abajo: Chat · Pantalla · Música · Atajos · Equipo · Ajustes, con íconos de trazo. AURA (Luces, Tele
+ * y Cámaras, con ``auraBar`` arriba) no es una pestaña: se abre con su insignia del encabezado (``AuraBadge``).
  */
 object Tabs {
     private data class Tab(val key: String, val label: String, val icon: Int, val target: Class<*>)
@@ -300,7 +430,6 @@ object Tabs {
         Tab("chat", "Chat", R.drawable.ic_tab_chat, MainActivity::class.java),
         Tab("screen", "Pantalla", R.drawable.ic_tab_screen, ScreenActivity::class.java),
         Tab("music", "Música", R.drawable.ic_tab_music, MusicActivity::class.java),
-        Tab("aura", "AURA", R.drawable.ic_tab_aura, LightsActivity::class.java),
         Tab("shortcuts", "Atajos", R.drawable.ic_tab_shortcuts, ShortcutsActivity::class.java),
         Tab("status", "Equipo", R.drawable.ic_tab_status, StatusActivity::class.java),
         Tab("settings", "Ajustes", R.drawable.ic_tab_settings, SettingsActivity::class.java),
