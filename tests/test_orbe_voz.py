@@ -67,3 +67,40 @@ class DibujoTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class OrbeMiniTests(unittest.TestCase):
+    """El orbe chico del inicio (2026-12-15): nítido (dibujado con Pillow y reducido) y reacciona a la voz."""
+
+    FONDO = "#05070D"
+
+    def test_tamano_y_suavizado(self):
+        imagen = jarvis_orbe.imagen_orbe_mini(52, 0.0, 0.0, "idle", self.FONDO)
+        self.assertEqual(imagen.size, (52, 52))
+        self.assertEqual(imagen.getpixel((0, 0)), jarvis_orbe._rgb(self.FONDO))  # las esquinas, del fondo
+        self.assertGreater(len(imagen.getcolors(52 * 52)), 150)  # bordes con tonos intermedios, no escalonados
+
+    def test_con_voz_se_ilumina(self):
+        brillo = lambda voz: sum(map(sum, jarvis_orbe.imagen_orbe_mini(52, 0.0, voz, "idle", self.FONDO).getdata()))
+        self.assertGreater(brillo(1.0), brillo(0.0) * 1.1)
+
+    def test_se_pega_en_el_lienzo(self):
+        import tkinter as tk
+
+        root = tk.Tk()  # sin withdraw: oculta, el lienzo mide 1 px
+        self.addCleanup(root.destroy)
+
+        class Orbe(jarvis_orbe.OrbeMixin):
+            _orb_mode, _orb_phase, _orb_pulse_started = "idle", 0.0, 0.0
+
+        lienzo = tk.Canvas(root, width=52, height=52, highlightthickness=0, bg=self.FONDO)
+        lienzo.pack()
+        root.update()
+        orbe = Orbe()
+        orbe._draw_orb_mini(lienzo)
+        foto = lienzo._foto_orbe
+        orbe._orb_voz = 1.0
+        orbe._draw_orb_mini(lienzo)  # el cuadro siguiente reutiliza la misma imagen
+        self.assertIs(lienzo._foto_orbe, foto)
+        self.assertEqual([lienzo.type(i) for i in lienzo.find_withtag("orb")], ["image"])

@@ -42,6 +42,7 @@ def F(tipo: str, tam: int, *estilo: str) -> tuple:
 
 # Saludo (2026-12-11): antes iba fijo a 40 y en ventanas angostas el reloj lo tapaba («Buenas noches, Ezequie»).
 SALUDO_MAX, SALUDO_MIN = 32, 16
+ORBE_INICIO = 52  # px (por la escala) del orbe chico junto a J.A.R.V.I.S.
 
 
 def tamano_saludo(medir, texto: str, ancho: int, maximo: int = SALUDO_MAX, minimo: int = SALUDO_MIN) -> int:
@@ -344,6 +345,13 @@ class Inicio:
         fila = tk.Frame(cuerpo, bg=t.BG)
         fila.grid(row=0, column=0, sticky="ew")
         tk.Label(fila, text="J.A.R.V.I.S.", bg=t.BG, fg=t.CYAN, font=F("titulo", 16, "bold")).pack(side="left")
+        # 2026-12-15 (pedido del usuario): el orbe en chico, para ver si Jarvis escucha; reacciona a la voz igual
+        # que el grande (jarvis_orbe) y tocarlo también graba una orden.
+        lado = round(ORBE_INICIO * self.e)
+        app.home_orb_canvas = tk.Canvas(fila, width=lado, height=lado, bg=t.BG, highlightthickness=0,
+                                        cursor="hand2")
+        app.home_orb_canvas.pack(side="left", padx=(round(10 * self.e), 0))
+        app.home_orb_canvas.bind("<Button-1>", app._on_orb_click)
         import jarvis_ui_notificaciones
 
         self.campana = jarvis_ui_notificaciones.Campana(fila, app, escala=self.e).pack(side="right", padx=(8, 0))

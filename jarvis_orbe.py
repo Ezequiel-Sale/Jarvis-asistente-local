@@ -8,6 +8,10 @@ Reacciona a la voz (2026-12-14, pedido del usuario: «así como está no sé si 
 ``DetectorPalabraActivacion.nivel`` (0 a 1, ``jarvis_wakeword.nivel_voz``) da cuánta voz hay en el último bloque
 del micrófono de la escucha. Al hablar, el orbe crece un poco y las marcas del anillo se encienden desde arriba
 hacia los dos lados, como un vúmetro: si no se mueve, el micrófono no está recibiendo la voz.
+
+Orbe chico de Inicio (2026-12-15, junto a «J.A.R.V.I.S.»): el lienzo de Tk no suaviza, y en 52 px el orbe se veía
+pixelado. ``imagen_orbe_mini`` lo dibuja con Pillow a 4 veces el tamaño y lo reduce con suavizado, con menos
+piezas (borde, 24 marcas, dos arcos y el núcleo); ``_draw_orb_mini`` lo pega en ``home_orb_canvas``.
 """
 
 from __future__ import annotations
@@ -16,12 +20,16 @@ import math
 import time
 import tkinter as tk
 
+from PIL import Image, ImageDraw
+
 import jarvis_theme
 from jarvis_theme import (
     CYAN, MUTED, ORB_ARC_B, ORB_ARC_C, ORB_ARC_IDLE, ORB_BRIGHT, ORB_BRIGHT_ALT, ORB_CORE, ORB_CORE_LINE, ORB_IDLE, ORB_RING_A, ORB_RING_B, ORB_RING_C, ORB_RING_D, ORB_TICK, TEXT, VIOLET,
 )
 
 UMBRAL_ENCENDIDO = 0.02
+SOBREMUESTREO = 4  # el mini se dibuja 4 veces más grande y se reduce: bordes suaves
+MARCAS_MINI = 24
 
 
 def orbe_voz(anterior: float, nivel: float) -> float:
@@ -37,6 +45,79 @@ def marca_encendida(indice: int, voz: float, marcas: int = 72) -> bool:
         return False
     grados = (indice * 360 / marcas - 270) % 360  # 270° es arriba en el lienzo (y crece hacia abajo)
     return min(grados, 360 - grados) <= 180 * voz
+
+
+def _rgb(color: str) -> tuple[int, int, int]:
+    color = color.lstrip("#")
+    if len(color) == 3:
+        color = "".join(c * 2 for c in color)
+    try:
+        return int(color[0:2], 16), int(color[2:4], 16), int(color[4:6], 16)
+    except ValueError:
+        return 0, 0, 0
+
+
+def _mezcla(color: str, fondo: str, cuanto: float) -> tuple[int, int, int]:
+    """``color`` con ``cuanto`` de opacidad sobre ``fondo`` (para brillos tenues sin canal alfa)."""
+    a, b = _rgb(color), _rgb(fondo)
+    return tuple(round(x * cuanto + y * (1 - cuanto)) for x, y in zip(a, b))
+
+
+def imagen_orbe_mini(lado: int, fase: float, voz: float, modo: str, fondo: str) -> Image.Image:
+    """El orbe chico, nítido: dibujado a ``SOBREMUESTREO`` veces y reducido con suavizado (Tk no suaviza).
+    Mismos colores y gestos que el grande: arcos que giran, marcas que se encienden desde arriba con la voz y
+    el núcleo del tema (hexagonal en «Nébula»)."""
+    s = SOBREMUESTREO
+    grande = lado * s
+    imagen = Image.new("RGB", (grande, grande), _rgb(fondo))
+    dibujo = ImageDraw.Draw(imagen)
+    c = grande / 2
+    activo = modo == "listening"
+    procesando = modo == "processing"
+    acento = VIOLET if procesando else CYAN
+    radio = grande * 0.46 * (1 + voz * 0.04)
+
+    def circulo(r: float, **kwargs) -> None:
+        dibujo.ellipse((c - r, c - r, c + r, c + r), **kwargs)
+
+    # Halo tenue y borde fino en el acento.
+    circulo(radio, fill=_mezcla(acento, fondo, 0.10 + 0.12 * voz))
+    circulo(radio, outline=_mezcla(acento, fondo, 0.85), width=max(1, round(s * 1.1)))
+
+    # Marcas: apagadas en un tono medio; con voz se encienden desde arriba y se alargan.
+    for indice in range(MARCAS_MINI):
+        angulo = math.radians(indice * 360 / MARCAS_MINI - 90 + fase * (0.22 if activo else 0.04))
+        encendida = marca_encendida(indice, voz, MARCAS_MINI)
+        adentro = radio * 0.80
+        afuera = radio * (0.90 + (0.08 * voz if encendida else 0))
+        dibujo.line((c + math.cos(angulo) * adentro, c + math.sin(angulo) * adentro,
+                     c + math.cos(angulo) * afuera, c + math.sin(angulo) * afuera),
+                    fill=_rgb(ORB_BRIGHT) if encendida else _mezcla(ORB_ARC_IDLE, fondo, 0.9),
+                    width=max(1, round(s * (1.3 if encendida else 1.0))))
+
+    # Dos arcos que giran en sentidos opuestos (más vivos escuchando, procesando o con voz).
+    vivos = activo or procesando or voz > 0.1
+    for proporcion, tramo, hueco, sentido, color in ((0.66, 70, 50, 1, acento),
+                                                    (0.54, 50, 40, -1, ORB_ARC_C if not procesando else VIOLET)):
+        r = radio * proporcion
+        giro = fase * sentido * (2.0 if activo else 1.0)
+        for tramo_i in range(3):
+            inicio = giro + tramo_i * (tramo + hueco)
+            dibujo.arc((c - r, c - r, c + r, c + r), inicio, inicio + tramo,
+                       fill=_rgb(color) if vivos else _mezcla(color, fondo, 0.6), width=max(1, round(s * 1.6)))
+
+    # Núcleo.
+    nucleo = radio * 0.38
+    if jarvis_theme.estilo("nucleo") == "hexagonal":
+        puntos = [(c + math.cos(math.radians(-90 + 60 * k)) * nucleo * 1.08,
+                   c + math.sin(math.radians(-90 + 60 * k)) * nucleo * 1.08) for k in range(6)]
+        dibujo.polygon(puntos, fill=_rgb(ORB_CORE), outline=_mezcla(acento, fondo, 0.7), width=max(1, s))
+        punto = nucleo * 0.18
+        dibujo.ellipse((c - punto, c + nucleo * 0.45 - punto, c + punto, c + nucleo * 0.45 + punto), fill=_rgb(VIOLET))
+    else:
+        circulo(nucleo, fill=_rgb(ORB_CORE), outline=_mezcla(acento, fondo, 0.7), width=max(1, s))
+        circulo(nucleo * 0.35 * (1 + voz * 0.6), fill=_mezcla(acento, fondo, 0.35 + 0.5 * voz))
+    return imagen.resize((lado, lado), Image.LANCZOS)
 
 
 class OrbeMixin:
@@ -67,6 +148,28 @@ class OrbeMixin:
                     self._draw_orb_on(lienzo)
             except tk.TclError:
                 continue
+        mini = getattr(self, "home_orb_canvas", None)
+        try:
+            if mini is not None and mini.winfo_exists() and mini.winfo_ismapped():
+                self._draw_orb_mini(mini)
+        except tk.TclError:
+            pass
+
+    def _draw_orb_mini(self, canvas: tk.Canvas) -> None:
+        from PIL import ImageTk
+
+        lado = min(canvas.winfo_width(), canvas.winfo_height())
+        if lado < 16:
+            return
+        imagen = imagen_orbe_mini(lado, self._orb_phase, self.__dict__.get("_orb_voz", 0.0), self._orb_mode,
+                                  str(canvas.cget("bg")))
+        foto = getattr(canvas, "_foto_orbe", None)
+        if foto is None or foto.width() != lado:
+            canvas._foto_orbe = ImageTk.PhotoImage(imagen)  # la referencia evita que Tk la pierda
+            canvas.delete("orb")
+            canvas.create_image(lado // 2, lado // 2, image=canvas._foto_orbe, tags="orb")
+        else:
+            foto.paste(imagen)
 
     def _draw_orb_on(self, canvas: tk.Canvas) -> None:
         width = canvas.winfo_width()
