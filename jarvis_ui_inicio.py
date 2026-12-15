@@ -26,8 +26,8 @@ import jarvis_ui_kit as kit
 DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
          "noviembre", "diciembre")
-DOCK = (("chat", "CHAT"), ("rutinas", "RUTINAS"), ("juegos", "JUEGOS"), ("tele", "TELE"), ("camaras", "CÁMARAS"),
-        ("sonido", "SONIDO"), ("claude", "CLAUDE"), ("sistema", "SISTEMA"), ("red", "RED"), ("programas", "PROGRAMAS"),
+# Tele y cámaras están dentro de AURA (la insignia de arriba, 2026-12-15); sonido es el audio de la PC.
+DOCK = (("chat", "CHAT"), ("rutinas", "RUTINAS"), ("juegos", "JUEGOS"), ("sonido", "SONIDO"), ("claude", "CLAUDE"), ("sistema", "SISTEMA"), ("red", "RED"), ("programas", "PROGRAMAS"),
         ("mensajeria", "MENSAJES"), ("tareas", "TAREAS"), ("ajustes", "AJUSTES"))
 _TIPOS = {"titulo": fu.TITULOS, "titulo_m": fu.TITULOS_MEDIA, "texto": fu.TEXTO, "texto_m": fu.TEXTO_MEDIA,
           "mono": fu.MONO, "mono_m": fu.MONO_MEDIA}
@@ -352,6 +352,12 @@ class Inicio:
                                         cursor="hand2")
         app.home_orb_canvas.pack(side="left", padx=(round(10 * self.e), 0))
         app.home_orb_canvas.bind("<Button-1>", app._on_orb_click)
+        # AURA al lado de Jarvis (2026-12-15, pedido del usuario): siempre a la vista, como el orbe.
+        import jarvis_ui_aura
+
+        tk.Frame(fila, bg=t.BORDER_STRONG, width=1, height=round(34 * self.e)).pack(
+            side="left", padx=(round(16 * self.e), round(14 * self.e)))
+        jarvis_ui_aura.Insignia(fila, app, fuente=F("titulo", 16, "bold")).pack(side="left")
         import jarvis_ui_notificaciones
 
         self.campana = jarvis_ui_notificaciones.Campana(fila, app, escala=self.e).pack(side="right", padx=(8, 0))

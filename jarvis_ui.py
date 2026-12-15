@@ -66,15 +66,22 @@ class JarvisUIMixin(OrbeMixin):
             header = tk.Frame(content, bg=BG, padx=28, pady=16)
             header.grid(row=0, column=0, sticky="ew")
             self._cabecera_pagina = header
-            header.grid_columnconfigure(1, weight=1)
+            header.grid_columnconfigure(2, weight=1)
+            # AURA siempre a la vista, a la izquierda del título (2026-12-15, pedido del usuario).
+            import jarvis_ui_aura
+
+            marca = tk.Frame(header, bg=BG)
+            marca.grid(row=0, column=0, sticky="w", padx=(0, 16))
+            jarvis_ui_aura.Insignia(marca, self).pack(side="left")
+            tk.Frame(marca, bg=BORDER_STRONG, width=1, height=30).pack(side="left", padx=(16, 0), fill="y")
             self.page_title = tk.Label(
                 header, text="CHAT", bg=BG, fg=CYAN, font=("Segoe UI", 17, "bold"),
             )
-            self.page_title.grid(row=0, column=0, sticky="w")
+            self.page_title.grid(row=0, column=1, sticky="w")
             # El estado («● PROCESANDO SOLICITUD…») va en la barra lateral, debajo de los gestos (2026-11-26:
             # con la ventana angosta los botones de la cabecera lo tapaban). Se crea en _build_sidebar.
             self.header_actions = tk.Frame(header, bg=BG)
-            self.header_actions.grid(row=0, column=2, sticky="e")
+            self.header_actions.grid(row=0, column=3, sticky="e")
             self.new_chat_button = self._ui_button(
                 self.header_actions, "＋  NUEVA CONVERSACIÓN", self._new_conversation
             )
@@ -320,7 +327,7 @@ class JarvisUIMixin(OrbeMixin):
             self._nav_buttons: dict[str, tk.Button] = {}
             self._nav_textos: dict[str, str] = {}  # con su símbolo; el tema «Nébula» usa íconos de línea
             for nombre, texto in (("inicio", "⌂   INICIO"), ("chat", "▤   CHAT"), ("rutinas", "⏱   RUTINAS"),
-                                  ("juegos", "🎮   JUEGOS"), ("aura", "✦   AURA"), ("claude", "✳   CLAUDE"),
+                                  ("juegos", "🎮   JUEGOS"), ("sonido", "♫   SONIDO"), ("claude", "✳   CLAUDE"),
                                   *BOTONES_VISTAS,
                                   ("ajustes", "⚙   AJUSTES")):
                 self._nav_textos[nombre] = texto
@@ -718,8 +725,8 @@ class JarvisUIMixin(OrbeMixin):
             return f"Listo: reajusté a Jarvis al monitor donde está (escala {round(dpi / 96 * 100)} %)."
 
         _PAGE_TITLES = {"inicio": "INICIO", "chat": "CHAT", "rutinas": "RUTINAS Y AUTOMATIZACIONES",
-                        "juegos": "JUEGOS", "luces": "AURA · LUCES", "tele": "AURA · TELEVISOR",
-                        "camaras": "AURA · CÁMARAS", "sonido": "AURA · SONIDO",
+                        "juegos": "JUEGOS", "luces": "LUCES", "tele": "TELEVISOR",
+                        "camaras": "CÁMARAS", "sonido": "SONIDO",
                         "claude": "CLAUDE CODE", "ajustes": "AJUSTES",
                         **TITULOS_VISTAS}
 

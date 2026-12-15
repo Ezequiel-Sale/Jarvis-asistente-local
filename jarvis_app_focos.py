@@ -49,6 +49,7 @@ class FocosMixin:
 
     def _luces_en_hilo(self, trabajo, nombre: str = "JarvisLuces") -> None:
         def correr() -> None:
+            self._luces_leyendo = True
             try:
                 texto = trabajo()
                 if isinstance(texto, str) and texto:
@@ -60,6 +61,8 @@ class FocosMixin:
                 self.events.put(("luces_datos", self._luces_leer()))
             except Exception:
                 logging.exception("No se pudo leer el estado de las luces.")
+            finally:
+                self._luces_leyendo = False
 
         threading.Thread(target=correr, name=nombre, daemon=True).start()
 
@@ -139,12 +142,30 @@ class FocosMixin:
         self._luces_refrescar_vista()
         return texto
 
+    # La insignia de AURA (siempre a la vista) muestra cuántas luces hay prendidas y de qué color: se lee al
+    # arrancar, cada minuto y después de cada orden a las luces (``luces_refrescar``).
+    INTERVALO_INSIGNIA_MS = 60_000
+
+    def _check_lights(self) -> None:
+        if getattr(self, "_closing", False):
+            return
+        try:
+            if jarvis_focos.cargar() and not self.__dict__.get("_luces_leyendo"):
+                self._luces_cargar()
+        except Exception:
+            logging.debug("No se pudo revisar las luces para la insignia de AURA.", exc_info=True)
+        self.root.after(self.INTERVALO_INSIGNIA_MS, self._check_lights)
+
     def _on_luces_evento(self, evento: tuple) -> None:
         vista = self.__dict__.get("_vista_luces")
         if evento[0] == "luces_refrescar":
-            if vista is not None and self.__dict__.get("_current_page") == "luces":
+            if not self.__dict__.get("_luces_leyendo"):
                 self._luces_cargar()
             return
+        if evento[0] == "luces_datos":
+            import jarvis_ui_aura
+
+            jarvis_ui_aura.pintar_insignias(self, evento[1].get("focos") or [])
         if vista is None:
             return
         if evento[0] == "luces_datos":

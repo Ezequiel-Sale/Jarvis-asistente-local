@@ -502,6 +502,7 @@ class JarvisApp(
         self.root.after(30000, self._check_learning)
         self.root.after(20000, self._check_morning_brief)
         self.root.after(60000, self._check_tv_connection)
+        self.root.after(8000, self._check_lights)  # la insignia de AURA (jarvis_app_focos)
         try:
             # Un aviso de cierre que quedó de antes (Jarvis ya estaba cerrado) no cuenta.
             (core.APP_DIR / self.SOLICITUD_CIERRE).unlink(missing_ok=True)

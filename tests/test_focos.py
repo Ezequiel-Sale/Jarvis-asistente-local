@@ -481,5 +481,37 @@ class VistaTests(Base):
         self.assertEqual(jarvis_ui_luces.colores_escena("policia"), ["#ff0000", "#0000ff"])
 
 
+class InsigniaTests(unittest.TestCase):
+    """La insignia de AURA, siempre a la vista (2026-12-15); Sonido no es parte de AURA (audio de la PC)."""
+
+    def setUp(self):
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Sin Tk: {error}")
+        self.addCleanup(self.root.destroy)
+
+    def test_pinta_las_luces_y_abre_aura(self):
+        import jarvis_ui_aura
+
+        app = Mock()
+        app.__dict__["_aura_insignias"] = []
+        insignia = jarvis_ui_aura.Insignia(self.root, app)
+        insignia.pack()
+        self.assertEqual(insignia.detalle.cget("text"), "LUCES · TELE · CÁMARAS")
+        jarvis_ui_aura.pintar_insignias(app, [{"estado": {"encendida": True, "modo": "blanco", "temperatura": 0}},
+                                              {"estado": {"encendida": True, "modo": "color", "color": "#ff0000"}}])
+        self.assertEqual(insignia.detalle.cget("text"), "2 LUCES PRENDIDAS")
+        jarvis_ui_aura.pintar_insignias(app, [{"estado": {"encendida": False}}])
+        self.assertEqual(insignia.detalle.cget("text"), "LUCES APAGADAS")
+        self.root.update()
+        insignia.nombre.event_generate("<Button-1>", x=2, y=2)
+        self.root.update()
+        app._show_page.assert_called_with("aura")
+        self.assertNotIn("sonido", jarvis_ui_aura.PAGINAS)
+        self.assertEqual(jarvis_ui_aura.boton_de("sonido"), "sonido")
+        self.assertEqual(jarvis_ui_aura.boton_de("tele"), "aura")
+
+
 if __name__ == "__main__":
     unittest.main()
