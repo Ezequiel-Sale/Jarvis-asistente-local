@@ -1153,7 +1153,7 @@ _COSA = (
     r"|podcast|capitulo|episodio|stream|directo))?"
 )
 _PAUSA = re.compile(
-    rf"^(?:pausa|pausar|pausalo|pausala|pon(?:le)?\s+(?:en\s+)?pausa|deja\s+en\s+pausa|deten|detener"
+    rf"^(?:pausa|pausar|pausalo|pausala|(?:pon|con)(?:le)?\s+(?:en\s+)?pausa|deja\s+en\s+pausa|deten|detener"
     rf"|detenlo|detenla|para|parar|paralo|parala|frena|frenalo|frenala|stop"
     rf"|pause|pausen|detenga|pare|frene)(?:\s+la)?{_COSA}$"  # también de usted: «pause el vídeo»
 )
@@ -1232,11 +1232,12 @@ _ACTIVAR_PESTANA = re.compile(
 )
 
 
-_PANTALLA_COMPLETA = r"(?:la\s+)?pantalla\s+completa"
+# «Un pantalla completo del monitor 3» (2026-12-13, fue a la IA): así oye Whisper «en pantalla completa».
+_PANTALLA_COMPLETA = r"(?:la\s+)?pantalla\s+complet[ao]"
 _PONER_PANTALLA_COMPLETA = re.compile(
     rf"^(?:pon|ponme|poner|ponlo|ponle|haz|hace|deja|dejalo|mete|abre)\s+(?:{_VIDEO}\s+)?(?:en\s+|a\s+)?{_PANTALLA_COMPLETA}"
     rf"(?:\s+(?:a|al|el|en\s+el)\s+{_VIDEO})?$"
-    rf"|^{_PANTALLA_COMPLETA}(?:\s+(?:al|el|en\s+el)\s+{_VIDEO})?$"
+    rf"|^(?:(?:en|un)\s+)?{_PANTALLA_COMPLETA}(?:\s+(?:al|el|en\s+el)\s+{_VIDEO})?$"
     rf"|^(?:agranda|agrandar|amplia|ampliar|maximiza|maximizar)\s+{_VIDEO}$"
 )
 _QUITAR_PANTALLA_COMPLETA = re.compile(

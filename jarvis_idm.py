@@ -106,7 +106,8 @@ def cerrar_botones(*, listar=listar_botones, user32=None, dormir=time.sleep) -> 
     return f"Listo, cerré {cantidad} botón de IDM." if cantidad == 1 else f"Listo, cerré {cantidad} botones de IDM."
 
 
-_IDM = r"(?:(?:del?\s+)?(?:idm|internet\s+download\s+manager|i\s*d\s*m|el\s+descargador|descargador))"
+# «Cierra los botones de la IDM» (2026-12-13, fue a la IA).
+_IDM = r"(?:(?:del?\s+)?(?:la\s+)?(?:idm|internet\s+download\s+manager|i\s*d\s*m|el\s+descargador|descargador))"
 _VERBO = (
     r"^(?:jarvis\s+)?(?:cierra|cerra|cerrame|cierrame|cerrar|quita|quitame|quitar|saca|sacame|sacar|oculta|ocultar|"
     r"esconde|esconder|borra|borrar|elimina|eliminar)\s+"

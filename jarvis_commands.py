@@ -948,7 +948,8 @@ _DISABLE_MONITOR = re.compile(
 )
 _EXTEND_MONITOR = re.compile(
     # «extiendo»/«extienda»: así lo transcribe Whisper (2026-11-27: fue a la IA, que tardó 20 s y no hizo nada).
-    r"^(?:extiende|extender|extiendo|extienda|activa|activar|enciende|encender|habilita|habilitar|reactiva|reactivar)"
+    # «Extienden monitor 2» (2026-12-13, fue a la IA: 19 s sin hacer nada).
+    r"^(?:extiende|extienden|extender|extiendo|extienda|activa|activar|enciende|encender|habilita|habilitar|reactiva|reactivar)"
     r"(?:\s+(?:el\s+escritorio|la\s+pantalla))?\s+(?:a\s+|al\s+|en\s+)?"
     + r"(?:el\s+|la\s+)?(?:monitor|pantalla)\s+(?:numero\s+)?" + _NUM_MONITOR + r"$"
 )

@@ -137,5 +137,35 @@ class OrdenesDeLaIADirectasTests(unittest.TestCase):
         self.assertEqual(jarvis_reiniciar_claude.detectar("Reanisia Claude"), ("restart_claude", {}))
 
 
+    # 2026-12-13
+    def test_extienden_monitor(self):
+        self.assertEqual(jarvis_commands.detectar_comando_monitores("Extienden monitor 2"),
+                         ("configure_display", {"action": "extend", "monitor": 2}))
+
+    def test_pantalla_completo_y_con_pausa_en_monitor(self):
+        self.assertEqual(jarvis_commands.detectar_comando_multimedia("Un pantalla completo del monitor 3"),
+                         ("video_fullscreen", {"enabled": True, "monitor": 3}))
+        self.assertEqual(jarvis_commands.detectar_comando_multimedia("Con pausa en el monitor 1"),
+                         ("media_control", {"action": "pause", "monitor": 1}))
+
+    def test_botones_de_la_idm(self):
+        import jarvis_idm
+
+        self.assertEqual(jarvis_idm.detectar("Cierra los botones de la IDM"), ("close_idm_buttons", {}))
+
+    def test_desactivate_cable(self):
+        import jarvis_red
+
+        self.assertEqual(jarvis_red.detectar("Desactivate cable Ethernet"),
+                         ("network_adapter", {"name": "Ethernet", "state": "off"}))
+        self.assertEqual(jarvis_red.detectar("Activate cable Ethernet"),
+                         ("network_adapter", {"name": "Ethernet", "state": "on"}))
+
+    def test_que_climase(self):
+        from plugins import clima
+
+        self.assertEqual(clima.detectar_comando("Que climase?"), ("get_weather", {}))
+
+
 if __name__ == "__main__":
     unittest.main()
