@@ -38,6 +38,41 @@ def F(tipo: str, tam: int, *estilo: str) -> tuple:
     return (fu.familia(_TIPOS[tipo]), tam, *estilo)
 
 
+class _Pastilla(kit.TextoDeslizante):
+    """El estado de la cabecera de Inicio: mide lo que su texto (hasta el lugar libre de la fila) y, si no entra,
+    se desliza como el título de «Sonando ahora»."""
+
+    MINIMO = 60
+
+    def __init__(self, padre: tk.Misc, fila: tk.Frame, **opciones) -> None:
+        super().__init__(padre, **opciones)
+        self._fila = fila
+        fila.bind("<Configure>", lambda _e: kit.postergar(self, self.ajustar_ancho, 60, clave="pastilla"), add="+")
+        self.after_idle(self.ajustar_ancho)
+
+    def configure(self, cnf=None, **kw):
+        resultado = super().configure(cnf, **kw)
+        if "text" in kw or "font" in kw or (cnf and ("text" in cnf or "font" in cnf)):
+            self.after_idle(self.ajustar_ancho)
+        return resultado
+
+    config = configure
+
+    def ajustar_ancho(self) -> None:
+        if not self.winfo_exists() or not self._fila.winfo_exists():
+            return
+        marco = self.master
+        import re
+
+        otros = sum(hijo.winfo_reqwidth() + sum(int(n) for n in re.findall(r"\d+", str(hijo.pack_info().get("padx", 0))))
+                    for hijo in self._fila.winfo_children() if hijo is not marco and hijo.winfo_manager() == "pack")
+        relleno = marco.winfo_reqwidth() - self.winfo_reqwidth()
+        libre = self._fila.winfo_width() - otros - relleno - 24
+        ancho = max(self.MINIMO, min(self._medir().measure(self.cget("text")) + 2, libre))
+        if int(self.cget("width")) != ancho:
+            tk.Canvas.configure(self, width=ancho)
+
+
 # --- Lógica sin Tk ---------------------------------------------------------------------------------------
 
 # Saludo (2026-12-11): antes iba fijo a 40 y en ventanas angostas el reloj lo tapaba («Buenas noches, Ezequie»).
@@ -363,10 +398,13 @@ class Inicio:
         self.campana = jarvis_ui_notificaciones.Campana(fila, app, escala=self.e).pack(side="right", padx=(8, 0))
         app._ui_button(fila, "▣  COMPACTO", app._enter_compact_mode).pack(side="right", padx=(8, 0))
         app._ui_button(fila, "?  COMANDOS", app._show_commands_help, fg=t.MUTED).pack(side="right", padx=(8, 0))
-        self.estado = tk.Label(fila, text="●  LISTO", bg=t.BG, fg=t.CYAN, font=F("mono", 9, "bold"),
-                               padx=round(14 * self.e), pady=round(6 * self.e), highlightthickness=1,
-                               highlightbackground=t.BORDER_STRONG)
-        self.estado.pack(side="right", padx=(0, round(8 * self.e)))
+        # El estado se desliza si no entra, como el título de «Sonando ahora» (2026-12-15, pedido del usuario:
+        # «Detecté una persona en la cámara del frente» se cortaba).
+        marco = tk.Frame(fila, bg=t.BG, padx=round(14 * self.e), pady=round(6 * self.e), highlightthickness=1,
+                         highlightbackground=t.BORDER_STRONG)
+        marco.pack(side="right", padx=(0, round(8 * self.e)))
+        self.estado = _Pastilla(marco, fila, text="●  LISTO", bg=t.BG, fg=t.CYAN, font=F("mono", 9, "bold"))
+        self.estado.pack()
         app.home_status = self.estado
 
     def _saludo(self, cuerpo: tk.Frame) -> None:
