@@ -58,13 +58,15 @@ class TvActivity : JarvisActivity() {
             }
         }
         paintPower()
-        root.addView(header("Control de la tele", power))
+        root.addView(header("AURA · Tele", power))
+        root.addView(auraBar(this, "tv"))
+        getSharedPreferences("jarvis", MODE_PRIVATE).edit().putString("aura", "tv").apply()
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(16))
         }
         root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(Tabs.bar(this, "tv"))
+        root.addView(Tabs.bar(this, "aura"))
         setContentView(root)
 
         // Estado: «● TELE ENCENDIDA» y debajo el nombre, la app y el volumen.

@@ -56,7 +56,7 @@ class JarvisUIMixin(OrbeMixin):
 
             content = tk.Frame(self.root, bg=BG)
             content.grid(row=0, column=1, sticky="nsew")
-            content.grid_rowconfigure(2, weight=1)
+            content.grid_rowconfigure(3, weight=1)
             content.grid_columnconfigure(0, weight=1)
             self._contenido_principal = content
             self._tam_raiz: tuple[int, int] | None = None
@@ -98,12 +98,20 @@ class JarvisUIMixin(OrbeMixin):
             self._linea_cabecera = tk.Frame(content, bg=BORDER, height=1)
             self._linea_cabecera.grid(row=1, column=0, sticky="ew", padx=28)
 
+            # AURA (2026-12-15, pedido del usuario): Luces, Tele, Cámaras y Sonido son pestañas de una sola
+            # sección; la barra de pestañas solo se ve en ellas (_pintar_aura).
+            import jarvis_ui_aura
+
+            self._aura_barra = jarvis_ui_aura.Barra(content, self)
+            self._aura_barra.grid(row=2, column=0, sticky="ew", padx=28)
+            self._aura_barra.grid_remove()
             pages = tk.Frame(content, bg=BG)
-            pages.grid(row=2, column=0, sticky="nsew")
+            pages.grid(row=3, column=0, sticky="nsew")
             pages.grid_rowconfigure(0, weight=1)
             pages.grid_columnconfigure(0, weight=1)
             self._pages: dict[str, tk.Frame] = {}
-            for nombre in ("inicio", "chat", "rutinas", "juegos", "tele", "camaras", "sonido", "claude", *VISTAS, "ajustes"):
+            for nombre in ("inicio", "chat", "rutinas", "juegos", "luces", "tele", "camaras", "sonido", "claude", *VISTAS,
+                           "ajustes"):
                 pagina = tk.Frame(pages, bg=BG)
                 pagina.grid(row=0, column=0, sticky="nsew")
                 self._pages[nombre] = pagina
@@ -112,6 +120,7 @@ class JarvisUIMixin(OrbeMixin):
             self._build_home_page(self._pages["inicio"])
             self._build_games_page(self._pages["juegos"])
             self._build_tv_page(self._pages["tele"])
+            self._build_lights_page(self._pages["luces"])
             self._build_claude_page(self._pages["claude"])
             self._build_cameras_page(self._pages["camaras"])
             self._build_sound_page(self._pages["sonido"])
@@ -311,8 +320,7 @@ class JarvisUIMixin(OrbeMixin):
             self._nav_buttons: dict[str, tk.Button] = {}
             self._nav_textos: dict[str, str] = {}  # con su símbolo; el tema «Nébula» usa íconos de línea
             for nombre, texto in (("inicio", "⌂   INICIO"), ("chat", "▤   CHAT"), ("rutinas", "⏱   RUTINAS"),
-                                  ("juegos", "🎮   JUEGOS"), ("tele", "📺   TELE"),
-                                  ("camaras", "◉   CÁMARAS"), ("sonido", "♫   SONIDO"), ("claude", "✳   CLAUDE"),
+                                  ("juegos", "🎮   JUEGOS"), ("aura", "✦   AURA"), ("claude", "✳   CLAUDE"),
                                   *BOTONES_VISTAS,
                                   ("ajustes", "⚙   AJUSTES")):
                 self._nav_textos[nombre] = texto
@@ -414,7 +422,7 @@ class JarvisUIMixin(OrbeMixin):
             if anterior is not None:
                 logging.info("DPI de la ventana: %s → %s (fuentes y barra lateral reajustadas).", anterior, dpi)
 
-        SECCIONES_A_REHACER = ("inicio", "chat", "juegos", "rutinas", "tele", "camaras", "sonido")
+        SECCIONES_A_REHACER = ("inicio", "chat", "juegos", "rutinas", "luces", "tele", "camaras", "sonido")
 
         def _rehacer_por_dpi(self) -> None:
             """Lo que se mide en píxeles al armarse, de nuevo con la escala nueva (2026-12-03: al 300 % las
@@ -480,6 +488,19 @@ class JarvisUIMixin(OrbeMixin):
                         refrescar = getattr(self, "_refresh_tv_views", None)
                         if callable(refrescar):
                             refrescar()
+                elif nombre == "luces":
+                    pagina = self.__dict__.get("_pages", {}).get("luces")
+                    anterior = self.__dict__.get("_vista_luces")
+                    if pagina is not None and anterior is not None:
+                        datos, seleccion, pestana = anterior.datos, anterior.seleccion, anterior.pestana
+                        for hijo in pagina.winfo_children():
+                            hijo.destroy()
+                        self._build_lights_page(pagina)
+                        nueva = self._vista_luces
+                        nueva.seleccion, nueva.pestana = seleccion, pestana
+                        nueva._mostrar_pestana(pestana)
+                        if datos.get("focos"):
+                            nueva.pintar(datos)
                 elif nombre == "camaras":
                     # 2026-12-08: el panel PTZ, las tarjetas y la lista de grabaciones se miden en píxeles.
                     pagina = self.__dict__.get("_pages", {}).get("camaras")
@@ -510,7 +531,7 @@ class JarvisUIMixin(OrbeMixin):
                         self._vista_sonido._pintar_chips()
                         if self.__dict__.get("_current_page") == "sonido":
                             self._vista_sonido.entrar()
-                if nombre in ("inicio", "tele", "camaras", "sonido"):
+                if nombre in ("inicio", "luces", "tele", "camaras", "sonido"):
                     pagina = self.__dict__.get("_pages", {}).get(nombre)
                     if pagina is not None:
                         self._contornear(pagina)  # la letra de los botones del tema en lo recién armado
@@ -697,7 +718,8 @@ class JarvisUIMixin(OrbeMixin):
             return f"Listo: reajusté a Jarvis al monitor donde está (escala {round(dpi / 96 * 100)} %)."
 
         _PAGE_TITLES = {"inicio": "INICIO", "chat": "CHAT", "rutinas": "RUTINAS Y AUTOMATIZACIONES",
-                        "juegos": "JUEGOS", "tele": "TELEVISOR", "camaras": "CÁMARAS", "sonido": "SONIDO",
+                        "juegos": "JUEGOS", "luces": "AURA · LUCES", "tele": "AURA · TELEVISOR",
+                        "camaras": "AURA · CÁMARAS", "sonido": "AURA · SONIDO",
                         "claude": "CLAUDE CODE", "ajustes": "AJUSTES",
                         **TITULOS_VISTAS}
 
@@ -784,6 +806,10 @@ class JarvisUIMixin(OrbeMixin):
                 jarvis_ui_kit.escalar_letras(pagina, factor)
 
         def _show_page(self, nombre: str) -> None:
+            import jarvis_ui_aura
+
+            if nombre == "aura":  # el botón de la barra: la última pestaña de AURA que se vio
+                nombre = self.__dict__.get("_ultima_aura") or jarvis_ui_aura.PESTANAS[0][0]
             if nombre not in self._pages:
                 return
             # 2026-11-24 (pedido del usuario: la ventana se trababa al cambiar de tamaño): las secciones
@@ -803,8 +829,9 @@ class JarvisUIMixin(OrbeMixin):
             if cambia:
                 self._fade_in(self.page_title)
             for clave, boton in self._nav_buttons.items():
-                activo = clave == nombre
+                activo = clave == jarvis_ui_aura.boton_de(nombre)
                 boton.configure(bg=PANEL_LIGHT if activo else PANEL, fg=CYAN if activo else MUTED)
+            jarvis_ui_aura.mostrar(self, nombre)
             self._iconos_barra()
             self._contornear(self._pages[nombre])
             if nombre != "inicio":
@@ -826,6 +853,8 @@ class JarvisUIMixin(OrbeMixin):
                 self._refresh_home_now()
             if nombre in ("tele", "ajustes"):
                 self._refresh_tv_views()
+            if nombre == "luces" and self.__dict__.get("_vista_luces") is not None:
+                self._vista_luces.entrar()
             if nombre == "juegos" and getattr(self, "_games", None) is None:
                 self._load_games_page()
             self._rehacer_pagina(nombre)  # si cambió la escala mientras no se veía (2026-12-03)
@@ -1442,6 +1471,12 @@ class JarvisUIMixin(OrbeMixin):
 
             jarvis_ui_claude.construir(self, page)
 
+        def _build_lights_page(self, page: tk.Frame) -> None:
+            """AURA → Luces: los focos inteligentes (2026-12-15), en ``jarvis_ui_luces.construir``."""
+            import jarvis_ui_luces
+
+            jarvis_ui_luces.construir(self, page)
+
         def _build_tv_page(self, page: tk.Frame) -> None:
             """Control remoto de la tele (Google TV). 2026-12-02: igual a la pestaña Tele del celular, en
             ``jarvis_ui_tele.construir``."""
@@ -1761,7 +1796,9 @@ class JarvisUIMixin(OrbeMixin):
         def _iconos_barra(self) -> None:
             """Íconos de línea (o los símbolos de texto) en la barra lateral, MIC y ENVIAR."""
             con_iconos = bool(jarvis_theme.estilo("iconos"))
-            actual = getattr(self, "_current_page", None)
+            import jarvis_ui_aura
+
+            actual = jarvis_ui_aura.boton_de(getattr(self, "_current_page", None) or "")
             for clave, boton in getattr(self, "_nav_buttons", {}).items():
                 texto = self._nav_textos.get(clave, boton.cget("text"))
                 try:

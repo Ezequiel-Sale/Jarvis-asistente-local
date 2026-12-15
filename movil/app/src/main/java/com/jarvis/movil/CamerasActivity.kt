@@ -61,13 +61,15 @@ class CamerasActivity : JarvisActivity() {
             setBackgroundColor(getColor(R.color.bg))
             fitsSystemWindows = true
         }
-        root.addView(header("Cámaras"))
+        root.addView(header("AURA · Cámaras"))
+        root.addView(auraBar(this, "cameras"))
+        getSharedPreferences("jarvis", MODE_PRIVATE).edit().putString("aura", "cameras").apply()
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(10), dp(16), dp(16))
         }
         root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(Tabs.bar(this, "cameras"))
+        root.addView(Tabs.bar(this, "aura"))
         setContentView(root)
 
         state = monoLabel("● CONECTANDO…", getColor(R.color.muted), 12f).apply { gravity = Gravity.CENTER }

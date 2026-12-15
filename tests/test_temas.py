@@ -25,7 +25,9 @@ def _colores(raiz: tk.Misc) -> set[str]:
                 continue
             if valor.startswith("#"):
                 vistos.add(valor.upper())
-        if isinstance(w, tk.Canvas):
+        # 2026-12-15 (AURA → Luces): los lienzos que muestran colores reales de las luces (escenas, la rueda, el halo
+        # del foco) los marcan con ``jarvis_colores_propios``: su fondo sigue siendo del tema; lo dibujado no.
+        if isinstance(w, tk.Canvas) and not getattr(w, "jarvis_colores_propios", False):
             for item in w.find_all():
                 for opcion in ("fill", "outline"):
                     try:

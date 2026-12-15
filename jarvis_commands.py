@@ -1511,6 +1511,7 @@ SECCIONES = {
     "chat": ("chat", "conversacion", "la conversacion", "mensajes", "charla"),
     "rutinas": ("rutinas", "rutina", "automatizaciones", "tareas programadas"),
     "juegos": ("juegos", "biblioteca de juegos", "mis juegos"),
+    "luces": ("luces", "focos", "aura", "mis luces", "las luces de la casa"),
     "tele": ("tele", "television", "televisor", "tv", "control de la tele", "control remoto"),
     "camaras": ("camaras", "camara", "camaras de seguridad", "seguridad", "sentinel"),
     "sonido": ("sonido", "ecualizador", "ecualizacion", "equalizer", "equalizer apo"),
@@ -1535,7 +1536,7 @@ _NAVEGAR = re.compile(
 
 def detectar_navegacion(texto: str) -> str | None:
     """«Jarvis rutinas», «ve a ajustes», «muéstrame la tele», «vuelve al inicio» → la sección
-    («inicio», «chat», «rutinas», «juegos», «tele», «ajustes» o «comandos»), o None."""
+    («inicio», «chat», «rutinas», «juegos», «luces», «tele», «ajustes» o «comandos»), o None."""
     match = _NAVEGAR.fullmatch(_normalizar_consulta(texto))
     return _NOMBRE_SECCION[match.group("seccion")] if match else None
 

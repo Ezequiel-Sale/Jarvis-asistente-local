@@ -8,6 +8,7 @@ tocar el sistema.
 Sin verificador a propósito:
 - ``set_output_device``: el handler ya comprueba la salida predeterminada.
 - ``restart_noise_suppression``: el handler ya espera a que el micrófono de AMD vuelva a dar sonido.
+- ``lights_discover``: el handler devuelve qué focos sumó a ``focos.json``; no hay otro estado que releer.
 - ``launch_game``: muchos juegos arrancan mediante lanzadores que terminan
   enseguida, así que comprobar el proceso daría falsos negativos.
 - ``manage_window``: depende del estado de Tk o de ventanas ajenas.

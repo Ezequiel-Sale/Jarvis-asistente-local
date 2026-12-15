@@ -1,33 +1,44 @@
-"""Focos inteligentes Tuya (AURA, 2026-12-15): prender, apagar, brillo, color y blanco cálido o frío.
+"""Focos inteligentes Tuya (AURA, 2026-12-15): prender, apagar, brillo, blanco, color, escenas, efectos,
+temporizador, «no molestar» y la sincronización con la música (``jarvis_focos_musica``).
 
 Sin Tkinter. Jarvis le habla a cada foco **dentro de la red de casa** con ``tinytuya`` (protocolo local de
-Tuya, sin la nube). Los focos Positivo Casa Inteligente son Tuya; el del cuarto usa el protocolo 3.5.
+Tuya, sin la nube). Los focos Positivo Casa Inteligente son Tuya; el del cuarto usa el protocolo 3.5 y estos
+puntos de datos (DP): 20 encendido, 21 modo (white/colour/scene/music), 22 brillo y 23 temperatura (10-1000),
+24 color (HSV en 12 hex), 25 escena, 26 temporizador (segundos hasta apagarse), 28 control en vivo (la música)
+y 34 «no molestar» (tras un corte de luz no se prende solo de noche).
 
 Cada foco está en ``focos.json``, junto a Jarvis y fuera de git porque tiene las claves locales:
-``{"focos": [{"nombre", "id", "ip", "clave", "version"}]}``. Se arma con ``importar_asistente`` a partir del
-``devices.json`` que deja ``python -m tinytuya wizard``. Si un foco no responde, se lo busca de nuevo en la red
-por su id (el router pudo cambiarle la IP) y se guarda la IP nueva.
+``{"focos": [{"nombre", "lugar", "id", "ip", "clave", "version"}]}``. Los agrega el usuario desde AURA → Luces
+(«Buscar focos nuevos», ``jarvis_focos_nube``) o ``importar_asistente`` con el ``devices.json`` de
+``python -m tinytuya wizard``. Si un foco no responde, se lo busca de nuevo en la red por su id (el router pudo
+cambiarle la IP) y se guarda la IP nueva.
 
-Las órdenes directas («prendé la luz», «luz azul», «poné la luz del cuarto al 30 %») solo se reconocen si
-hay focos configurados y el lugar nombrado es uno de ellos: así «prendé la luz de la cámara 91» sigue
-yendo a las cámaras y «desactivá la luz nocturna» a los ajustes de Windows.
+Las órdenes directas («prendé la luz», «luz azul», «poné la luz del cuarto al 30 %», «escena lectura»,
+«apagá la luz en 30 minutos», «sincronizá la luz con la música») solo se reconocen si hay focos configurados y
+el lugar nombrado es uno de ellos: así «prendé la luz de la cámara 91» sigue yendo a las cámaras y «desactivá
+la luz nocturna» a los ajustes de Windows.
 """
 
 from __future__ import annotations
 
+import colorsys
 import json
 import logging
 import re
 import threading
+import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
 import jarvis_core
 
-ACCIONES = ("on", "off", "toggle", "brightness", "brighter", "dimmer", "color", "white")
+ACCIONES = ("on", "off", "toggle", "brightness", "brighter", "dimmer", "color", "white", "scene", "timer",
+            "do_not_disturb", "music")
 PASO_BRILLO = 25  # «subí / bajá la luz»
 ESPERA_SEGUNDOS = 4
+ESPERA_REINTENTO_S = 0.8
+MAX_MINUTOS = 24 * 60
 # Categorías de Tuya que son luces: dj (foco), dd (tira), xdd (techo), fwd (ambiente), dc (cadena).
 CATEGORIAS_LUZ = frozenset({"dj", "dd", "xdd", "fwd", "dc", "tgq", "tgkg"})
 
@@ -42,6 +53,44 @@ _FORMAS_COLOR = {"roja": "rojo", "amarilla": "amarillo", "morada": "morado", "ro
                  "rosado": "rosa", "purpura": "violeta", "magenta": "fucsia"}
 # Temperatura del blanco, 0 (cálido) a 100 (frío).
 TEMPERATURAS = {"calida": 0, "calido": 0, "neutra": 50, "neutro": 50, "natural": 50, "fria": 100, "frio": 100}
+
+# Escenas de fábrica de los focos Tuya (las de Smart Life), DP 25: número de escena (2 hex) y, por cada paso,
+# duración del paso y de la transición (2+2 hex), cambio (00 fijo, 01 salto, 02 degradé), H, S, V (4+4+4 hex,
+# 0-360 / 0-1000) y brillo y temperatura del blanco (4+4 hex). «Suave» coincide con la que traía el foco.
+ESCENAS = {
+    "noche": "000e0d0000000000000000c80000",
+    "lectura": "010e0d0000000000000003e801f4",
+    "trabajo": "020e0d0000000000000003e803e8",
+    "ocio": "030e0d0000000000000001f401f4",
+    "suave": "04464602007803e803e800000000464602007803e8000a00000000",
+    "colorido": ("05464601000003e803e800000000464601007803e803e80000000046460100f003e803e800000000"
+                 "464601003d03e803e80000000046460100ae03e803e800000000464601011303e803e800000000"),
+    "deslumbrante": "06464601000003e803e800000000464601007803e803e80000000046460100f003e803e800000000",
+    "hermoso": ("07464602000003e803e800000000464602007803e803e80000000046460200f003e803e800000000"
+                "464602003d03e803e80000000046460200ae03e803e800000000464602011303e803e800000000"),
+}
+# Efectos propios de Jarvis (escenas 8 en adelante): cambio (1 salto, 2 degradé) y pasos (H, S, V) o
+# ("blanco", brillo, temperatura). «respirar» usa el color que se elija.
+EFECTOS: dict[str, tuple[int, tuple]] = {
+    "arcoiris": (2, ((0, 1000, 1000), (60, 1000, 1000), (120, 1000, 1000), (180, 1000, 1000), (240, 1000, 1000),
+                     (300, 1000, 1000))),
+    "fuego": (2, ((0, 1000, 1000), (22, 1000, 750), (35, 1000, 1000), (10, 1000, 550))),
+    "oceano": (2, ((180, 1000, 1000), (205, 1000, 650), (225, 1000, 1000), (190, 750, 800))),
+    "atardecer": (2, ((15, 1000, 1000), (330, 700, 850), (275, 800, 600), (30, 900, 900))),
+    "bosque": (2, ((95, 1000, 800), (130, 900, 1000), (70, 900, 700), (150, 800, 900))),
+    "fiesta": (1, ((300, 1000, 1000), (60, 1000, 1000), (180, 1000, 1000), (0, 1000, 1000), (120, 1000, 1000),
+                   (240, 1000, 1000))),
+    "policia": (1, ((0, 1000, 1000), (240, 1000, 1000))),
+    "vela": (2, (("blanco", 650, 0), ("blanco", 380, 0), ("blanco", 800, 80), ("blanco", 450, 0))),
+    "respirar": (2, ()),
+}
+NOMBRES_ESCENA = {
+    "noche": "Noche", "lectura": "Lectura", "trabajo": "Trabajo", "ocio": "Ocio", "suave": "Suave",
+    "colorido": "Colorido", "deslumbrante": "Deslumbrante", "hermoso": "Hermoso", "arcoiris": "Arcoíris",
+    "fuego": "Fuego", "oceano": "Océano", "atardecer": "Atardecer", "bosque": "Bosque", "fiesta": "Fiesta",
+    "policia": "Policía", "vela": "Vela", "respirar": "Respirar",
+}
+TODAS_LAS_ESCENAS = tuple(ESCENAS) + tuple(EFECTOS)
 # Formas de nombrar el mismo cuarto.
 _SINONIMOS = ({"cuarto", "habitacion", "pieza", "dormitorio", "recamara"},)
 _TODAS = {"todas", "todos", "todas las luces", "todos los focos", "las luces", "los focos", "toda la casa"}
@@ -62,9 +111,17 @@ class Foco:
     ip: str
     clave: str
     version: float = 3.5
+    lugar: str = ""
 
 
 _lock = threading.Lock()
+_candados: dict[str, threading.Lock] = {}
+
+
+def candado(foco_id: str) -> threading.Lock:
+    """Uno por foco: el control y la música no le hablan a la vez."""
+    with _lock:
+        return _candados.setdefault(foco_id, threading.Lock())
 
 
 def ruta() -> Path:
@@ -74,7 +131,7 @@ def ruta() -> Path:
 def _normalizar(texto: str) -> str:
     sin_tildes = "".join(c for c in unicodedata.normalize("NFD", texto.casefold())
                          if unicodedata.category(c) != "Mn")
-    return " ".join(re.sub(r"[^\w\s%]", " ", sin_tildes).split())
+    return " ".join(re.sub(r"[^\w\s%#]", " ", sin_tildes).split())
 
 
 def cargar(archivo: Path | None = None) -> list[Foco]:
@@ -90,7 +147,7 @@ def cargar(archivo: Path | None = None) -> list[Foco]:
     for item in datos.get("focos", []) if isinstance(datos, dict) else []:
         try:
             focos.append(Foco(str(item["nombre"]), str(item["id"]), str(item.get("ip") or ""),
-                              str(item["clave"]), float(item.get("version") or 3.5)))
+                              str(item["clave"]), float(item.get("version") or 3.5), str(item.get("lugar") or "")))
         except (KeyError, TypeError, ValueError):
             logging.warning("Un foco de %s está incompleto: se ignora.", archivo.name)
     return focos
@@ -98,31 +155,68 @@ def cargar(archivo: Path | None = None) -> list[Foco]:
 
 def guardar(focos: list[Foco], archivo: Path | None = None) -> None:
     archivo = archivo or ruta()
-    datos = {"focos": [{"nombre": f.nombre, "id": f.id, "ip": f.ip, "clave": f.clave, "version": f.version}
-                       for f in focos]}
+    datos = {"focos": [{"nombre": f.nombre, "lugar": f.lugar, "id": f.id, "ip": f.ip, "clave": f.clave,
+                        "version": f.version} for f in focos]}
     with _lock:
         temporal = archivo.with_suffix(".tmp")
         temporal.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
         temporal.replace(archivo)
 
 
-def importar_asistente(dispositivos: Path, archivo: Path | None = None) -> list[Foco]:
-    """Pasa las luces del ``devices.json`` de ``tinytuya wizard`` a ``focos.json`` (conserva las IP ya
-    conocidas). Devuelve los focos guardados."""
-    datos = json.loads(Path(dispositivos).read_text(encoding="utf-8"))
-    anteriores = {f.id: f for f in cargar(archivo)}
-    focos = []
-    for item in datos:
+def combinar(encontrados: list[dict], archivo: Path | None = None) -> tuple[list[Foco], list[Foco]]:
+    """Suma a ``focos.json`` las luces de una lista de Tuya (``id``, ``key``, ``name``, ``category``, ``ip``,
+    ``version``). Devuelve (nuevos, actualizados): a los conocidos solo se les renueva la clave (cambia si el
+    foco se vuelve a configurar en la app), la IP y la versión; el nombre y el lugar que puso el usuario quedan."""
+    focos = cargar(archivo)
+    por_id = {f.id: f for f in focos}
+    nuevos, actualizados = [], []
+    for item in encontrados:
         if not item.get("key") or not item.get("id"):
             continue
         if item.get("category") and item["category"] not in CATEGORIAS_LUZ:
             continue
-        previo = anteriores.get(item["id"])
-        version = item.get("version") or (previo.version if previo else 3.5)
-        focos.append(Foco(str(item.get("name") or item["id"]).strip(), item["id"],
-                          str(item.get("ip") or (previo.ip if previo else "")), item["key"], float(version)))
-    guardar(focos, archivo)
-    return focos
+        previo = por_id.get(item["id"])
+        version = float(item.get("version") or (previo.version if previo else 3.5))
+        ip = str(item.get("ip") or (previo.ip if previo else ""))
+        if previo is None:
+            foco = Foco(str(item.get("name") or item["id"]).strip(), item["id"], ip, item["key"], version)
+            focos.append(foco)
+            nuevos.append(foco)
+        elif (previo.clave, previo.ip, previo.version) != (item["key"], ip, version):
+            previo.clave, previo.ip, previo.version = item["key"], ip, version
+            actualizados.append(previo)
+    if nuevos or actualizados:
+        guardar(focos, archivo)
+    return nuevos, actualizados
+
+
+def importar_asistente(dispositivos: Path, archivo: Path | None = None) -> list[Foco]:
+    """Pasa las luces del ``devices.json`` de ``tinytuya wizard`` a ``focos.json``. Devuelve todos los focos."""
+    combinar(json.loads(Path(dispositivos).read_text(encoding="utf-8")), archivo)
+    return cargar(archivo)
+
+
+def editar(foco_id: str, *, nombre: str | None = None, lugar: str | None = None, archivo: Path | None = None) -> Foco:
+    focos = cargar(archivo)
+    for foco in focos:
+        if foco.id == foco_id:
+            if nombre is not None:
+                if not nombre.strip():
+                    raise ValueError("El foco necesita un nombre.")
+                foco.nombre = nombre.strip()[:40]
+            if lugar is not None:
+                foco.lugar = lugar.strip()[:40]
+            guardar(focos, archivo)
+            return foco
+    raise FocoNoEncontrado("Ese foco ya no está en Jarvis.")
+
+
+def quitar(foco_id: str, archivo: Path | None = None) -> None:
+    focos = cargar(archivo)
+    restantes = [f for f in focos if f.id != foco_id]
+    if len(restantes) == len(focos):
+        raise FocoNoEncontrado("Ese foco ya no está en Jarvis.")
+    guardar(restantes, archivo)
 
 
 # --- Elegir focos por nombre ---------------------------------------------------------------------------
@@ -136,7 +230,7 @@ def _palabras(texto: str) -> set[str]:
 
 
 def elegir(nombre: str | None, focos: list[Foco]) -> list[Foco]:
-    """«cuarto» → el foco cuyo nombre lo dice; «todas» → todos; sin nombre → el único que hay."""
+    """«cuarto» → los focos cuyo nombre o lugar lo dice; «todas» → todos; sin nombre → el único que hay."""
     if not focos:
         raise FocosNoConfigurados("No hay focos configurados en Jarvis todavía.")
     consulta = _normalizar(nombre or "")
@@ -144,8 +238,11 @@ def elegir(nombre: str | None, focos: list[Foco]) -> list[Foco]:
         if consulta or len(focos) == 1:
             return list(focos)
         raise FocoNoEncontrado("¿Qué luz? Tengo: " + ", ".join(f.nombre for f in focos) + ".")
+    exacto = [f for f in focos if f.id == nombre]
+    if exacto:
+        return exacto
     buscadas = _palabras(consulta)
-    elegidos = [f for f in focos if buscadas and buscadas & _palabras(f.nombre)]
+    elegidos = [f for f in focos if buscadas and buscadas & (_palabras(f.nombre) | _palabras(f.lugar))]
     if not elegidos:
         raise FocoNoEncontrado(f"No tengo ninguna luz «{nombre}». Tengo: " + ", ".join(f.nombre for f in focos) + ".")
     return elegidos
@@ -182,57 +279,173 @@ def _buscar_ip(foco: Foco) -> str | None:
 
 def _con_reintento(foco: Foco, operacion, *, focos: list[Foco] | None = None, archivo: Path | None = None):
     """Hace ``operacion(dispositivo)``. Si el foco no contesta, lo busca en la red por si cambió de IP."""
-    try:
-        respuesta = operacion(_dispositivo(foco))
-        problema = _error(respuesta)
-    except (OSError, RuntimeError) as error:
-        respuesta, problema = None, str(error)
-    if problema is None:
-        return respuesta
-    logging.info("El foco «%s» no respondió (%s): lo busco en la red.", foco.nombre, problema)
-    ip = _buscar_ip(foco)
-    if ip and ip != foco.ip:
-        logging.info("El foco «%s» cambió de IP: la actualizo.", foco.nombre)
-        foco.ip = ip
-        todos = focos if focos is not None else cargar(archivo)
-        for otro in todos:
-            if otro.id == foco.id:
-                otro.ip = ip
-        guardar(todos, archivo)
+    with candado(foco.id):
         try:
             respuesta = operacion(_dispositivo(foco))
-            if _error(respuesta) is None:
-                return respuesta
-        except (OSError, RuntimeError):
-            logging.debug("El foco tampoco respondió en la IP nueva.", exc_info=True)
+            problema = _error(respuesta)
+        except (OSError, RuntimeError) as error:
+            respuesta, problema = None, str(error)
+        if problema is None:
+            return respuesta
+        # Puede estar soltando otra conexión (acepta una sola): un momento y otra vez, antes de buscarlo.
+        time.sleep(ESPERA_REINTENTO_S)
+        try:
+            respuesta = operacion(_dispositivo(foco))
+            problema = _error(respuesta)
+        except (OSError, RuntimeError) as error:
+            respuesta, problema = None, str(error)
+        if problema is None:
+            return respuesta
+        logging.info("El foco «%s» no respondió (%s): lo busco en la red.", foco.nombre, problema)
+        ip = _buscar_ip(foco)
+        if ip and ip != foco.ip:
+            logging.info("El foco «%s» cambió de IP: la actualizo.", foco.nombre)
+            foco.ip = ip
+            todos = focos if focos is not None else cargar(archivo)
+            for otro in todos:
+                if otro.id == foco.id:
+                    otro.ip = ip
+            guardar(todos, archivo)
+            try:
+                respuesta = operacion(_dispositivo(foco))
+                if _error(respuesta) is None:
+                    return respuesta
+            except (OSError, RuntimeError):
+                logging.debug("El foco tampoco respondió en la IP nueva.", exc_info=True)
     raise RuntimeError(f"La luz «{foco.nombre}» no responde. ¿Está prendida de la llave de la pared?")
 
 
+def _dp(dispositivo, clave: str, defecto: str) -> str:
+    valor = (getattr(dispositivo, "dpset", None) or {}).get(clave)
+    return str(valor) if valor not in (None, True, False) else defecto
+
+
+def hsv_a_hex(h: float, s: float, v: float) -> str:
+    """H 0-360, S y V 0-1000 → «HHHHSSSSVVVV» (formato hsv16 de los focos nuevos)."""
+    return "%04x%04x%04x" % (int(h) % 360, max(0, min(1000, int(s))), max(10, min(1000, int(v))))
+
+
+def rgb_a_hsv(rojo: int, verde: int, azul: int) -> tuple[int, int, int]:
+    h, s, v = colorsys.rgb_to_hsv(rojo / 255, verde / 255, azul / 255)
+    return round(h * 360) % 360, round(s * 1000), round(v * 1000)
+
+
+def _hex_a_rgb(hsv_hex: str) -> str | None:
+    try:
+        h, s, v = int(hsv_hex[0:4], 16), int(hsv_hex[4:8], 16), int(hsv_hex[8:12], 16)
+    except (TypeError, ValueError):
+        return None
+    if not 0 <= h <= 360 or not 0 <= s <= 1000 or not 0 <= v <= 1000:
+        return None
+    r, g, b = colorsys.hsv_to_rgb(h / 360, s / 1000, 1.0)  # el tono, sin el brillo (ese va aparte)
+    return "#%02x%02x%02x" % (round(r * 255), round(g * 255), round(b * 255))
+
+
+def _escena_de(datos: str) -> str | None:
+    for nombre, valor in ESCENAS.items():
+        if datos == valor:
+            return nombre
+    try:
+        indice = int(str(datos)[:2], 16)
+    except ValueError:
+        return None
+    if indice < len(ESCENAS):
+        return tuple(ESCENAS)[indice]
+    efectos = tuple(EFECTOS)
+    return efectos[indice - len(ESCENAS)] if indice - len(ESCENAS) < len(efectos) else None
+
+
 def _estado_crudo(dispositivo) -> dict:
-    estado = dispositivo.state()
-    if _error(estado):
-        return estado
+    respuesta = dispositivo.status()
+    if _error(respuesta) or not isinstance(respuesta, dict) or "dps" not in respuesta:
+        return respuesta if _error(respuesta) else {"Error": "el foco no devolvió su estado"}
+    if not getattr(dispositivo, "bulb_configured", True):
+        dispositivo.detect_bulb(respuesta)
+    dps = respuesta["dps"]
     maximo = float((getattr(dispositivo, "dpset", None) or {}).get("value_max") or 1000)
-    modo = "color" if estado.get("mode") == "colour" else "blanco"
-    brillo = (estado.get("brightness") or 0) / maximo * 100
-    if modo == "color" and estado.get("colour"):
+    modo_crudo = str(dps.get(_dp(dispositivo, "mode", "21")) or "white")
+    modo = {"colour": "color", "scene": "escena", "music": "musica"}.get(modo_crudo.split("_")[0], "blanco")
+    color_hex = str(dps.get(_dp(dispositivo, "colour", "24")) or "")
+    brillo = (dps.get(_dp(dispositivo, "brightness", "22")) or 0) / maximo * 100
+    if modo == "color" and len(color_hex) >= 12:
         try:  # en color, el brillo es la V del color (el DP de brillo es el del blanco)
-            brillo = float(dispositivo.colour_hsv(estado)[2]) * 100
-        except (TypeError, ValueError, IndexError, RuntimeError):
-            logging.debug("No se pudo leer el color del foco.", exc_info=True)
+            brillo = int(color_hex[8:12], 16) / 10
+        except ValueError:
+            pass
+    temporizador = dps.get(_dp(dispositivo, "timer", "26"))
     return {
-        "encendida": bool(estado.get("is_on")),
+        "encendida": bool(dps.get(_dp(dispositivo, "switch", "20"))),
         "modo": modo,
         "brillo": int(round(brillo)),
-        "temperatura": int(round((estado.get("colourtemp") or 0) / maximo * 100)),
+        "temperatura": int(round((dps.get(_dp(dispositivo, "colourtemp", "23")) or 0) / maximo * 100)),
+        "color": _hex_a_rgb(color_hex) if len(color_hex) >= 12 else None,
+        "escena": _escena_de(str(dps.get(_dp(dispositivo, "scene", "25")) or "")) if modo == "escena" else None,
+        "minutos_restantes": int(temporizador) // 60 if isinstance(temporizador, int) and temporizador > 0 else 0,
+        "no_molestar": dps.get("34") if "34" in dps else None,
     }
 
 
 def estado(foco: Foco, **contexto) -> dict:
+    import jarvis_focos_musica
+
+    if jarvis_focos_musica.SINCRO.activa_en(foco.id):  # con la música andando no acepta otra conexión
+        return jarvis_focos_musica.SINCRO.estado_de(foco.id)
     return _con_reintento(foco, _estado_crudo, **contexto)
 
 
-def _aplicar(dispositivo, accion: str, nivel: int | None, color: str | None, temperatura: int | None):
+def datos_escena(nombre: str, velocidad: int = 50, color: tuple[int, int, int] | None = None) -> str:
+    """El valor del DP 25 de una escena de fábrica o de un efecto de Jarvis. ``velocidad`` 1-100 (solo efectos)."""
+    if nombre in ESCENAS:
+        return ESCENAS[nombre]
+    if nombre not in EFECTOS:
+        raise ValueError("No conozco esa escena. Tengo: " + ", ".join(NOMBRES_ESCENA[n] for n in TODAS_LAS_ESCENAS) + ".")
+    cambio, pasos = EFECTOS[nombre]
+    if nombre == "respirar":
+        h, s, _v = rgb_a_hsv(*(color or COLORES["celeste"]))
+        pasos = ((h, s, 1000), (h, s, 30))
+    duracion = max(5, min(100, 105 - int(velocidad)))
+    datos = "%02x" % (len(ESCENAS) + tuple(EFECTOS).index(nombre))
+    for paso in pasos:
+        datos += "%02x%02x%02x" % (duracion, duracion, cambio)
+        if paso[0] == "blanco":
+            datos += "000000000000" + "%04x%04x" % (paso[1], paso[2] * 10)
+        else:
+            datos += hsv_a_hex(*paso) + "00000000"
+    return datos
+
+
+def _mezcla(a: str, b: str, cuanto: float) -> str:
+    ra, ga, ba = (int(a[i:i + 2], 16) for i in (1, 3, 5))
+    rb, gb, bb = (int(b[i:i + 2], 16) for i in (1, 3, 5))
+    return "#%02x%02x%02x" % (round(ra + (rb - ra) * cuanto), round(ga + (gb - ga) * cuanto),
+                              round(ba + (bb - ba) * cuanto))
+
+
+def colores_escena(nombre: str, color: str | None = None) -> list[str]:
+    """Los colores de cada paso de una escena («#rrggbb»), leídos de sus datos: la tira de muestra de su tarjeta
+    en la PC y en el celular. Los pasos en blanco van de ámbar (cálido) a blanco frío, más oscuros si el brillo es
+    bajo."""
+    try:
+        datos = datos_escena(nombre, 50, rgb_de(color) if color else None)
+    except ValueError:
+        return []
+    colores = []
+    for i in range(2, len(datos) - 25, 26):
+        paso = datos[i:i + 26]
+        h, s, v = int(paso[6:10], 16), int(paso[10:14], 16), int(paso[14:18], 16)
+        brillo, temp = int(paso[18:22], 16), int(paso[22:26], 16)
+        if s or v:
+            r, g, b = colorsys.hsv_to_rgb(h / 360, s / 1000, max(v, 250) / 1000)
+            colores.append("#%02x%02x%02x" % (round(r * 255), round(g * 255), round(b * 255)))
+        else:
+            base = _mezcla("#ffb45e", "#eef6ff", temp / 1000)
+            colores.append(_mezcla("#3a2a18", base, max(0.25, brillo / 1000)))
+    return colores
+
+
+def _aplicar(dispositivo, accion: str, nivel: int | None, color: tuple[int, int, int] | None,
+             temperatura: int | None, escena: str | None = None, velocidad: int | None = None,
+             minutos: int | None = None, activado: bool | None = None):
     if accion == "off":
         return dispositivo.turn_off()
     if accion == "toggle":
@@ -240,6 +453,10 @@ def _aplicar(dispositivo, accion: str, nivel: int | None, color: str | None, tem
         if _error(actual):
             return actual
         return dispositivo.turn_off() if actual["encendida"] else dispositivo.turn_on()
+    if accion == "timer":
+        return dispositivo.set_value(_dp(dispositivo, "timer", "26"), max(0, min(MAX_MINUTOS, int(minutos or 0))) * 60)
+    if accion == "do_not_disturb":
+        return dispositivo.set_value("34", bool(activado))
     respuesta = dispositivo.turn_on()
     if accion == "on" or _error(respuesta):
         return respuesta
@@ -252,14 +469,17 @@ def _aplicar(dispositivo, accion: str, nivel: int | None, color: str | None, tem
     if accion == "brightness":
         return dispositivo.set_brightness_percentage(max(1, min(100, int(nivel or 100))))
     if accion == "color":
-        rojo, verde, azul = COLORES[color]
-        respuesta = dispositivo.set_colour(rojo, verde, azul)
-        if nivel and _error(respuesta) is None:
-            respuesta = dispositivo.set_brightness_percentage(max(1, min(100, int(nivel))))
-        return respuesta
+        h, s, v = rgb_a_hsv(*color)
+        if nivel:
+            v = max(1, min(100, int(nivel))) * 10
+        return dispositivo.set_multiple_values({_dp(dispositivo, "mode", "21"): "colour",
+                                                _dp(dispositivo, "colour", "24"): hsv_a_hex(h, s, v)})
     if accion == "white":
         return dispositivo.set_white_percentage(max(1, min(100, int(nivel or 100))),
                                                 max(0, min(100, int(50 if temperatura is None else temperatura))))
+    if accion == "scene":
+        return dispositivo.set_multiple_values({_dp(dispositivo, "mode", "21"): "scene",
+                                                _dp(dispositivo, "scene", "25"): datos_escena(escena, velocidad or 50, color)})
     raise ValueError(f"Acción de luces desconocida: {accion}")
 
 
@@ -268,25 +488,66 @@ def nombre_color(color: str | None) -> str | None:
         return None
     clave = _normalizar(color)
     clave = _FORMAS_COLOR.get(clave, clave)
-    return clave if clave in COLORES else None
+    if clave in COLORES:
+        return clave
+    return color.strip().lower() if re.fullmatch(r"#[0-9a-fA-F]{6}", color.strip()) else None
+
+
+def rgb_de(color: str) -> tuple[int, int, int]:
+    """Un nombre de ``COLORES`` o «#rrggbb»."""
+    if color in COLORES:
+        return COLORES[color]
+    return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
+
+
+def nombre_escena(escena: str | None) -> str | None:
+    if not escena:
+        return None
+    clave = _normalizar(escena).replace(" ", "")
+    clave = {"arcoiris": "arcoiris", "oceano": "oceano", "policia": "policia", "velas": "vela",
+             "respiracion": "respirar", "relax": "suave", "lectura": "lectura", "leer": "lectura"}.get(clave, clave)
+    return clave if clave in NOMBRES_ESCENA else None
 
 
 def controlar(accion: str, luz: str | None = None, *, nivel: int | None = None, color: str | None = None,
-              temperatura: int | None = None, archivo: Path | None = None) -> str:
+              temperatura: int | None = None, escena: str | None = None, velocidad: int | None = None,
+              minutos: int | None = None, activado: bool | None = None, estilo: str | None = None,
+              archivo: Path | None = None) -> str:
     """Ejecuta la acción en los focos elegidos y devuelve el texto para el usuario."""
     if accion not in ACCIONES:
         raise ValueError(f"Acción de luces desconocida: {accion}")
-    if accion == "color":
-        color = nombre_color(color)
-        if color is None:
-            raise ValueError("No conozco ese color. Puedo: " + ", ".join(COLORES) + ".")
+    rgb = None
+    if accion == "color" or (accion in ("scene", "music") and color):
+        nombre = nombre_color(color)
+        if nombre is None:
+            raise ValueError("No conozco ese color. Puedo: " + ", ".join(COLORES) + " o un «#rrggbb».")
+        color, rgb = nombre, rgb_de(nombre)
+    if accion == "scene":
+        escena = nombre_escena(escena)
+        if escena is None:
+            raise ValueError("No conozco esa escena. Tengo: "
+                             + ", ".join(NOMBRES_ESCENA[n] for n in TODAS_LAS_ESCENAS) + ".")
     if accion == "brightness" and not nivel:
         accion = "off"
     focos = cargar(archivo)
     elegidos = elegir(luz, focos)
+    import jarvis_focos_musica
+
+    if accion == "music":
+        if activado is False:
+            return jarvis_focos_musica.SINCRO.detener()
+        return jarvis_focos_musica.SINCRO.iniciar(elegidos, estilo=estilo, sensibilidad=nivel, color=rgb)
+    if accion not in ("timer", "do_not_disturb"):
+        jarvis_focos_musica.SINCRO.soltar(elegidos)  # una orden a mano corta la música en esos focos
     for foco in elegidos:
-        _con_reintento(foco, lambda d: _aplicar(d, accion, nivel, color, temperatura), focos=focos, archivo=archivo)
-    return _texto(accion, elegidos, nivel=nivel, color=color, temperatura=temperatura)
+        if jarvis_focos_musica.SINCRO.activa_en(foco.id):  # por la conexión de la música (no acepta otra)
+            valor = {"26": max(0, min(MAX_MINUTOS, int(minutos or 0))) * 60} if accion == "timer" else {"34": bool(activado)}
+            jarvis_focos_musica.SINCRO.encargar(foco.id, valor)
+            continue
+        _con_reintento(foco, lambda d: _aplicar(d, accion, nivel, rgb, temperatura, escena, velocidad, minutos,
+                                                activado), focos=focos, archivo=archivo)
+    return _texto(accion, elegidos, nivel=nivel, color=color, temperatura=temperatura, escena=escena,
+                  minutos=minutos, activado=activado)
 
 
 def _cuales(focos: list[Foco]) -> str:
@@ -295,7 +556,7 @@ def _cuales(focos: list[Foco]) -> str:
     return "las luces " + ", ".join(f"«{f.nombre}»" for f in focos)
 
 
-def _texto(accion: str, focos: list[Foco], *, nivel, color, temperatura) -> str:
+def _texto(accion: str, focos: list[Foco], *, nivel, color, temperatura, escena, minutos, activado) -> str:
     cuales = _cuales(focos)
     if accion == "on":
         return f"Prendí {cuales}."
@@ -310,7 +571,15 @@ def _texto(accion: str, focos: list[Foco], *, nivel, color, temperatura) -> str:
     if accion == "brightness":
         return f"Puse {cuales} al {nivel} %."
     if accion == "color":
-        return f"Puse {cuales} en {color}."
+        return f"Puse {cuales} en {color}." if not color.startswith("#") else f"Cambié el color de {cuales}."
+    if accion == "scene":
+        return f"Puse {cuales} en la escena {NOMBRES_ESCENA[escena]}."
+    if accion == "timer":
+        if not minutos:
+            return f"Cancelé el apagado programado de {cuales}."
+        return f"{cuales[0].upper()}{cuales[1:]} se va a apagar en {minutos} minutos."
+    if accion == "do_not_disturb":
+        return f"{'Activé' if activado else 'Desactivé'} «no molestar» en {cuales}."
     tono = {0: "cálido", 100: "frío"}.get(50 if temperatura is None else temperatura, "neutro")
     return f"Puse {cuales} en blanco {tono}."
 
@@ -318,6 +587,8 @@ def _texto(accion: str, focos: list[Foco], *, nivel, color, temperatura) -> str:
 def describir_estado(luz: str | None = None, *, archivo: Path | None = None) -> str:
     focos = cargar(archivo)
     elegidos = elegir(luz or ("todas" if len(focos) > 1 else None), focos)
+    import jarvis_focos_musica
+
     partes = []
     for foco in elegidos:
         try:
@@ -326,22 +597,33 @@ def describir_estado(luz: str | None = None, *, archivo: Path | None = None) -> 
             partes.append(str(error))
             continue
         if not datos["encendida"]:
-            partes.append(f"«{foco.nombre}» está apagada.")
+            texto = f"«{foco.nombre}» está apagada."
+        elif jarvis_focos_musica.SINCRO.activa_en(foco.id):
+            texto = f"«{foco.nombre}» está siguiendo la música."
+        elif datos["modo"] == "escena" and datos["escena"]:
+            texto = f"«{foco.nombre}» está prendida en la escena {NOMBRES_ESCENA[datos['escena']]}."
         elif datos["modo"] == "color":
-            partes.append(f"«{foco.nombre}» está prendida en color, al {datos['brillo']} %.")
+            texto = f"«{foco.nombre}» está prendida en color, al {datos['brillo']} %."
         else:
-            partes.append(f"«{foco.nombre}» está prendida en blanco, al {datos['brillo']} %.")
+            texto = f"«{foco.nombre}» está prendida en blanco, al {datos['brillo']} %."
+        if datos["minutos_restantes"]:
+            texto += f" Se apaga en {datos['minutos_restantes']} min."
+        partes.append(texto)
     return " ".join(partes)
 
 
 def comprobar(argumentos: dict, *, archivo: Path | None = None) -> tuple[bool, str]:
     """Relee los focos tras ``lights_control`` y dice si quedaron como se pidió (para el verificador)."""
     accion = argumentos.get("action")
-    if accion in ("toggle", "brighter", "dimmer"):
+    if accion in ("toggle", "brighter", "dimmer", "music", "do_not_disturb"):
         return True, "No hay un estado fijo que comprobar."
     focos = cargar(archivo)
     for foco in elegir(argumentos.get("light"), focos):
         datos = estado(foco, focos=focos, archivo=archivo)
+        if accion == "timer":
+            if bool(argumentos.get("minutes")) != bool(datos["minutos_restantes"]) and argumentos.get("minutes", 0) > 1:
+                return False, f"«{foco.nombre}» no quedó con el apagado programado."
+            continue
         if accion == "off" or (accion == "brightness" and not argumentos.get("level")):
             if datos["encendida"]:
                 return False, f"«{foco.nombre}» sigue prendida."
@@ -352,6 +634,8 @@ def comprobar(argumentos: dict, *, archivo: Path | None = None) -> tuple[bool, s
             return False, f"«{foco.nombre}» no quedó en color."
         if accion == "white" and datos["modo"] != "blanco":
             return False, f"«{foco.nombre}» no quedó en blanco."
+        if accion == "scene" and datos["modo"] != "escena":
+            return False, f"«{foco.nombre}» no quedó en la escena."
         if accion == "brightness" and abs(datos["brillo"] - int(argumentos["level"])) > 3:
             return False, f"«{foco.nombre}» quedó al {datos['brillo']} %."
     return True, "Los focos quedaron como se pidió."
@@ -363,20 +647,29 @@ _LUZ = r"(?:tod[ao]s )?(?:la |las |el |los )?(?:luz|luces|foco|focos|lampara|lam
 _LUGAR = r"(?: (?:del?|de la|de los|de las|en el|en la) (?P<lugar>[a-z0-9 ]+?))?"
 _COLOR = r"(?P<color>" + "|".join(sorted(set(COLORES) | set(_FORMAS_COLOR), key=len, reverse=True)) + r")"
 _TONO = r"(?P<tono>calida|calido|neutra|neutro|natural|fria|frio)"
+_ESCENA = (r"(?P<escena>" + "|".join(sorted({"arco iris", "arcoiris", "oceano", "policia", "velas", "respiracion",
+                                              *NOMBRES_ESCENA}, key=len, reverse=True)) + r")")
 _FIN = r"(?: por favor)?"
+_PONER = r"(?:pone|pon|poneme|cambia|deja|activa|activame)\w* "
 _ORDENES = (
+    ("music_off", re.compile(r"(?:para|frena|deten|apaga|desactiva|corta|saca)\w* (?:la )?(?:sincronizacion|sincro|musica)"
+                             r"(?: (?:de|en|con) " + _LUZ + _LUGAR + r")?" + _FIN)),
+    ("music", re.compile(r"(?:sincroniza|sincronizame|conecta|pone|pon|activa|que|hace)\w* (?:que )?" + _LUZ + _LUGAR
+                         + r" (?:con|a|al ritmo de|siga|sigan|baile|bailen)(?: (?:con|a|al ritmo de))? (?:la )?musica" + _FIN)),
+    ("timer", re.compile(r"(?:apaga|apagame)\w* " + _LUZ + _LUGAR + r" (?:en|dentro de) (?P<minutos>\d{1,4}) (?P<unidad>minutos?|min|horas?)" + _FIN)),
     ("on", re.compile(r"(?:prende|prendeme|enciende|encende|encendeme|activa|activame)\w* " + _LUZ + _LUGAR + _FIN)),
     ("off", re.compile(r"(?:apaga|apagame|desactiva|desactivame)\w* " + _LUZ + _LUGAR + _FIN)),
     ("brightness", re.compile(r"(?:pone|pon|poneme|deja|dejame|baja|sube|ajusta)\w* " + _LUZ + _LUGAR
                               + r" (?:al|a|en) (?P<nivel>\d{1,3})(?: ?%| por ?ciento)?" + _FIN)),
     ("dimmer", re.compile(r"(?:baja|bajale)\w* (?:el brillo (?:de |a )?)?" + _LUZ + _LUGAR + _FIN)),
     ("brighter", re.compile(r"(?:sube|subile|subi)\w* (?:el brillo (?:de |a )?)?" + _LUZ + _LUGAR + _FIN)),
-    ("color", re.compile(r"(?:(?:pone|pon|poneme|cambia|deja)\w* )?" + _LUZ + _LUGAR
-                         + r" (?:en |de |a |al )?(?:color )?" + _COLOR + _FIN)),
-    ("white", re.compile(r"(?:(?:pone|pon|poneme|cambia|deja)\w* )?" + _LUZ + _LUGAR
-                         + r" (?:en |a |al )?(?:blanc[oa] |color )?" + _TONO + _FIN)),
-    ("white", re.compile(r"(?:(?:pone|pon|poneme|cambia|deja)\w* )?" + _LUZ + _LUGAR
-                         + r" (?:en |a |al )?(?:color )?(?P<blanco>blanc[oa])" + _FIN)),
+    ("scene", re.compile(r"(?:" + _PONER + r")?" + _LUZ + _LUGAR + r" (?:en |a |al )?(?:(?:la )?escena |(?:el )?efecto |modo )?"
+                         + _ESCENA + _FIN)),
+    ("scene", re.compile(r"(?:" + _PONER + r")?(?:la )?(?:escena|efecto|modo) " + _ESCENA
+                         + r"(?: (?:en|a) " + _LUZ + _LUGAR + r")?" + _FIN)),
+    ("color", re.compile(r"(?:" + _PONER + r")?" + _LUZ + _LUGAR + r" (?:en |de |a |al )?(?:color )?" + _COLOR + _FIN)),
+    ("white", re.compile(r"(?:" + _PONER + r")?" + _LUZ + _LUGAR + r" (?:en |a |al )?(?:blanc[oa] |color )?" + _TONO + _FIN)),
+    ("white", re.compile(r"(?:" + _PONER + r")?" + _LUZ + _LUGAR + r" (?:en |a |al )?(?:color )?(?P<blanco>blanc[oa])" + _FIN)),
 )
 _ESTADO = re.compile(r"(?:(?:esta|estan) (?:prendid|encendid|apagad)\w*|(?:como|que) (?:esta|estan)) "
                      + _LUZ + _LUGAR)
@@ -384,10 +677,16 @@ _ESTADO = re.compile(r"(?:(?:esta|estan) (?:prendid|encendid|apagad)\w*|(?:como|
 
 def detectar(texto: str, *, archivo: Path | None = None) -> tuple[str, dict] | None:
     """«Prendé la luz», «apagá todas las luces», «poné la luz del cuarto al 30 %», «luz azul», «luz cálida»,
+    «escena lectura», «modo fiesta», «apagá la luz en 30 minutos», «sincronizá la luz con la música»,
     «¿está prendida la luz?». Solo si hay focos y el lugar es uno de ellos (o no se dice ninguno)."""
     consulta = _normalizar(texto)
     consulta = re.sub(r"^(?:jarvis )?(?:por favor )?", "", consulta)
-    if "nocturna" in consulta or not re.search(r"\b(?:luz|luces|foco|focos|lampara|lamparas)\b", consulta):
+    if "nocturna" in consulta:
+        return None
+    menciona_luz = re.search(r"\b(?:luz|luces|foco|focos|lampara|lamparas)\b", consulta)
+    menciona_escena = re.search(r"\b(?:escena|efecto|modo)\b", consulta) and re.search(_ESCENA, consulta)
+    menciona_musica = re.search(r"\b(?:sincronizacion|sincro)\b", consulta)
+    if not (menciona_luz or menciona_escena or menciona_musica):
         return None
     focos = cargar(archivo)
     if not focos:
@@ -403,12 +702,22 @@ def detectar(texto: str, *, archivo: Path | None = None) -> tuple[str, dict] | N
         argumentos = _lugar(coincidencia, consulta, focos)
         if argumentos is None:
             return None
-        argumentos["action"] = accion
         grupos = coincidencia.groupdict()
-        if accion == "brightness":
+        if accion == "music_off":
+            argumentos.update(action="music", enabled=False)
+            return "lights_control", argumentos
+        argumentos["action"] = accion
+        if accion == "music":
+            argumentos["enabled"] = True
+        elif accion == "timer":
+            minutos = int(grupos["minutos"]) * (60 if grupos["unidad"].startswith("hora") else 1)
+            argumentos["minutes"] = max(1, min(MAX_MINUTOS, minutos))
+        elif accion == "brightness":
             argumentos["level"] = max(0, min(100, int(grupos["nivel"])))
         elif accion == "color":
             argumentos["color"] = nombre_color(grupos["color"])
+        elif accion == "scene":
+            argumentos["scene"] = nombre_escena(grupos["escena"])
         elif accion == "white" and grupos.get("tono"):
             argumentos["temperature"] = TEMPERATURAS[grupos["tono"]]
         return "lights_control", argumentos

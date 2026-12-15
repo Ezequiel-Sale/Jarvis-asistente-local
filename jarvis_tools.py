@@ -37,6 +37,7 @@ class ToolEventHost(Protocol):
     def _tool_restart_noise_suppression(self) -> str: ...
     def _tool_lights_control(self, **argumentos) -> str: ...
     def _tool_lights_status(self, light: str | None = None) -> str: ...
+    def _tool_lights_discover(self) -> str: ...
 
     def _tool_pause_listening(self, seconds: int = 60) -> str: ...
 
@@ -1377,14 +1378,19 @@ def crear_registro_herramientas(
     )
     import jarvis_focos
 
+    import jarvis_focos_musica
+
     registry.register(
         "lights_control",
         (
             "Controla los focos inteligentes de la casa (Wi-Fi, Tuya): on/off/toggle (prender, apagar, "
             "alternar), brightness (level 1-100; 0 apaga), brighter/dimmer (subir o bajar el brillo), color "
-            "(color: " + ", ".join(jarvis_focos.COLORES) + "; level opcional), white (blanco; temperature "
-            "0 cálido a 100 frío, level opcional). light es el nombre o lugar del foco («cuarto») o «todas»; "
-            "vacío si hay uno solo. No es la luz nocturna de Windows ni la luz de las cámaras."
+            "(color: " + ", ".join(jarvis_focos.COLORES) + " o «#rrggbb»; level opcional), white (blanco; "
+            "temperature 0 cálido a 100 frío, level opcional), scene (scene: " + ", ".join(jarvis_focos.TODAS_LAS_ESCENAS)
+            + "; speed 1-100 para los efectos; color para «respirar»), timer (apagarse en minutes; 0 cancela), "
+            "do_not_disturb (enabled), music (enabled: seguir la música que suena en la PC; style "
+            + "/".join(jarvis_focos_musica.ESTILOS) + ", level = sensibilidad). light es el nombre o lugar del foco "
+            "(«cuarto») o «todas»; vacío si hay uno solo. No es la luz nocturna de Windows ni la luz de las cámaras."
         ),
         {
             "type": "object",
@@ -1392,8 +1398,13 @@ def crear_registro_herramientas(
                 "action": {"type": "string", "enum": list(jarvis_focos.ACCIONES)},
                 "light": {"type": "string", "maxLength": 60},
                 "level": {"type": "integer", "minimum": 0, "maximum": 100},
-                "color": {"type": "string", "enum": list(jarvis_focos.COLORES)},
+                "color": {"type": "string", "maxLength": 20, "examples": list(jarvis_focos.COLORES)},
                 "temperature": {"type": "integer", "minimum": 0, "maximum": 100},
+                "scene": {"type": "string", "enum": list(jarvis_focos.TODAS_LAS_ESCENAS)},
+                "speed": {"type": "integer", "minimum": 1, "maximum": 100},
+                "minutes": {"type": "integer", "minimum": 0, "maximum": jarvis_focos.MAX_MINUTOS},
+                "enabled": {"type": "boolean"},
+                "style": {"type": "string", "enum": list(jarvis_focos_musica.ESTILOS)},
             },
             "required": ["action"],
             "additionalProperties": False,
@@ -1406,7 +1417,8 @@ def crear_registro_herramientas(
     )
     registry.register(
         "lights_status",
-        "Solo lectura. Si los focos inteligentes están prendidos, en blanco o en color, y su brillo.",
+        "Solo lectura. Si los focos inteligentes están prendidos, en blanco, en color, en una escena o siguiendo "
+        "la música, su brillo y si tienen un apagado programado.",
         {
             "type": "object",
             "properties": {"light": {"type": "string", "maxLength": 60}},
@@ -1416,6 +1428,14 @@ def crear_registro_herramientas(
         lambda **argumentos: host._tool_lights_status(**argumentos),
         label="Estado de las luces",
         timeout_seconds=30,
+    )
+    registry.register(
+        "lights_discover",
+        "Busca focos nuevos en la cuenta de Tuya del usuario (los que agregó en Smart Life) y los suma a Jarvis.",
+        {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        lambda: host._tool_lights_discover(),
+        label="Buscar focos nuevos",
+        timeout_seconds=60,
     )
     registry.register(
         "show_commands_help",

@@ -289,7 +289,10 @@ abstract class JarvisActivity : Activity() {
     }
 }
 
-/** Pestañas de abajo: Chat · Pantalla · Música · Tele · Cámaras · Atajos · Equipo · Ajustes, con íconos de trazo. */
+/**
+ * Pestañas de abajo: Chat · Pantalla · Música · AURA · Atajos · Equipo · Ajustes, con íconos de trazo. AURA
+ * (2026-12-15) reúne Luces, Tele y Cámaras (``auraBar`` arriba) y abre la última de las tres que se vio.
+ */
 object Tabs {
     private data class Tab(val key: String, val label: String, val icon: Int, val target: Class<*>)
 
@@ -297,8 +300,7 @@ object Tabs {
         Tab("chat", "Chat", R.drawable.ic_tab_chat, MainActivity::class.java),
         Tab("screen", "Pantalla", R.drawable.ic_tab_screen, ScreenActivity::class.java),
         Tab("music", "Música", R.drawable.ic_tab_music, MusicActivity::class.java),
-        Tab("tv", "Tele", R.drawable.ic_tab_tv, TvActivity::class.java),
-        Tab("cameras", "Cámaras", R.drawable.ic_tab_cameras, CamerasActivity::class.java),
+        Tab("aura", "AURA", R.drawable.ic_tab_aura, LightsActivity::class.java),
         Tab("shortcuts", "Atajos", R.drawable.ic_tab_shortcuts, ShortcutsActivity::class.java),
         Tab("status", "Equipo", R.drawable.ic_tab_status, StatusActivity::class.java),
         Tab("settings", "Ajustes", R.drawable.ic_tab_settings, SettingsActivity::class.java),
@@ -323,7 +325,13 @@ object Tabs {
                 if (!selected) {
                     background = RippleDrawable(ColorStateList.valueOf(activity.getColor(R.color.hover)), null, null)
                     setOnClickListener {
-                        activity.startActivity(Intent(activity, tab.target)
+                        val target = if (tab.key != "aura") tab.target else when (
+                            activity.getSharedPreferences("jarvis", Context.MODE_PRIVATE).getString("aura", "lights")) {
+                            "tv" -> TvActivity::class.java
+                            "cameras" -> CamerasActivity::class.java
+                            else -> LightsActivity::class.java
+                        }
+                        activity.startActivity(Intent(activity, target)
                             .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION))
                         @Suppress("DEPRECATION")
                         activity.overridePendingTransition(0, 0)

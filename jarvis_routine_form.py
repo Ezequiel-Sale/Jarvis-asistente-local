@@ -64,6 +64,8 @@ ETIQUETAS_POR_HERRAMIENTA = {
     "lights_control": {
         "on": "Prender", "off": "Apagar", "toggle": "Prender / apagar", "brightness": "Brillo (1-100)",
         "brighter": "Subir el brillo", "dimmer": "Bajar el brillo", "color": "Color", "white": "Blanco",
+        "scene": "Escena o efecto", "timer": "Apagar en N minutos", "do_not_disturb": "No molestar",
+        "music": "Seguir la música",
     },
     "move_window": {
         "left": "Mitad izquierda", "right": "Mitad derecha", "top": "Mitad de arriba", "bottom": "Mitad de abajo",
@@ -84,6 +86,7 @@ ETIQUETAS_CAMPO = {
     "what": "Qué", "city": "Ciudad", "day": "Día", "match": "Título contiene",
     "steps": "Pasos", "level": "Nivel: volumen o brillo (0-100)",
     "light": "Luz (nombre o «todas»)", "color": "Color", "temperature": "Blanco: 0 cálido, 100 frío",
+    "scene": "Escena", "speed": "Velocidad (1-100)", "minutes": "Minutos (0 cancela)", "style": "Estilo",
     "position": "Posición en el monitor", "screen_name": "Pantalla por nombre (p. ej. tv)",
     "seconds": "Segundos", "names": "Programas (separados por comas)", "path": "Archivo o carpeta",
     "program": "Programa (ventana)", "button": "Texto del botón", "wait_seconds": "Esperar hasta (segundos)",
@@ -217,7 +220,8 @@ CATALOGO: dict[str, tuple[str, str, str]] = {
                    "Encender, apagar, entrada HDMI, volumen, reproducción, inicio, atrás…"),
     "tv_open_app": ("Tele", "Abrir una app en la tele", "Netflix, YouTube o cualquier app instalada en la tele."),
     "lights_control": ("Luces", "Controlar las luces",
-                       "Prender, apagar, brillo, color o blanco cálido o frío de los focos inteligentes."),
+                       "Prender, apagar, brillo, color, blanco, escenas y efectos, apagar en N minutos o seguir "
+                       "la música de los focos inteligentes."),
     "configure_display": ("Monitores y pantalla", "Configurar monitores",
                           "Activar, desactivar o duplicar un monitor, o elegir el principal."),
     "fix_display_scaling": ("Monitores y pantalla", "Arreglar el escalado",

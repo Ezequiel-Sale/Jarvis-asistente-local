@@ -203,6 +203,16 @@ def _frase_especifica(herramienta: str, a: dict) -> str | None:
             return f"Poner {cual} en {a.get('color', 'color')}"
         if accion == "white":
             return f"Poner {cual} en blanco"
+        if accion == "scene":
+            import jarvis_focos
+
+            return f"Poner {cual} en la escena {jarvis_focos.NOMBRES_ESCENA.get(a.get('scene'), a.get('scene', ''))}"
+        if accion == "timer":
+            return f"Apagar {cual} en {a.get('minutes', 0)} min" if a.get("minutes") else f"Cancelar el apagado de {cual}"
+        if accion == "music":
+            return f"{'Sincronizar' if a.get('enabled', True) else 'Dejar de sincronizar'} {cual} con la música"
+        if accion == "do_not_disturb":
+            return f"{'Activar' if a.get('enabled') else 'Desactivar'} «no molestar» en {cual}"
         return {"on": f"Prender {cual}", "off": f"Apagar {cual}", "toggle": f"Prender o apagar {cual}",
                 "brighter": f"Subir el brillo de {cual}", "dimmer": f"Bajar el brillo de {cual}"}.get(accion)
     if herramienta == "tv_open_app" and a.get("app"):

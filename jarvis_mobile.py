@@ -317,6 +317,10 @@ def enviar_archivo(archivo: Path, tipo: str, rango: str = "", descarga: str | No
     return (206 if partes is not None else 200), tipo, enviar, cabeceras
 
 
+# Lo que la app del celular puede mandarle a ``lights_control`` (el registro valida tipos y rangos).
+_CAMPOS_LUCES = ("action", "light", "level", "color", "temperature", "scene", "speed", "minutes", "enabled", "style")
+
+
 class ServidorMovil:
     def __init__(
         self,
@@ -354,6 +358,7 @@ class ServidorMovil:
         historial: Callable[[str], list] | None = None,
         red: tuple[Callable[[], dict], Callable[[], str]] | None = None,
         notificaciones: tuple[Callable[[], object], Callable[[], None]] | None = None,
+        luces: tuple[Callable[[], dict], Callable[[dict], str]] | None = None,
     ) -> None:
         self.eventos_app = eventos_app  # cola de la app: todo lo que toca Tk pasa por ahí
         self.vinculacion = vinculacion
@@ -408,6 +413,8 @@ class ServidorMovil:
         self.historial = historial
         # Campana (2026-12-07): (la ``jarvis_notificaciones.Bandeja``, marcarlas leídas en el hilo de Tk).
         self.notificaciones = notificaciones
+        # AURA (2026-12-15): (estado de los focos, escenas y colores; orden {action, …} → texto por tool_registry).
+        self.luces = luces
         self.red = red  # HOME LAB (2026-12-06): (estado de la red, medir la velocidad → texto)  # NEXUS (2026-12-06): rango ("1h"…"30d") → puntos del historial del equipo
 
     # --- Lo que publica la app (hilo de Tk) -------------------------------------
@@ -1099,6 +1106,21 @@ class ServidorMovil:
             except Exception as error:  # la herramienta explica qué falló
                 raise _Error(409, str(error) or "No se pudo controlar la tele.") from error
             return self._json({"ok": True, "text": texto, "tv": self.tele()})
+        if ruta == "/api/lights" and metodo in ("GET", "POST"):
+            if self.luces is None:
+                raise _Error(501, "El control de las luces no está disponible.")
+            leer, ordenar = self.luces
+            if metodo == "GET":
+                return self._json(leer())
+            datos = self._cuerpo_json(cuerpo)
+            argumentos = {k: datos[k] for k in _CAMPOS_LUCES if k in datos and datos[k] is not None}
+            if not isinstance(argumentos.get("action"), str) or not re.fullmatch(r"[a-z_]{2,20}", argumentos["action"]):
+                raise _Error(400, "Acción de las luces no válida.")
+            try:
+                texto = ordenar(argumentos)
+            except Exception as error:  # la herramienta explica qué falló (y valida los argumentos)
+                raise _Error(409, str(error) or "No se pudo controlar las luces.") from error
+            return self._json({"ok": True, "text": texto, "lights": leer()})
         if metodo == "GET" and ruta == "/api/status":
             if self.estado_equipo is None:
                 raise _Error(501, "El estado del equipo no está disponible.")

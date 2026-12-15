@@ -1,22 +1,155 @@
-"""Focos inteligentes (AURA, 2026-12-15): herramientas ``lights_control`` y ``lights_status``.
+"""Focos inteligentes (AURA, 2026-12-15): herramientas ``lights_control``, ``lights_status`` y
+``lights_discover``, y lo que necesita la vista AURA → Luces (``jarvis_ui_luces``).
 
-Parte de ``JarvisApp`` (jarvis_app.py), que hereda de esta clase. Toda la lógica está en ``jarvis_focos``;
-los handlers corren en el hilo de ``tool_registry`` (hablan por la red con los focos) y no tocan Tk.
+Parte de ``JarvisApp`` (jarvis_app.py), que hereda de esta clase. La lógica está en ``jarvis_focos`` (control),
+``jarvis_focos_musica`` (sincronizar con la música) y ``jarvis_focos_nube`` (buscar focos nuevos). Todo lo que
+habla con los focos corre en otro hilo; los resultados vuelven como eventos ``luces_datos``, ``luces_info`` y
+``luces_error`` (``_on_luces_evento``), sin tocar Tk desde el hilo.
 """
 
+import logging
+import threading
+
 import jarvis_focos
+import jarvis_focos_musica
+import jarvis_focos_nube
 
 
 class FocosMixin:
+    # --- Herramientas ----------------------------------------------------------------------------------
     def _tool_lights_control(self, action: str, light: str | None = None, level: int | None = None,
-                             color: str | None = None, temperature: int | None = None) -> str:
+                             color: str | None = None, temperature: int | None = None, scene: str | None = None,
+                             speed: int | None = None, minutes: int | None = None, enabled: bool | None = None,
+                             style: str | None = None) -> str:
         try:
-            return jarvis_focos.controlar(action, light, nivel=level, color=color, temperatura=temperature)
+            texto = jarvis_focos.controlar(action, light, nivel=level, color=color, temperatura=temperature,
+                                           escena=scene, velocidad=speed, minutos=minutes, activado=enabled,
+                                           estilo=style)
         except (jarvis_focos.FocosNoConfigurados, jarvis_focos.FocoNoEncontrado) as error:
             raise RuntimeError(str(error)) from error
+        self._luces_refrescar_vista()
+        return texto
 
     def _tool_lights_status(self, light: str | None = None) -> str:
         try:
             return jarvis_focos.describir_estado(light)
         except (jarvis_focos.FocosNoConfigurados, jarvis_focos.FocoNoEncontrado) as error:
             raise RuntimeError(str(error)) from error
+
+    def _tool_lights_discover(self) -> str:
+        texto = jarvis_focos_nube.buscar_nuevos()
+        self._luces_refrescar_vista()
+        return texto
+
+    # --- Vista AURA → Luces ----------------------------------------------------------------------------
+    def _luces_refrescar_vista(self) -> None:
+        """Desde cualquier hilo: si la vista de Luces existe, que se vuelva a leer."""
+        if self.__dict__.get("_vista_luces") is not None:
+            self.events.put(("luces_refrescar",))
+
+    def _luces_en_hilo(self, trabajo, nombre: str = "JarvisLuces") -> None:
+        def correr() -> None:
+            try:
+                texto = trabajo()
+                if isinstance(texto, str) and texto:
+                    self.events.put(("luces_info", texto))
+            except Exception as error:
+                logging.info("Luces: %s", error)
+                self.events.put(("luces_error", str(error)))
+            try:
+                self.events.put(("luces_datos", self._luces_leer()))
+            except Exception:
+                logging.exception("No se pudo leer el estado de las luces.")
+
+        threading.Thread(target=correr, name=nombre, daemon=True).start()
+
+    def _luces_leer(self) -> dict:
+        """Estado de cada foco (bloquea: desde un hilo)."""
+        sincro = jarvis_focos_musica.SINCRO
+        if sincro.al_cambiar is None:
+            sincro.al_cambiar = self._luces_refrescar_vista
+        lista = jarvis_focos.cargar()
+        resultado = []
+        for foco in lista:
+            item = {"id": foco.id, "nombre": foco.nombre, "lugar": foco.lugar, "estado": None, "error": None}
+            try:
+                item["estado"] = jarvis_focos.estado(foco, focos=lista)
+            except RuntimeError as error:
+                item["error"] = str(error)
+            resultado.append(item)
+        return {"focos": resultado, "nube": jarvis_focos_nube.configurada(),
+                "musica": {"activa": sincro.activa, "focos": [f.id for f in sincro.focos] if sincro.activa else [],
+                           "estilo": sincro.estilo, "error": sincro.error}}
+
+    def _luces_cargar(self) -> None:
+        self._luces_en_hilo(lambda: None, "JarvisLucesLeer")
+
+    def _luces_ejecutar(self, argumentos: dict) -> None:
+        self._luces_en_hilo(lambda: str(self.tool_registry.execute("lights_control", argumentos, confirmed=True,
+                                                                   origin="control")))
+
+    def _luces_buscar(self) -> None:
+        def buscar() -> None:
+            return str(self.tool_registry.execute("lights_discover", {}, confirmed=True, origin="control"))
+
+        self._luces_en_hilo(buscar, "JarvisLucesBuscar")
+
+    def _luces_guardar_cuenta(self, access_id: str, secreto: str, region: str) -> None:
+        jarvis_focos_nube.guardar_credenciales(access_id, secreto, region)  # ValueError: lo muestra el diálogo
+        logging.info("Cuenta de Tuya guardada (región %s).", region)
+        vista = self.__dict__.get("_vista_luces")
+        if vista is not None:
+            vista.mostrar("Cuenta de Tuya guardada. Buscando focos… (unos 20 s)")
+        self._luces_buscar()
+
+    def _luces_editar(self, foco_id: str, nombre: str, lugar: str) -> None:
+        def editar() -> None:
+            foco = jarvis_focos.editar(foco_id, nombre=nombre, lugar=lugar)
+            return f"Guardé «{foco.nombre}»" + (f" en {foco.lugar}." if foco.lugar else ".")
+
+        self._luces_en_hilo(editar)
+
+    def _luces_quitar(self, foco_id: str) -> None:
+        def quitar() -> None:
+            jarvis_focos_musica.SINCRO.soltar([f for f in jarvis_focos.cargar() if f.id == foco_id])
+            jarvis_focos.quitar(foco_id)
+            return "Quité el foco de Jarvis."
+
+        self._luces_en_hilo(quitar)
+
+    # --- App del celular: AURA → Luces (``/api/lights``) -------------------------------------------------
+    def _lights_for_mobile(self) -> dict:
+        """Lo que pinta la pestaña Luces del celular (corre en el hilo HTTP: bloquea mientras lee los focos)."""
+        datos = self._luces_leer()
+        return {
+            "lights": [{"id": f["id"], "name": f["nombre"], "place": f["lugar"], "state": f["estado"],
+                        "error": f["error"]} for f in datos["focos"]],
+            "music": {"active": datos["musica"]["activa"], "lights": datos["musica"]["focos"],
+                      "style": datos["musica"]["estilo"], "styles": [
+                          {"key": k, "name": jarvis_focos_musica.NOMBRES_ESTILO[k]} for k in jarvis_focos_musica.ESTILOS]},
+            "scenes": [{"key": n, "name": jarvis_focos.NOMBRES_ESCENA[n], "effect": n in jarvis_focos.EFECTOS,
+                        "colors": jarvis_focos.colores_escena(n)} for n in jarvis_focos.TODAS_LAS_ESCENAS],
+            "colors": [{"name": n, "hex": "#%02x%02x%02x" % rgb} for n, rgb in jarvis_focos.COLORES.items()
+                       if n not in ("morado", "cian")],
+            "cloud": datos["nube"],
+        }
+
+    def _lights_action_from_mobile(self, argumentos: dict) -> str:
+        texto = str(self.tool_registry.execute("lights_control", argumentos, confirmed=True, origin="celular"))
+        self._luces_refrescar_vista()
+        return texto
+
+    def _on_luces_evento(self, evento: tuple) -> None:
+        vista = self.__dict__.get("_vista_luces")
+        if evento[0] == "luces_refrescar":
+            if vista is not None and self.__dict__.get("_current_page") == "luces":
+                self._luces_cargar()
+            return
+        if vista is None:
+            return
+        if evento[0] == "luces_datos":
+            vista.pintar(evento[1])
+        elif evento[0] == "luces_info":
+            vista.mostrar(evento[1])
+        elif evento[0] == "luces_error":
+            vista.mostrar_error(evento[1])

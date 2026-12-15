@@ -265,6 +265,7 @@ class JarvisApp(
             portapapeles=(jarvis_archivos.leer_portapapeles, jarvis_archivos.escribir_portapapeles),
             tele=self._tv_for_mobile,
             tele_accion=self._tv_action_from_mobile,
+            luces=(self._lights_for_mobile, self._lights_action_from_mobile),
             atajos=self._shortcuts_for_mobile,
             atajo_accion=self._shortcut_from_mobile,
             comandos=self._commands_for_mobile,
@@ -1049,6 +1050,8 @@ class JarvisApp(
                         self._on_tv_entrada(event[1], event[2])
                     elif event[0] in ("sonido_refrescar", "sonido_datos", "sonido_error"):
                         self._on_sonido_evento(event)
+                    elif event[0] in ("luces_refrescar", "luces_datos", "luces_info", "luces_error"):
+                        self._on_luces_evento(event)
                     elif event[0] == "supresion_trabada":
                         self._on_supresion_trabada()
                     elif event[0] == "supresion_confirmada":
@@ -1654,6 +1657,9 @@ class JarvisApp(
         if vigilante_mic is not None:
             vigilante_mic.stop()
         self.tv.detener()
+        import jarvis_focos_musica
+
+        jarvis_focos_musica.SINCRO.detener()  # los focos vuelven a como estaban antes de la música
         self.gpu_watcher.stop()
         vigilante_vram = self.__dict__.get("vram_watcher")
         if vigilante_vram is not None:
