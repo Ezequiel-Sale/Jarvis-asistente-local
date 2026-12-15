@@ -39,6 +39,8 @@ DISPARADOR_TELE_APP_ABIERTA = "tele_app_abierta"
 DISPARADOR_TELE_APP_CERRADA = "tele_app_cerrada"
 DISPARADOR_TELE_ENTRADA = "tele_entrada"
 DISPARADOR_TELE_PROTECTOR = "tele_protector"
+# 2026-12-14: la supresión de ruido de AMD se trabó (el micrófono entrega silencio total; jarvis_supresion).
+DISPARADOR_SUPRESION_TRABADA = "supresion_trabada"
 DISPARADORES_TELE_APP = frozenset({DISPARADOR_TELE_APP_ABIERTA, DISPARADOR_TELE_APP_CERRADA})
 DISPARADORES_TELE = frozenset({DISPARADOR_TELE_ENCENDIDA, DISPARADOR_TELE_APAGADA, DISPARADOR_TELE_ENTRADA,
                                DISPARADOR_TELE_PROTECTOR}) | DISPARADORES_TELE_APP
@@ -48,7 +50,8 @@ DISPARADORES_PROGRAMA = frozenset({DISPARADOR_PROGRAMA_ABIERTO, DISPARADOR_PROGR
 DISPARADORES_EVENTO = frozenset(
     {DISPARADOR_AURICULARES_CONECTADOS, DISPARADOR_AURICULARES_DESCONECTADOS,
      DISPARADOR_JUEGO_ABIERTO, DISPARADOR_JUEGO_CERRADO, DISPARADOR_USB_CONECTADO,
-     DISPARADOR_USB_DESCONECTADO, DISPARADOR_SIN_INTERNET, DISPARADOR_CON_INTERNET, DISPARADOR_CAMARA}
+     DISPARADOR_USB_DESCONECTADO, DISPARADOR_SIN_INTERNET, DISPARADOR_CON_INTERNET, DISPARADOR_CAMARA,
+     DISPARADOR_SUPRESION_TRABADA}
     | DISPARADORES_PROGRAMA | DISPARADORES_TELE
 )
 # Valores que usa la herramienta schedule_routine (en inglés, como el resto de su esquema)
@@ -71,6 +74,7 @@ _TRIGGER_FROM_TOOL = {
     "tv_app_closed": DISPARADOR_TELE_APP_CERRADA,
     "tv_input": DISPARADOR_TELE_ENTRADA,
     "tv_screensaver": DISPARADOR_TELE_PROTECTOR,
+    "noise_suppression_stuck": DISPARADOR_SUPRESION_TRABADA,
     "phrase": DISPARADOR_FRASE,  # 2026-11-28: la IA también arma rutinas que se activan al decir una frase
 }
 _TRIGGER_TO_TOOL = {value: key for key, value in _TRIGGER_FROM_TOOL.items()}
@@ -90,6 +94,7 @@ _TRIGGER_LABELS = {
     DISPARADOR_TELE_APP_CERRADA: "al salir de una app en la tele",
     DISPARADOR_TELE_ENTRADA: "al cambiar la tele a una entrada HDMI",
     DISPARADOR_TELE_PROTECTOR: "al activarse el protector de pantalla de la tele",
+    DISPARADOR_SUPRESION_TRABADA: "al trabarse la supresión de ruido",
 }
 PERMISO_PREGUNTAR = "preguntar"
 PERMISO_AUTOMATICA = "automatica"
@@ -109,6 +114,7 @@ _ROUTINE_ALLOWED_TOOLS = frozenset(
     {
         "set_system_volume",
         "set_output_device",
+        "restart_noise_suppression",
         "set_jarvis_audio",
         "pause_listening",
         "resume_listening",
@@ -532,6 +538,7 @@ def _event_routine_name(trigger: str, programa: str = "") -> str:
         DISPARADOR_TELE_APP_CERRADA: f"Al salir de {programa or 'una app'} en la tele",
         DISPARADOR_TELE_ENTRADA: f"Tele en {texto_entrada(programa) if programa else 'HDMI'}",
         DISPARADOR_TELE_PROTECTOR: "Protector de la tele",
+        DISPARADOR_SUPRESION_TRABADA: "Supresión de ruido trabada",
     }.get(trigger, "Rutina")
     existentes = {name.casefold() for _, name, _, _, _ in listar_rutinas()}
     if base.casefold() not in existentes:
@@ -1414,6 +1421,7 @@ _EVENTOS_TEXTO = {
     DISPARADOR_USB_CONECTADO: "al conectar un USB", DISPARADOR_USB_DESCONECTADO: "al desconectar un USB",
     DISPARADOR_SIN_INTERNET: "al quedarse sin internet", DISPARADOR_CON_INTERNET: "al volver internet",
     DISPARADOR_CAMARA: "al detectar a alguien en una cámara",
+    DISPARADOR_SUPRESION_TRABADA: "al trabarse la supresión de ruido",
     **{d: _TRIGGER_LABELS[d] for d in DISPARADORES_TELE},
 }
 
@@ -1650,7 +1658,8 @@ def registrar_herramienta(
             "seguridad; en program, opcional, cuál: «frente», «salón»), tv_on / tv_off (al prender o apagar la tele), "
             "tv_app_opened / tv_app_closed (al abrir o salir de una app en la tele; en program, opcional, cuál: "
             "«YouTube»), tv_input (al cambiar la tele a una entrada HDMI; en program, opcional, «HDMI 2»), "
-            "tv_screensaver (al activarse el protector de pantalla de la tele), o phrase (al decir una de las frases de phrases, separadas "
+            "tv_screensaver (al activarse el protector de pantalla de la tele), noise_suppression_stuck (al trabarse "
+            "la supresión de ruido de AMD del micrófono), o phrase (al decir una de las frases de phrases, separadas "
             "por comas: «música favorita»; si el usuario no da una hora, usá phrase con el nombre de la rutina). "
             "steps_json debe ser una cadena JSON como "
             "'[{\"tool\":\"set_system_volume\",\"arguments\":{\"percentage\":30}}]'. "

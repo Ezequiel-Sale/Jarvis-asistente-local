@@ -104,6 +104,7 @@ DISPARADORES = (
     ("tv_app_opened", "Al abrir una app en la tele"),
     ("tv_app_closed", "Al salir de una app en la tele"),
     ("tv_input", "Al cambiar la tele a una entrada HDMI"),
+    ("noise_suppression_stuck", "Al trabarse la supresión de ruido del micrófono"),
 )
 # Los que usan el campo de texto (frase, programa, cámara, app o entrada de la tele).
 DISPARADORES_CON_TEXTO = ("frase", "program_started", "program_stopped", "camera_detection", "tv_app_opened",
@@ -119,6 +120,7 @@ GRUPOS_DISPARADORES = (
     ("CÁMARAS", ("camera_detection",)),
     ("TELE", ("tv_on", "tv_off", "tv_screensaver")),
     ("TELE · APPS Y HDMI", ("tv_app_opened", "tv_app_closed", "tv_input")),
+    ("MICRÓFONO", ("noise_suppression_stuck",)),
 )
 # Texto corto de cada opción dentro de su grupo (el grupo ya dice de qué se trata).
 DISPARADORES_CORTOS = {
@@ -132,6 +134,7 @@ DISPARADORES_CORTOS = {
     "tv_on": "Al prenderla", "tv_off": "Al apagarla", "tv_screensaver": "Al activarse el protector",
     "tv_app_opened": "Al abrir una app", "tv_app_closed": "Al salir de una app",
     "tv_input": "Al cambiar a una entrada HDMI",
+    "noise_suppression_stuck": "Al trabarse la supresión de ruido",
 }
 
 
@@ -180,6 +183,7 @@ _DB_A_FORM = {
     jarvis_routines.DISPARADOR_TELE_APP_ABIERTA: "tv_app_opened",
     jarvis_routines.DISPARADOR_TELE_APP_CERRADA: "tv_app_closed",
     jarvis_routines.DISPARADOR_TELE_ENTRADA: "tv_input",
+    jarvis_routines.DISPARADOR_SUPRESION_TRABADA: "noise_suppression_stuck",
 }
 
 
@@ -217,6 +221,8 @@ CATALOGO: dict[str, tuple[str, str, str]] = {
     "set_system_volume": ("Audio", "Volumen del sistema", "Pone el volumen general en un porcentaje."),
     "set_app_volume": ("Audio", "Volumen de una aplicación", "Volumen o silencio de un programa (Spotify, Brave…)."),
     "set_output_device": ("Audio", "Salida de audio", "Cambia entre auriculares y parlantes."),
+    "restart_noise_suppression": ("Audio", "Reiniciar la supresión de ruido",
+                                  "Apaga y prende la supresión de ruido de AMD del micrófono, como en Adrenalin."),
     "set_jarvis_audio": ("Audio", "Audio de Jarvis", "Activa o silencia la voz de Jarvis."),
     "pause_listening": ("Jarvis", "Pausar la escucha",
                         "Jarvis no te escucha durante esos segundos (p. ej. para grabar un audio) y vuelve solo."),

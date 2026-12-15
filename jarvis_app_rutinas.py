@@ -158,6 +158,7 @@ class RutinasMixin:
         "tele_app_cerrada": "TELE: SE CERRÓ {detalle}",
         "tele_entrada": "TELE EN {detalle}",
         "tele_protector": "PROTECTOR DE PANTALLA EN LA TELE",
+        "supresion_trabada": "SUPRESIÓN DE RUIDO TRABADA",
     }
 
     @property

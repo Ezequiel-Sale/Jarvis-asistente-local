@@ -95,9 +95,9 @@ TEMAS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
     ),
     # 2026-12-09: el ecualizador de Equalizer APO, solo si se habla de él.
     SONIDO: (
-        frozenset({"audio_equalizer"}),
+        frozenset({"audio_equalizer", "restart_noise_suppression"}),
         re.compile(r"\b(?:ecualiz\w*|equalizer|eq|graves|agudos|medios|bajos|ganancia|preamp\w*|"
-                   r"microfono|auriculares|parlantes|sonido)\b"),
+                   r"microfono|auriculares|parlantes|sonido|supresion|ruido|adrenalin|amd)\b"),
     ),
     CORREO: (
         frozenset({"email_unread", "email_read", "email_send", "calendar_events", "calendar_create", "connect_account"}),

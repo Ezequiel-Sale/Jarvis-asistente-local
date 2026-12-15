@@ -1047,6 +1047,10 @@ class JarvisApp(
                         self._on_tv_entrada(event[1], event[2])
                     elif event[0] in ("sonido_refrescar", "sonido_datos", "sonido_error"):
                         self._on_sonido_evento(event)
+                    elif event[0] == "supresion_trabada":
+                        self._on_supresion_trabada()
+                    elif event[0] == "supresion_confirmada":
+                        self._on_supresion_confirmada()
                     elif event[0] in ("tv_info", "tv_error"):
                         self._refresh_tv_views()
                         self._set_status(event[1][:70].upper(), ERROR if event[0] == "tv_error" else CYAN)

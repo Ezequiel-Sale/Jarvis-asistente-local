@@ -30,6 +30,8 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import jarvis_supresion
+
 RATE = 16000
 BLOQUE = 1280  # 80 ms, el tamaño recomendado por openWakeWord
 SEGUNDOS_POR_BLOQUE = BLOQUE / RATE
@@ -302,6 +304,10 @@ class DetectorPalabraActivacion(threading.Thread):
         # Nivel de voz del último bloque (0 a 1) para el orbe: lo lee el hilo de Tk (un float, sin Tk acá).
         self.nivel = 0.0
         self._fondo: deque[float] = deque(maxlen=int(5 / SEGUNDOS_POR_BLOQUE))
+        # 2026-12-14: la supresión de ruido de AMD se traba y entrega silencio digital; se avisa a la app
+        # (una vez por episodio, aunque la escucha se reabra).
+        self._microfono_amd = False
+        self._vigia = jarvis_supresion.VigiaSilencio()
 
     def _leer(self, stream) -> bytes:
         """Lee un bloque y actualiza ``nivel`` (también mientras Jarvis no escucha órdenes: el orbe muestra si
@@ -310,6 +316,10 @@ class DetectorPalabraActivacion(threading.Thread):
         energia = rms(bloque)
         self.nivel = nivel_voz(energia, estimar_ruido(self._fondo))
         self._fondo.append(energia)
+        if self._microfono_amd and self._vigia.agregar(energia, SEGUNDOS_POR_BLOQUE):
+            logging.warning("El micrófono de AMD lleva %.0f s en silencio total: ¿se trabó la supresión de ruido?",
+                            self._vigia.silencio)
+            self.events.put(("supresion_trabada",))
         return bloque
 
     def _cambio_el_microfono(self) -> bool:
@@ -384,8 +394,11 @@ class DetectorPalabraActivacion(threading.Thread):
         self._escuchando_desde = time.monotonic()
         self._microfono_abierto = self.microfono_actual()
         self._revisado = time.monotonic()
+        self._microfono_amd = False
         try:  # 2026-12-13: para saber si se usa el micrófono con supresión de ruido (AMD) o el directo
-            logging.info("Micrófono de la escucha: %s.", audio.get_default_input_device_info().get("name"))
+            nombre = str(audio.get_default_input_device_info().get("name") or "")
+            logging.info("Micrófono de la escucha: %s.", nombre)
+            self._microfono_amd = jarvis_supresion.es_microfono_amd(nombre)
         except Exception:
             logging.debug("No se pudo leer el nombre del micrófono.", exc_info=True)
         logging.info("Palabra de activación «Hey Jarvis» lista.")

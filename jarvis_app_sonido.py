@@ -1,13 +1,17 @@
 """Sección «Sonido» y herramienta ``audio_equalizer`` (2026-12-09): el ecualizador de Equalizer APO
 (``jarvis_ecualizador``) para los auriculares, el micrófono, los parlantes y cada dispositivo donde se instale
-Equalizer APO (2026-12-14)."""
+Equalizer APO (2026-12-14). También la supresión de ruido de AMD (``jarvis_supresion``): el aviso cuando se
+traba y la herramienta ``restart_noise_suppression``."""
 
 from __future__ import annotations
 
 import logging
 import threading
+import time
 
 import jarvis_ecualizador as eq
+import jarvis_routines
+import jarvis_supresion
 
 
 class SonidoMixin:
@@ -153,3 +157,50 @@ class SonidoMixin:
             vista.pintar(evento[1], evento[2], evento[3], *evento[4:])
         elif evento[0] == "sonido_error":
             vista.mostrar_error(evento[1])
+
+    # --- Supresión de ruido de AMD [2026-12-14] -----------------------------------------------
+    ESPERA_AVISO_SUPRESION = 600.0  # s entre avisos: si reiniciarla no la arregla, no insiste
+
+    def _on_supresion_trabada(self) -> None:
+        """Hilo de Tk: la escucha lleva 30 s de silencio total en el micrófono de AMD. Antes de avisar se
+        mira el micrófono de los auriculares: si tampoco capta nada (brazo levantado, apagados), no es AMD."""
+        ahora = time.monotonic()
+        ultimo = self.__dict__.get("_supresion_aviso")
+        if ultimo is not None and ahora - ultimo < self.ESPERA_AVISO_SUPRESION:
+            logging.info("Supresión de ruido trabada otra vez: ya avisé hace menos de 10 minutos.")
+            return
+        self.__dict__["_supresion_aviso"] = ahora
+
+        def revisar() -> None:
+            try:
+                con_sonido = jarvis_supresion.entrada_con_sonido()
+            except Exception:
+                logging.debug("No se pudo medir el micrófono de los auriculares.", exc_info=True)
+                con_sonido = None
+            if con_sonido is False:
+                logging.info("El micrófono de los auriculares tampoco capta sonido (¿brazo levantado o "
+                             "apagados?): no es la supresión de ruido.")
+                self.__dict__.pop("_supresion_aviso", None)
+                return
+            self.events.put(("supresion_confirmada",))
+
+        threading.Thread(target=revisar, name="JarvisSupresionRevisar", daemon=True).start()
+
+    def _on_supresion_confirmada(self) -> None:
+        trigger = jarvis_routines.DISPARADOR_SUPRESION_TRABADA
+        try:
+            automatica = jarvis_routines.hay_rutinas_activas(trigger)
+        except Exception:
+            logging.exception("No se pudieron leer las rutinas de la supresión de ruido.")
+            automatica = False
+        self._announce("La supresión de ruido de AMD se trabó y no te escucho. " + (
+            "La apago y la vuelvo a prender." if automatica else
+            "Escribime «reiniciá la supresión de ruido» o apagala y prendela en Adrenalin."))
+        self._handle_device_event(trigger)
+
+    def _tool_restart_noise_suppression(self) -> str:
+        jarvis_supresion.reiniciar()
+        if jarvis_supresion.esperar_vuelta():
+            return "Apagué y volví a prender la supresión de ruido de AMD: el micrófono volvió a funcionar."
+        raise RuntimeError("Apagué y volví a prender la supresión de ruido de AMD, pero su micrófono sigue sin "
+                           "sonido. Probá apagarla y prenderla en Adrenalin; si no aparece, reiniciá la PC.")

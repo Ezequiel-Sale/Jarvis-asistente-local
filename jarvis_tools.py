@@ -34,6 +34,7 @@ class ToolEventHost(Protocol):
     def _tool_set_output_device(self, device: str) -> str: ...
     def _tool_set_jarvis_audio(self, enabled: bool) -> str: ...
     def _tool_audio_equalizer(self, **argumentos) -> str: ...
+    def _tool_restart_noise_suppression(self) -> str: ...
 
     def _tool_pause_listening(self, seconds: int = 60) -> str: ...
 
@@ -696,6 +697,15 @@ def crear_registro_herramientas(
         label="Cambiar salida de audio",
         timeout_seconds=15,
         verifier=verificadores.get("set_output_device"),
+    )
+    registry.register(
+        "restart_noise_suppression",
+        "Apaga y vuelve a prender la supresión de ruido de AMD (Adrenalin) del micrófono, como el interruptor de "
+        "Adrenalin. Para cuando se traba y Jarvis no escucha al usuario.",
+        {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        lambda: host._tool_restart_noise_suppression(),
+        label="Reiniciar la supresión de ruido",
+        timeout_seconds=90,
     )
     registry.register(
         "set_jarvis_audio",
