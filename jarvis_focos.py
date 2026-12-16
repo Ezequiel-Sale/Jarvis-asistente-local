@@ -253,7 +253,7 @@ def elegir(nombre: str | None, focos: list[Foco]) -> list[Foco]:
 def _dispositivo(foco: Foco):
     import tinytuya
 
-    dispositivo = tinytuya.BulbDevice(dev_id=foco.id, address=foco.ip or "Auto", local_key=foco.clave,
+    dispositivo = tinytuya.BulbDevice(dev_id=foco.id, address=foco.ip or "0.0.0.0", local_key=foco.clave,
                                       version=foco.version)
     dispositivo.set_socketTimeout(ESPERA_SEGUNDOS)
     dispositivo.set_socketRetryLimit(1)
@@ -266,15 +266,79 @@ def _error(respuesta) -> str | None:
     return None
 
 
-def _buscar_ip(foco: Foco) -> str | None:
-    import tinytuya
+# 2026-12-16: la búsqueda de tinytuya (``find_device``, que escucha los anuncios UDP en 6666, 6667 y 7000) se
+# quedaba colgada dentro de Jarvis empaquetado (27 min sin volver, con los puertos tomados) y el enchufe nuevo
+# quedaba «sin respuesta». Ahora Jarvis busca solo: los equipos de la red de casa con el puerto local de Tuya
+# (6668) abierto y, a cada uno, le prueba la clave del aparato; el que contesta es él. Una búsqueda a la vez.
+ESCANEO = threading.Lock()
+PUERTO_TUYA = 6668
+ESPERA_PUERTO_S = 1.0  # los aparatos Wi-Fi a veces tardan en contestar
+VUELTAS_BUSQUEDA = 2
 
+
+def red_de_casa() -> list[str]:
+    """Las 254 direcciones de la red /24 de la PC (la de casa: 192.168.x, 10.x o 172.16-31.x)."""
+    import ipaddress
+    import socket
+
+    candidatas = []
     try:
-        hallado = tinytuya.find_device(dev_id=foco.id)
-    except Exception:
-        logging.debug("No se pudo buscar el foco en la red.", exc_info=True)
-        return None
-    return (hallado or {}).get("ip") or None
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as prueba:
+            prueba.connect(("192.168.1.1", 9))  # no manda nada: solo elige la interfaz
+            candidatas.append(prueba.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        candidatas += socket.gethostbyname_ex(socket.gethostname())[2]
+    except OSError:
+        pass
+    for ip in candidatas:
+        direccion = ipaddress.ip_address(ip)
+        if direccion.is_private and not ip.startswith(("100.", "169.254.", "127.")):
+            return [str(h) for h in ipaddress.ip_network(f"{ip}/24", strict=False).hosts() if str(h) != ip]
+    return []
+
+
+def con_puerto_tuya(direcciones: list[str]) -> list[str]:
+    """Las direcciones que tienen abierto el puerto local de Tuya (en paralelo, unos 4 s)."""
+    import socket
+    from concurrent.futures import ThreadPoolExecutor
+
+    def abierto(ip: str) -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as conexion:
+            conexion.settimeout(ESPERA_PUERTO_S)
+            return conexion.connect_ex((ip, PUERTO_TUYA)) == 0
+
+    with ThreadPoolExecutor(max_workers=64) as hilos:
+        return [ip for ip, si in zip(direcciones, hilos.map(abierto, direcciones)) if si]
+
+
+def buscar_en_la_red(probar, *, conocidas: set[str] = frozenset(), nombre: str = "el aparato") -> str | None:
+    """La IP de un aparato Tuya de la red de casa: ``probar(ip)`` dice si en esa IP contesta con su clave. Las
+    IP de otros aparatos ya conocidos se prueban al final."""
+    probadas: set[str] = set()
+    with ESCANEO:
+        red = red_de_casa()
+        for _vuelta in range(VUELTAS_BUSQUEDA):
+            candidatas = [ip for ip in con_puerto_tuya([ip for ip in red if ip not in probadas])]
+            candidatas.sort(key=lambda ip: ip in conocidas)
+            for ip in candidatas:
+                probadas.add(ip)
+                try:
+                    if probar(ip):
+                        return ip
+                except Exception:
+                    logging.debug("Probar %s en %s falló.", nombre, ip, exc_info=True)
+    logging.info("No encontré a %s en la red (%d con el puerto de Tuya).", nombre, len(probadas))
+    return None
+
+
+def _buscar_ip(foco: Foco) -> str | None:
+    def probar(ip: str) -> bool:
+        dispositivo = _dispositivo(Foco(foco.nombre, foco.id, ip, foco.clave, foco.version))
+        return _error(dispositivo.status()) is None
+
+    return buscar_en_la_red(probar, conocidas={f.ip for f in cargar() if f.ip}, nombre=f"el foco «{foco.nombre}»")
 
 
 def _con_reintento(foco: Foco, operacion, *, focos: list[Foco] | None = None, archivo: Path | None = None):

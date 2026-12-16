@@ -37,8 +37,11 @@ class FocosMixin:
             raise RuntimeError(str(error)) from error
 
     def _tool_lights_discover(self) -> str:
-        texto = jarvis_focos_nube.buscar_nuevos()
+        texto = jarvis_focos_nube.buscar_nuevos()  # también suma los enchufes (2026-12-16)
         self._luces_refrescar_vista()
+        refrescar_enchufes = getattr(self, "_enchufes_refrescar_vista", None)
+        if callable(refrescar_enchufes):
+            refrescar_enchufes()
         return texto
 
     # --- Vista AURA → Luces ----------------------------------------------------------------------------

@@ -16,6 +16,7 @@ import jarvis_docker
 import jarvis_ecualizador
 import jarvis_homelab
 import jarvis_supresion
+import jarvis_enchufes
 import jarvis_focos
 import jarvis_idm
 import jarvis_oraculo
@@ -119,7 +120,7 @@ class OrdenesMixin:
                         or jarvis_tv.detectar(texto) or jarvis_apuntar.detectar(texto)
                         or jarvis_ecualizador.detectar(texto)
                         or jarvis_supresion.detectar(texto)
-                        or jarvis_focos.detectar(texto)
+                        or jarvis_focos.detectar(texto) or jarvis_enchufes.detectar(texto)
                         or jarvis_ajustes.detectar(texto) or jarvis_doctor.detectar(texto)
                         or jarvis_gestor_archivos.detectar(texto) or jarvis_winget.detectar(texto)
                         or jarvis_whatsapp.detectar(texto) or jarvis_correo.detectar(texto)
@@ -397,6 +398,7 @@ class OrdenesMixin:
                   or jarvis_ecualizador.detectar(text)  # «subí los graves de los auriculares»
                   or jarvis_supresion.detectar(text)  # «reiniciá la supresión de ruido»
                   or jarvis_focos.detectar(text)  # «prendé la luz», «luz azul» (solo con focos)
+                  or jarvis_enchufes.detectar(text)  # «apagá el enchufe», «¿cuánto consume el ventilador?»
                   or jarvis_red.detectar(text)  # «desactiva el cable Internet» (siempre pregunta)
                   or jarvis_ajustes.detectar(text)  # «desactivá la luz nocturna», «sacá Discord del inicio»
                   or jarvis_doctor.detectar(text)  # «¿por qué se colgó la PC?», «¿están sanos los discos?»
@@ -638,6 +640,7 @@ class OrdenesMixin:
                       or jarvis_ecualizador.detectar(transcript)  # «subí los graves de los auriculares»
                       or jarvis_supresion.detectar(transcript)  # «reiniciá la supresión de ruido»
                       or jarvis_focos.detectar(transcript)  # «prendé la luz», «luz azul»
+                      or jarvis_enchufes.detectar(transcript)  # «apagá el enchufe»
                       or jarvis_red.detectar(transcript)  # «desactiva el cable Internet»
                       or jarvis_ajustes.detectar(transcript) or jarvis_doctor.detectar(transcript)
                       or jarvis_gestor_archivos.detectar(transcript) or jarvis_winget.detectar(transcript)
@@ -1055,6 +1058,8 @@ class OrdenesMixin:
         "restart_noise_suppression": "REINICIANDO LA SUPRESIÓN DE RUIDO…",
         "lights_control": "AJUSTANDO LAS LUCES…",
         "lights_status": "MIRANDO LAS LUCES…",
+        "plugs_control": "AJUSTANDO LOS ENCHUFES…",
+        "plugs_status": "MIRANDO LOS ENCHUFES…",
         "set_system_volume": "AJUSTANDO VOLUMEN…",
         "autopilot": "🧭 MANEJANDO LA PC · ESC O MOVER EL MOUSE LO FRENA",
         "ask_document": "LEYENDO EL DOCUMENTO…",

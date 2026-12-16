@@ -20,7 +20,9 @@ Cerrar solo ``AMDNoiseSuppression.exe`` no alcanza (AMD lo relanza, pero sigue e
 Adrenalin pudo prenderla de nuevo (el micrófono virtual no volvió) y hubo que reiniciar la PC.
 """
 
+import contextlib
 import ctypes
+import gc
 import logging
 import os
 import re
@@ -125,9 +127,11 @@ def reiniciar(*, dll=None, config=None, esperar=time.sleep) -> None:
 
 
 def _medidores() -> dict[str, object]:
-    """Medidor de pico de cada micrófono conectado, por id de endpoint en minúsculas."""
-    from ctypes import POINTER, cast
+    """Medidor de pico de cada micrófono conectado, por id de endpoint en minúsculas.
 
+    2026-12-16: Jarvis se cerraba solo (access violation en _ctypes.pyd, 15/12 y dos veces el 16/12) unos
+    segundos después de medir: ``cast`` hacía un segundo puntero COM sin AddRef y los dos llamaban a Release al
+    liberarse. ``QueryInterface`` suma su propia referencia."""
     from comtypes import CLSCTX_ALL
     from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
 
@@ -139,8 +143,27 @@ def _medidores() -> dict[str, object]:
             dispositivo = coleccion.Item(indice)
             medidor = dispositivo.Activate(IAudioMeterInformation._iid_, CLSCTX_ALL, None)
             medidores[str(dispositivo.GetId()).casefold()] = (
-                AudioUtilities.CreateDevice(dispositivo).FriendlyName, cast(medidor, POINTER(IAudioMeterInformation)))
+                AudioUtilities.CreateDevice(dispositivo).FriendlyName, medidor.QueryInterface(IAudioMeterInformation))
     return medidores
+
+
+@contextlib.contextmanager
+def _com():
+    """COM iniciado en este hilo mientras se mide (los hilos de Jarvis no lo tienen); lo que se creó adentro
+    tiene que liberarse antes de salir."""
+    import comtypes
+
+    try:
+        comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+        iniciado = True
+    except OSError:  # el hilo ya tenía COM en otro modo: se usa ese
+        iniciado = False
+    try:
+        yield
+    finally:
+        gc.collect()  # que ningún puntero COM de la medición quede vivo después de cerrar COM
+        if iniciado:
+            comtypes.CoUninitialize()
 
 
 def _pico(medidor, segundos: float) -> float:
@@ -156,17 +179,22 @@ def entrada_con_sonido(segundos: float = 1.5) -> bool | None:
     """¿El micrófono de los auriculares (antes del filtro de AMD) capta algo? None si no se pudo medir.
     Con el brazo levantado o los auriculares apagados también da 0: ahí no es la supresión."""
     entrada, _ = configuracion()
-    medidor = _medidores().get(entrada.casefold())
-    if medidor is None:
-        return None
-    return _pico(medidor[1], segundos) > PICO_MINIMO
+    with _com():
+        medidor = _medidores().get(entrada.casefold())
+        if medidor is None:
+            return None
+        resultado = _pico(medidor[1], segundos) > PICO_MINIMO
+        del medidor
+    return resultado
 
 
 def microfono_amd_con_sonido(segundos: float = 1.5) -> bool:
-    for nombre, medidor in _medidores().values():
-        if es_microfono_amd(nombre):
-            return _pico(medidor, segundos) > PICO_MINIMO
-    return False
+    with _com():
+        medidores = _medidores()
+        resultado = next((_pico(medidor, segundos) > PICO_MINIMO for nombre, medidor in medidores.values()
+                          if es_microfono_amd(nombre)), False)
+        del medidores
+    return resultado
 
 
 def esperar_vuelta(maximo: float = ESPERA_VUELTA) -> bool:

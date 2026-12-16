@@ -1512,6 +1512,7 @@ SECCIONES = {
     "rutinas": ("rutinas", "rutina", "automatizaciones", "tareas programadas"),
     "juegos": ("juegos", "biblioteca de juegos", "mis juegos"),
     "luces": ("luces", "focos", "aura", "mis luces", "las luces de la casa"),
+    "enchufes": ("enchufes", "tomacorrientes", "mis enchufes", "los enchufes"),
     "tele": ("tele", "television", "televisor", "tv", "control de la tele", "control remoto"),
     "camaras": ("camaras", "camara", "camaras de seguridad", "seguridad", "sentinel"),
     "sonido": ("sonido", "ecualizador", "ecualizacion", "equalizer", "equalizer apo"),

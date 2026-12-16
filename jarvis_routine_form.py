@@ -67,6 +67,7 @@ ETIQUETAS_POR_HERRAMIENTA = {
         "scene": "Escena o efecto", "timer": "Apagar en N minutos", "do_not_disturb": "No molestar",
         "music": "Seguir la música",
     },
+    "plugs_control": {"on": "Prender", "off": "Apagar", "toggle": "Prender / apagar", "timer": "Apagar en N minutos"},
     "move_window": {
         "left": "Mitad izquierda", "right": "Mitad derecha", "top": "Mitad de arriba", "bottom": "Mitad de abajo",
         "top_left": "Arriba a la izquierda", "top_right": "Arriba a la derecha",
@@ -85,7 +86,7 @@ ETIQUETAS_CAMPO = {
     "delay_seconds": "Dentro de (segundos)", "at": "Fecha y hora (AAAA-MM-DD HH:MM)",
     "what": "Qué", "city": "Ciudad", "day": "Día", "match": "Título contiene",
     "steps": "Pasos", "level": "Nivel: volumen o brillo (0-100)",
-    "light": "Luz (nombre o «todas»)", "color": "Color", "temperature": "Blanco: 0 cálido, 100 frío",
+    "light": "Luz (nombre o «todas»)", "plug": "Enchufe (nombre o «todos»)", "color": "Color", "temperature": "Blanco: 0 cálido, 100 frío",
     "scene": "Escena", "speed": "Velocidad (1-100)", "minutes": "Minutos (0 cancela)", "style": "Estilo",
     "position": "Posición en el monitor", "screen_name": "Pantalla por nombre (p. ej. tv)",
     "seconds": "Segundos", "names": "Programas (separados por comas)", "path": "Archivo o carpeta",
@@ -222,6 +223,8 @@ CATALOGO: dict[str, tuple[str, str, str]] = {
     "lights_control": ("Luces", "Controlar las luces",
                        "Prender, apagar, brillo, color, blanco, escenas y efectos, apagar en N minutos o seguir "
                        "la música de los focos inteligentes."),
+    "plugs_control": ("Enchufes", "Controlar los enchufes",
+                      "Prender, apagar o apagar en N minutos lo que esté conectado a un enchufe inteligente."),
     "configure_display": ("Monitores y pantalla", "Configurar monitores",
                           "Activar, desactivar o duplicar un monitor, o elegir el principal."),
     "fix_display_scaling": ("Monitores y pantalla", "Arreglar el escalado",

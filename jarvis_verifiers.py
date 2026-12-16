@@ -246,8 +246,19 @@ def crear_verificadores(host: VerifierHost) -> dict[str, Verificador]:
             return Verificacion(False, str(error))
         return Verificacion(bien, motivo)
 
+    def verificar_enchufes(arguments: Mapping[str, object], _result: object) -> Verificacion:
+        """Relee los enchufes: prendidos, apagados o con el apagado programado."""
+        import jarvis_enchufes
+
+        try:
+            bien, motivo = jarvis_enchufes.comprobar(dict(arguments))
+        except (RuntimeError, ValueError) as error:
+            return Verificacion(False, str(error))
+        return Verificacion(bien, motivo)
+
     return {
         "lights_control": verificar_luces,
+        "plugs_control": verificar_enchufes,
         "audio_equalizer": verificar_ecualizador,
         "games_widget": verificar_widget_juegos,
         "set_theme": verificar_tema,

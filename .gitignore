@@ -86,6 +86,7 @@ notificaciones_fotos/
 fabricantes_mac.csv
 fabricantes_mac.tmp
 focos.json
+enchufes.json
 devices.json
 tinytuya.json
 tuya-raw.json

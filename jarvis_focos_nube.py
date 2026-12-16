@@ -19,6 +19,7 @@ import logging
 from pathlib import Path
 
 import jarvis_core
+import jarvis_enchufes
 import jarvis_focos
 
 # Centros de datos de Tuya (el de la cuenta de la app; Argentina y Brasil: «us», Western America).
@@ -92,7 +93,7 @@ def _aparatos_de_la_nube(datos: dict) -> list[dict]:
     nube = tinytuya.Cloud(apiRegion=datos["region"], apiKey=datos["access_id"], apiSecret=datos["secreto"])
     if getattr(nube, "error", None):
         raise RuntimeError("Tuya rechazó la cuenta: revisá el Access ID, el Secret y la región.")
-    aparatos = nube.getdevices(verbose=False)
+    aparatos = nube.getdevices(verbose=False, include_map=True)  # el mapa de DP: lo usan los enchufes
     if isinstance(aparatos, dict):
         raise RuntimeError("Tuya no devolvió los aparatos: " + str(aparatos.get("Payload") or aparatos.get("Error")
                                                                   or "respuesta inesperada") + ".")
@@ -103,15 +104,18 @@ def _en_la_red() -> dict[str, dict]:
     import tinytuya
 
     try:
+        with jarvis_focos.ESCANEO:  # una búsqueda a la vez: comparten los puertos UDP de Tuya
+            vistos = tinytuya.deviceScan(verbose=False, maxretry=18)
         return {info.get("gwId") or info.get("id"): {"ip": ip, "version": info.get("version")}
-                for ip, info in tinytuya.deviceScan(verbose=False, maxretry=18).items()}
+                for ip, info in vistos.items()}
     except Exception:
         logging.warning("No se pudo buscar los focos en la red.", exc_info=True)
         return {}
 
 
-def buscar_nuevos(*, archivo_focos: Path | None = None, archivo_nube: Path | None = None) -> str:
-    """Suma a Jarvis las luces de la cuenta de Tuya. Devuelve el texto para el usuario."""
+def buscar_nuevos(*, archivo_focos: Path | None = None, archivo_nube: Path | None = None,
+                  archivo_enchufes: Path | None = None) -> str:
+    """Suma a Jarvis las luces y los enchufes de la cuenta de Tuya. Devuelve el texto para el usuario."""
     datos = credenciales(archivo_nube)
     if datos is None:
         raise NubeNoConfigurada("Primero cargá el Access ID y el Secret de Tuya (botón «Cuenta de Tuya»).")
@@ -123,9 +127,12 @@ def buscar_nuevos(*, archivo_focos: Path | None = None, archivo_nube: Path | Non
             aparato["ip"] = visto["ip"]
             aparato["version"] = visto.get("version") or aparato.get("version")
     nuevos, actualizados = jarvis_focos.combinar(aparatos, archivo_focos)
+    enchufes_nuevos, enchufes_actualizados = jarvis_enchufes.combinar(aparatos, archivo_enchufes)  # 2026-12-16
+    nuevos, actualizados = nuevos + enchufes_nuevos, actualizados + enchufes_actualizados
     luces = [a for a in aparatos if a.get("category") in jarvis_focos.CATEGORIAS_LUZ]
-    logging.info("Tuya: %d aparatos, %d luces, %d nuevas, %d actualizadas.", len(aparatos), len(luces),
-                 len(nuevos), len(actualizados))
+    enchufes = [a for a in aparatos if a.get("category") in jarvis_enchufes.CATEGORIAS_ENCHUFE]
+    logging.info("Tuya: %d aparatos, %d luces, %d enchufes, %d nuevos, %d actualizados.", len(aparatos), len(luces),
+                 len(enchufes), len(nuevos), len(actualizados))
     if nuevos:
         texto = "Agregué " + ", ".join(f"«{f.nombre}»" for f in nuevos) + "."
         sin_ip = [f.nombre for f in nuevos if not f.ip]
@@ -133,7 +140,7 @@ def buscar_nuevos(*, archivo_focos: Path | None = None, archivo_nube: Path | Non
             texto += " No encontré en la red a " + ", ".join(sin_ip) + ": revisá que esté prendido."
         return texto
     if actualizados:
-        return "No hay focos nuevos; actualicé los datos de " + ", ".join(f"«{f.nombre}»" for f in actualizados) + "."
-    if not luces:
-        return "Tu cuenta de Tuya no tiene luces. Agregalas primero en la app Smart Life."
-    return "No hay focos nuevos: ya tengo todos los de tu cuenta."
+        return "No hay aparatos nuevos; actualicé los datos de " + ", ".join(f"«{f.nombre}»" for f in actualizados) + "."
+    if not luces and not enchufes:
+        return "Tu cuenta de Tuya no tiene luces ni enchufes. Agregalos primero en la app Smart Life."
+    return "No hay aparatos nuevos: ya tengo todos los de tu cuenta."

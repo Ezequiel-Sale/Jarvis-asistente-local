@@ -643,7 +643,7 @@ class LightsActivity : JarvisActivity() {
     }
 }
 
-/** Selector de arriba de AURA: LUCES · TELE · CÁMARAS (cada una es su pantalla; se recuerda la última). */
+/** Selector de arriba de AURA: LUCES · ENCHUFES · TELE · CÁMARAS (cada una es su pantalla; se recuerda la última). */
 fun auraBar(activity: android.app.Activity, current: String): LinearLayout {
     val bar = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -651,7 +651,7 @@ fun auraBar(activity: android.app.Activity, current: String): LinearLayout {
         setPadding(activity.dp(10), 0, activity.dp(10), 0)
     }
     for ((key, label, target) in listOf(Triple("lights", "LUCES", LightsActivity::class.java),
-            Triple("tv", "TELE", TvActivity::class.java), Triple("cameras", "CÁMARAS", CamerasActivity::class.java))) {
+            Triple("plugs", "ENCHUFES", PlugsActivity::class.java), Triple("tv", "TELE", TvActivity::class.java), Triple("cameras", "CÁMARAS", CamerasActivity::class.java))) {
         val active = key == current
         val item = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL

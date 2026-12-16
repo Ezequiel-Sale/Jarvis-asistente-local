@@ -323,6 +323,7 @@ class AuraBadge(context: Context, private val active: Boolean = false, private v
             val target = when (prefs.getString("aura", "lights")) {
                 "tv" -> TvActivity::class.java
                 "cameras" -> CamerasActivity::class.java
+                "plugs" -> PlugsActivity::class.java
                 else -> LightsActivity::class.java
             }
             if (activity.javaClass == target) return@setOnClickListener
@@ -420,8 +421,8 @@ abstract class JarvisActivity : Activity() {
 }
 
 /**
- * Pestañas de abajo: Chat · Pantalla · Música · Atajos · Equipo · Ajustes, con íconos de trazo. AURA (Luces, Tele
- * y Cámaras, con ``auraBar`` arriba) no es una pestaña: se abre con su insignia del encabezado (``AuraBadge``).
+ * Pestañas de abajo: Chat · Pantalla · Música · Atajos · Equipo · Ajustes, con íconos de trazo. AURA (Luces,
+ * Enchufes, Tele y Cámaras, con ``auraBar`` arriba) no es una pestaña: se abre con su insignia del encabezado (``AuraBadge``).
  */
 object Tabs {
     private data class Tab(val key: String, val label: String, val icon: Int, val target: Class<*>)
@@ -458,6 +459,7 @@ object Tabs {
                             activity.getSharedPreferences("jarvis", Context.MODE_PRIVATE).getString("aura", "lights")) {
                             "tv" -> TvActivity::class.java
                             "cameras" -> CamerasActivity::class.java
+                            "plugs" -> PlugsActivity::class.java
                             else -> LightsActivity::class.java
                         }
                         activity.startActivity(Intent(activity, target)

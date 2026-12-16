@@ -38,6 +38,8 @@ class ToolEventHost(Protocol):
     def _tool_lights_control(self, **argumentos) -> str: ...
     def _tool_lights_status(self, light: str | None = None) -> str: ...
     def _tool_lights_discover(self) -> str: ...
+    def _tool_plugs_control(self, **argumentos) -> str: ...
+    def _tool_plugs_status(self, plug: str | None = None) -> str: ...
 
     def _tool_pause_listening(self, seconds: int = 60) -> str: ...
 
@@ -1436,6 +1438,46 @@ def crear_registro_herramientas(
         lambda: host._tool_lights_discover(),
         label="Buscar focos nuevos",
         timeout_seconds=60,
+    )
+    import jarvis_enchufes
+
+    registry.register(
+        "plugs_control",
+        (
+            "Controla los enchufes inteligentes de la casa (tomacorrientes Wi-Fi, Tuya): on/off/toggle (prender, "
+            "apagar, alternar) o timer (apagarse en minutes; 0 cancela). plug es el nombre o lugar del enchufe "
+            "(lo que tiene conectado, p. ej. «ventilador») o «todos»; vacío si hay uno solo. Corta la corriente "
+            "de lo que esté conectado. No son los focos (lights_control) ni la tele."
+        ),
+        {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": list(jarvis_enchufes.ACCIONES)},
+                "plug": {"type": "string", "maxLength": 60},
+                "minutes": {"type": "integer", "minimum": 0, "maximum": jarvis_enchufes.MAX_MINUTOS},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+        lambda **argumentos: host._tool_plugs_control(**argumentos),
+        risk=ToolRisk.LOW,  # como las luces: las rutinas por horario los usan sin preguntar
+        label="Control de los enchufes",
+        timeout_seconds=30,
+        verifier=verificadores.get("plugs_control"),
+    )
+    registry.register(
+        "plugs_status",
+        "Solo lectura. Si los enchufes inteligentes están prendidos, cuánto consume lo que tienen conectado "
+        "(W, V, A) y si tienen un apagado programado.",
+        {
+            "type": "object",
+            "properties": {"plug": {"type": "string", "maxLength": 60}},
+            "required": [],
+            "additionalProperties": False,
+        },
+        lambda **argumentos: host._tool_plugs_status(**argumentos),
+        label="Estado de los enchufes",
+        timeout_seconds=30,
     )
     registry.register(
         "show_commands_help",

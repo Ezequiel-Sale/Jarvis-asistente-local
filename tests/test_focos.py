@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
+import jarvis_enchufes as enchufes
 import jarvis_focos as focos
 import jarvis_focos_musica as musica
 import jarvis_focos_nube as nube
@@ -74,7 +75,8 @@ class Base(unittest.TestCase):
         self.addCleanup(carpeta.cleanup)
         self.carpeta = Path(carpeta.name)
         self.archivo = self.carpeta / "focos.json"
-        for objetivo, ruta in ((focos, self.archivo), (nube, self.carpeta / "tuya_nube.json")):
+        for objetivo, ruta in ((focos, self.archivo), (nube, self.carpeta / "tuya_nube.json"),
+                               (enchufes, self.carpeta / "enchufes.json")):
             parche = patch.object(objetivo, "ruta", return_value=ruta)
             parche.start()
             self.addCleanup(parche.stop)
@@ -365,9 +367,11 @@ class NubeTests(Base):
                     {"name": "Enchufe", "id": "p1", "key": "k", "category": "cz"}]
         with patch.object(nube, "_aparatos_de_la_nube", return_value=aparatos), \
                 patch.object(nube, "_en_la_red", return_value={"xyz": {"ip": "10.0.0.20", "version": "3.5"}}):
-            self.assertEqual(nube.buscar_nuevos(), "Agregué «Living».")
-            self.assertEqual(nube.buscar_nuevos(), "No hay focos nuevos: ya tengo todos los de tu cuenta.")
+            self.assertEqual(nube.buscar_nuevos(), "Agregué «Living», «Enchufe». No encontré en la red a Enchufe: "
+                                                   "revisá que esté prendido.")
+            self.assertEqual(nube.buscar_nuevos(), "No hay aparatos nuevos: ya tengo todos los de tu cuenta.")
         self.assertEqual([(f.nombre, f.ip) for f in focos.cargar()], [("Living", "10.0.0.20")])
+        self.assertEqual([e.nombre for e in enchufes.cargar()], ["Enchufe"])  # el enchufe va a enchufes.json
         with self.assertRaises(ValueError):
             nube.guardar_credenciales("corto", "x", "us")
 

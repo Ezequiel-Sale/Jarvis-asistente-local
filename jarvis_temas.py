@@ -102,9 +102,9 @@ TEMAS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
     ),
     # 2026-12-15 (AURA): los focos inteligentes, solo si se habla de luces.
     LUCES: (
-        frozenset({"lights_control", "lights_status", "lights_discover"}),
+        frozenset({"lights_control", "lights_status", "lights_discover", "plugs_control", "plugs_status"}),
         re.compile(r"\b(?:luz|luces|focos?|lamparas?|brillo|ilumin\w*|oscur\w*|cuarto|habitacion|pieza|escena|efecto|"
-                   r"sincroniz\w*|aura)\b"),
+                   r"sincroniz\w*|aura|enchufes?|tomacorrientes?|consum\w*)\b"),
     ),
     CORREO: (
         frozenset({"email_unread", "email_read", "email_send", "calendar_events", "calendar_create", "connect_account"}),

@@ -38,7 +38,7 @@ ICONOS = {
     "list_top_processes": "📊", "list_open_applications": "🗂",
     "get_current_datetime": "🕒", "morning_briefing": "☀", "undo_last_action": "↶",
     "show_commands_help": "?", "find_files": "🔎", "open_file": "📄",
-    "tv_control": "📺", "tv_open_app": "📺", "tv_status": "📺", "lights_control": "💡", "lights_status": "💡", "press_window_button": "🖱", "routine_wait": "⏳", "say_text": "🗣", "notify_phone": "📱",
+    "tv_control": "📺", "tv_open_app": "📺", "tv_status": "📺", "lights_control": "💡", "lights_status": "💡", "plugs_control": "🔌", "plugs_status": "🔌", "press_window_button": "🖱", "routine_wait": "⏳", "say_text": "🗣", "notify_phone": "📱",
     "close_program": "✖", "get_jarvis_diagnostics": "🩺",
 }
 ORIGENES = {"directo": "directo", "agente": "IA", "rutina": "rutina", "frase": "frase", "pantalla": "pantalla",
@@ -195,6 +195,11 @@ def _frase_especifica(herramienta: str, a: dict) -> str | None:
         return {"power_on": "Encender la tele", "power_off": "Apagar la tele", "mute": "Silenciar la tele",
                 "play": "Dar play en la tele", "pause": "Pausar la tele", "play_pause": "Pausar o reanudar la tele",
                 "home": "Ir al inicio de la tele", "back": "Volver atrás en la tele"}.get(accion, f"Tele: {accion}")
+    if herramienta == "plugs_control" and accion:
+        cual = "los enchufes" if a.get("plug") in (None, "", "todos") else f"el enchufe «{a['plug']}»"
+        if accion == "timer":
+            return f"Apagar {cual} en {a.get('minutes', 0)} min" if a.get("minutes") else f"Cancelar el apagado de {cual}"
+        return {"on": f"Prender {cual}", "off": f"Apagar {cual}"}.get(accion, f"Prender o apagar {cual}")
     if herramienta == "lights_control" and accion:
         cual = "las luces" if a.get("light") in (None, "", "todas") else f"la luz «{a['light']}»"
         if accion == "brightness":

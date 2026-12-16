@@ -86,6 +86,7 @@ from jarvis_app_movil import MovilMixin
 from jarvis_app_ajustes import AjustesMixin
 from jarvis_app_juego import JuegoMixin
 from jarvis_app_tv import TvMixin
+from jarvis_app_enchufes import EnchufesMixin
 from jarvis_app_focos import FocosMixin
 from jarvis_app_herramientas import HerramientasMixin
 from jarvis_app_gestos import GestosMixin
@@ -120,6 +121,7 @@ class JarvisApp(
     JuegoMixin,
     TvMixin,
     FocosMixin,
+    EnchufesMixin,
     HerramientasMixin,
     GestosMixin,
     VistasMixin,
@@ -266,6 +268,7 @@ class JarvisApp(
             tele=self._tv_for_mobile,
             tele_accion=self._tv_action_from_mobile,
             luces=(self._lights_for_mobile, self._lights_action_from_mobile),
+            enchufes=(self._plugs_for_mobile, self._plugs_action_from_mobile),
             atajos=self._shortcuts_for_mobile,
             atajo_accion=self._shortcut_from_mobile,
             comandos=self._commands_for_mobile,
@@ -1053,6 +1056,8 @@ class JarvisApp(
                         self._on_sonido_evento(event)
                     elif event[0] in ("luces_refrescar", "luces_datos", "luces_info", "luces_error"):
                         self._on_luces_evento(event)
+                    elif event[0] in ("enchufes_refrescar", "enchufes_datos", "enchufes_info", "enchufes_error"):
+                        self._on_enchufes_evento(event)
                     elif event[0] == "supresion_trabada":
                         self._on_supresion_trabada()
                     elif event[0] == "supresion_confirmada":
