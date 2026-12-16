@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Jarvis</string>
+    <string name="widget_foco">Foco</string>
+    <string name="widget_foco_descripcion">Prende y apaga el foco del techo</string>
 </resources>

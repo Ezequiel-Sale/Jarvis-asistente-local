@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget del foco: 1×1, se actualiza solo cada 30 min y al tocarlo. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_foco_descripcion"
+    android:initialLayout="@layout/widget_light"
+    android:previewLayout="@layout/widget_light"
+    android:minWidth="64dp"
+    android:minHeight="64dp"
+    android:targetCellWidth="1"
+    android:targetCellHeight="1"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />
