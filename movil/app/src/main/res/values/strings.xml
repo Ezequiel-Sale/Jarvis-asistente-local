@@ -3,4 +3,6 @@
     <string name="app_name">Jarvis</string>
     <string name="widget_foco">Foco</string>
     <string name="widget_foco_descripcion">Prende y apaga el foco del techo</string>
+    <string name="widget_pc">Encender PC</string>
+    <string name="widget_pc_descripcion">Enciende la PC con Wake-on-LAN (en casa)</string>
 </resources>

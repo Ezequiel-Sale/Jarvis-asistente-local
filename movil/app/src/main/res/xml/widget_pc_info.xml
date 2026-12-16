@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget de encender la PC: 1×1, sin actualizaciones periódicas (solo cambia al tocarlo). -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_pc_descripcion"
+    android:initialLayout="@layout/widget_pc"
+    android:previewLayout="@layout/widget_pc"
+    android:minWidth="64dp"
+    android:minHeight="64dp"
+    android:targetCellWidth="1"
+    android:targetCellHeight="1"
+    android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />
