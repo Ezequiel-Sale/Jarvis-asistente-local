@@ -50,7 +50,9 @@ COLORES = {
 }
 # Femeninos y otras formas que se dicen: «luz roja», «luz amarilla».
 _FORMAS_COLOR = {"roja": "rojo", "amarilla": "amarillo", "morada": "morado", "rosada": "rosa",
-                 "rosado": "rosa", "purpura": "violeta", "magenta": "fucsia"}
+                 "rosado": "rosa", "purpura": "violeta", "magenta": "fucsia",
+                 # «Luz a sol» (2026-12-15, Whisper; fue a la IA: 16 s).
+                 "a sol": "azul", "asul": "azul"}
 # Temperatura del blanco, 0 (cálido) a 100 (frío).
 TEMPERATURAS = {"calida": 0, "calido": 0, "neutra": 50, "neutro": 50, "natural": 50, "fria": 100, "frio": 100}
 

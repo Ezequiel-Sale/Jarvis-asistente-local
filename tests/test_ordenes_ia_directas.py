@@ -166,6 +166,37 @@ class OrdenesDeLaIADirectasTests(unittest.TestCase):
 
         self.assertEqual(clima.detectar_comando("Que climase?"), ("get_weather", {}))
 
+    # 2026-12-15/17
+    def test_trae_al_frente_a_la_app(self):
+        self.assertEqual(jarvis_commands.detectar_comando_ventanas("Trae al frente a Claude Code"),
+                         ("window_control", {"app": "claude code", "action": "window_focus"}))
+        self.assertEqual(jarvis_commands.detectar_comando_ventanas("Pon al frente WhatsApp"),
+                         ("window_control", {"app": "whatsapp", "action": "window_focus"}))
+
+    def test_exquiende_monitor(self):
+        self.assertEqual(jarvis_commands.detectar_comando_monitores("Exquiende el monitor 3"),
+                         ("configure_display", {"action": "extend", "monitor": 3}))
+
+    def test_bon_hdmi(self):
+        self.assertEqual(jarvis_tv.detectar("Bon HDMI 2 en la tele"), ("tv_control", {"action": "hdmi2"}))
+        self.assertIsNone(jarvis_tv.detectar("Bon HDMI 12 en la tele"))  # ¿1 o 2? que decida la IA
+
+    def test_luz_a_sol(self):
+        from unittest.mock import patch
+
+        import jarvis_focos
+
+        with patch.object(jarvis_focos, "cargar", return_value=[object()]):
+            self.assertEqual(jarvis_focos.detectar("Luz a sol"), ("lights_control", {"action": "color", "color": "azul"}))
+            self.assertEqual(jarvis_focos.detectar("Luz azul"), ("lights_control", {"action": "color", "color": "azul"}))
+
+    def test_clima_a_c(self):
+        from plugins import clima
+
+        for frase in ("Clima A C", "Clima hace", "Que climase?"):
+            with self.subTest(frase=frase):
+                self.assertEqual(clima.detectar_comando(frase), ("get_weather", {}))
+
 
 if __name__ == "__main__":
     unittest.main()

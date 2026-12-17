@@ -1152,8 +1152,8 @@ def _app(m):
 
 
 # Sin verbo también: «HDMI 3 en la tele» (2026-11-25, iba a la IA). «Con HDMI 2 en la tele» y «Pon HDMI 2 en
-# el tel» (2026-12-09, Whisper; iban a la IA, que tardó 70 s): «hdmi» ya dice que es la tele.
-@_frase(rf"^(?:(?:pon|pone|con|cambia|pasa)\s+)?(?:{_TELE}\s+)?(?:(?:a|en)\s+)?(?:la\s+)?(?:entrada\s+)?hdmi\s*(?P<n>[1-4])"
+# el tel» (2026-12-09, Whisper; iban a la IA, que tardó 70 s): «hdmi» ya dice que es la tele. «Bon HDMI…» (2026-12-15).
+@_frase(rf"^(?:(?:pon|pone|bon|con|cambia|pasa)\s+)?(?:{_TELE}\s+)?(?:(?:a|en)\s+)?(?:la\s+)?(?:entrada\s+)?hdmi\s*(?P<n>[1-4])"
         rf"(?:\s+(?:en|de)\s+(?:{_TELE}|(?:el\s+|la\s+)?tel))?$")
 def _hdmi(m):
     return "tv_control", {"action": f"hdmi{m.group('n')}"}

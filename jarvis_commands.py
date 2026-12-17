@@ -948,8 +948,8 @@ _DISABLE_MONITOR = re.compile(
 )
 _EXTEND_MONITOR = re.compile(
     # «extiendo»/«extienda»: así lo transcribe Whisper (2026-11-27: fue a la IA, que tardó 20 s y no hizo nada).
-    # «Extienden monitor 2» (2026-12-13, fue a la IA: 19 s sin hacer nada).
-    r"^(?:extiende|extienden|extender|extiendo|extienda|activa|activar|enciende|encender|habilita|habilitar|reactiva|reactivar)"
+    # «Extienden monitor 2» (2026-12-13, fue a la IA: 19 s sin hacer nada). «Exquiende» (2026-12-15).
+    r"^(?:extiende|exquiende|extienden|extender|extiendo|extienda|activa|activar|enciende|encender|habilita|habilitar|reactiva|reactivar)"
     r"(?:\s+(?:el\s+escritorio|la\s+pantalla))?\s+(?:a\s+|al\s+|en\s+)?"
     + r"(?:el\s+|la\s+)?(?:monitor|pantalla)\s+(?:numero\s+)?" + _NUM_MONITOR + r"$"
 )
@@ -1189,6 +1189,11 @@ _AL_FRENTE = re.compile(
     r"^(?:trae|traeme|traer|pon|ponme|poner)\s+(?:(?:la|el)\s+)?(?:ventana\s+(?:de\s+(?:la\s+|el\s+)?|del\s+)?)?"
     r"(?P<app>.+?)\s+(?:al\s+frente|adelante|encima|en\s+primer\s+plano)$"
 )
+# «Trae al frente a Claude Code» (2026-12-15, fue a la IA: 10 s): el «al frente» antes de la app.
+_AL_FRENTE_ANTES = re.compile(
+    r"^(?:trae|traeme|traer|pon|ponme|poner)\s+(?:al\s+frente|adelante|en\s+primer\s+plano)\s+"
+    r"(?:(?:a\s+)?(?:la|el)\s+)?(?:ventana\s+(?:de\s+(?:la\s+|el\s+)?|del\s+)?)?(?P<app>.+?)$"
+)
 # Traer al frente sí vale para el navegador (no tiene frase propia para eso): «pon Brave al frente»
 # iba a la IA, que hizo tres pasos (2026-11-16).
 _NAVEGADOR = {"brave", "navegador", "el navegador"}
@@ -1232,7 +1237,8 @@ def detectar_comando_ventanas(texto: str) -> tuple[str, dict[str, object]] | Non
     if consulta in ("muestra el escritorio", "mostrar el escritorio", "minimiza todo",
                     "minimiza todas las ventanas", "ver el escritorio"):
         return "window_control", {"app": "todo", "action": "window_minimize"}
-    if (match := _AL_FRENTE.fullmatch(consulta) or _CAMBIA_A_VENTANA.fullmatch(consulta)) is not None:
+    if (match := _AL_FRENTE.fullmatch(consulta) or _AL_FRENTE_ANTES.fullmatch(consulta)
+            or _CAMBIA_A_VENTANA.fullmatch(consulta)) is not None:
         app = re.sub(r"^a\s+", "", match.group("app").strip())  # «trae a Jarvis…»
         if app in _NAVEGADOR:
             return "window_control", {"app": "brave", "action": "window_focus"}

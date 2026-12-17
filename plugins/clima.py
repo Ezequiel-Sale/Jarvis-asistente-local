@@ -72,8 +72,8 @@ _PATRONES_CLIMA = (
         + _DIA + _CIUDAD + _DIA2 + r"$"
     ),
     re.compile(r"^(?:el\s+|como\s+esta\s+el\s+)?(?:clima|tiempo|pronostico)" + _DIA + _CIUDAD + _DIA2 + r"$"),
-    # «Que climase?» (2026-12-13, fue a la IA): así oye Whisper «¿qué clima hace?».
-    re.compile(r"^que\s+climase" + _DIA + _CIUDAD + _DIA2 + r"$"),
+    # «Que climase?» (2026-12-13) y «Clima A C» (2026-12-15), iban a la IA: así oye Whisper «¿qué clima hace?».
+    re.compile(r"^(?:que\s+)?clima\s*(?:se|a\s*(?:c|se)|hace)" + _DIA + _CIUDAD + _DIA2 + r"$"),
     re.compile(r"^(?:va|vaya)\s+a\s+llover" + _DIA + _CIUDAD + _DIA2 + r"$"),
     re.compile(r"^(?:llueve|llovera)" + _DIA + _CIUDAD + _DIA2 + r"$"),
     re.compile(r"^(?:cuanta|que)\s+temperatura\s+(?:hace|hay|hara)" + _DIA + _CIUDAD + _DIA2 + r"$"),
