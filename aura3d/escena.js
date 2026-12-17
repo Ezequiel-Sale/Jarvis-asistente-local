@@ -139,6 +139,8 @@ function grupo(x, y, z, rot) {
   const g = new THREE.Group(); g.position.set(x, y || 0, z); g.rotation.y = -(rot || 0) * Math.PI / 180; scene.add(g); return g;
 }
 const METAL = mat({ color: '#1c1f24', roughness: 0.4, metalness: 0.6 });
+// Aparatos en la pared (2026-12-16): su frente (+x) mira hacia adentro del cuarto.
+const GIRO_PARED = { este: 180, oeste: 0, norte: 90, sur: -90 };
 const BLANCO = mat({ color: '#f2f0ec', roughness: 0.6 });
 
 // --- Muebles (cada uno en su propio sistema: el frente mira a +x) -------------------------------------------
@@ -189,8 +191,37 @@ function marcar(objeto, id) {
   return objeto;
 }
 
+// Foco en la pared (luz ambiental, p. ej. detrás de los monitores): un aplique chico y una luz que apunta a la
+// pared, así ilumina solo esa pared (con la silueta de lo que tenga adelante) y no el cuarto entero.
+function focoDePared(a) {
+  const g = grupo(a.x, a.y ?? 1.2, a.z, GIRO_PARED[a.pared]);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.02, 32), BLANCO);
+  base.rotation.z = Math.PI / 2; base.position.x = 0.01; base.castShadow = true; g.add(base);
+  const bulbo = new THREE.Mesh(new THREE.SphereGeometry(0.04, 32, 32), mat({ color: '#fff', emissive: '#ffe2b0', emissiveIntensity: 4 }));
+  bulbo.position.x = 0.055; g.add(bulbo);
+  // La luz sale de entre lo que tenga adelante (los monitores) y la pared, y apunta a la pared: un halo amplio
+  // alrededor, con la silueta recortada, sin iluminar el cuarto.
+  const luz = new THREE.SpotLight('#ffd9a6', 8, 3, 1.25, 1, 1.2);
+  luz.position.x = 0.22; luz.target.position.set(-1, 0, 0); g.add(luz, luz.target);
+  luz.castShadow = true; luz.shadow.mapSize.set(1024, 1024); luz.shadow.bias = -0.002; luz.shadow.normalBias = 0.02;
+  return { objeto: marcar(g, a.id), dePared: true, mostrar(e) {
+    const on = !!e.encendida, brillo = (e.brillo ?? 100) / 100, color = new THREE.Color(e.color || '#ffd9a6');
+    luz.intensity = on ? 4 + 14 * brillo : 0; luz.color.copy(color);
+    bulbo.material.emissive.copy(color); bulbo.material.emissiveIntensity = on ? 2 + 3 * brillo : 0.04;
+    return on ? `Prendida · ${Math.round(brillo * 100)} %` : 'Apagada';
+  } };
+}
+
+// La luz general del cuarto depende solo de los focos del techo (una luz de pared ilumina su pared).
+function ambiente() {
+  const prendido = Object.values(APARATOS).some(ap => ap.fuente === 'luz' && !ap.dePared && !ap.sinVincular && ap.ultimo?.encendida);
+  if (!cielo) return;
+  cielo.intensity = prendido ? 0.35 : 0.06; scene.environmentIntensity = prendido ? 0.28 : 0.03;
+}
+
 const ARMAR = {
   foco(a) {
+    if (a.pared && GIRO_PARED[a.pared] != null) return focoDePared(a);
     const g = grupo(a.x, 0, a.z);
     const alto = HAB.alto;
     cilindro(g, 0.004, 0.004, alto - 2.28, mat({ color: '#111' }), 0, (alto + 2.28) / 2, 0, 8);
@@ -204,15 +235,21 @@ const ARMAR = {
       const color = new THREE.Color(e.color || '#ffd9a6');
       luz.intensity = on ? 2 + 9 * brillo : 0; luz.color.copy(color);
       bulbo.material.emissive.copy(color); bulbo.material.emissiveIntensity = on ? 2 + 4 * brillo : 0.04;
-      cielo.intensity = on ? 0.35 : 0.06; scene.environmentIntensity = on ? 0.28 : 0.03;
       return on ? `Prendida · ${Math.round(brillo * 100)} %` : 'Apagada';
     } };
   },
   enchufe(a) {
-    const g = grupo(a.x, a.y, a.z);
-    caja(g, 0.08, 0.08, 0.045, BLANCO, 0, 0.04, 0, 0.012);
+    const enPared = a.pared && GIRO_PARED[a.pared] != null;
+    const g = grupo(a.x, a.y, a.z, enPared ? GIRO_PARED[a.pared] : 0);
     const led = new THREE.Mesh(new THREE.SphereGeometry(0.004, 12, 12), mat({ color: '#42E8D8', emissive: '#42E8D8', emissiveIntensity: 6 }));
-    led.position.set(0.023, 0.06, 0.023); g.add(led);
+    if (enPared) { // pegado a la pared, con la cara hacia el cuarto
+      caja(g, 0.045, 0.08, 0.08, BLANCO, 0.0225, 0, 0, 0.012);
+      led.position.set(0.046, 0.025, 0.023);
+    } else {
+      caja(g, 0.08, 0.08, 0.045, BLANCO, 0, 0.04, 0, 0.012);
+      led.position.set(0.023, 0.06, 0.023);
+    }
+    g.add(led);
     let v = null, pantalla = null, luz = null; // lo que tiene enchufado (el velador), si habitacion.json lo dice
     if (a.carga) {
       v = grupo(a.carga.x, a.y, a.carga.z);
@@ -288,7 +325,7 @@ function armar(config) {
   for (const m of config.muebles) { const f = MUEBLES[m.tipo]; if (f) f(grupo(m.x, m.y, m.z, m.rot)); }
   for (const a of config.aparatos) {
     const f = ARMAR[a.tipo]; if (!f) continue;
-    APARATOS[a.id] = { ...a, ...f(a), texto: '' };
+    const hecho = f(a); APARATOS[a.id] = { ...a, ...hecho, dePared: !!hecho.dePared, texto: '' };
   }
   for (const ap of Object.values(APARATOS)) ap.texto = ap.mostrar({ encendida: true, encendido: true, vivo: true, brillo: 70 });
   const v = config.vistas.general; camara.position.set(...v.posicion); controles.target.set(...v.mira); controles.update();
@@ -360,6 +397,7 @@ function mostrarGlobo() {
   globo.querySelector('.accion').textContent = (pc ? 'Clic: abrir ' : 'Tocá para abrir ') + (NOMBRE_VISTA[ap.vista] || ap.vista)
     + (SE_ALTERNA.has(ap.fuente) ? (pc ? ' · rueda: prender o apagar · clic derecho: mover' : ' · mantené apretado: prender o apagar') : '')
     + (ap.provisorio ? ' · LUGAR PROVISORIO' : '');
+  if (ap.sinVincular) globo.querySelector('.accion').textContent = 'Lugar reservado: sumalo en Smart Life y buscalo desde Jarvis';
   moverGlobo();
 }
 function moverGlobo() {
@@ -387,7 +425,7 @@ lienzo.addEventListener('contextmenu', (e) => {
   const id = aparatoEn(e.clientX, e.clientY);
   if (!id || !SE_ALTERNA.has(APARATOS[id].fuente)) return;
   moviendo = id;
-  modo.textContent = `Hacé clic donde va «${APARATOS[id].nombre}» (Esc cancela)`; modo.hidden = false;
+  modo.textContent = `Hacé clic donde va «${APARATOS[id].nombre}»: el techo, una pared o una mesa (Esc cancela)`; modo.hidden = false;
 });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && moviendo) { moviendo = ''; modo.hidden = true; } });
 lienzo.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); // sin el desplazamiento automático
@@ -407,12 +445,12 @@ lienzo.addEventListener('pointerup', (e) => {
 // habitación. La escena cambia ya (con lo último que se sabe) y Jarvis lo hace; la lectura siguiente confirma.
 const SE_ALTERNA = new Set(['luz', 'enchufe']);
 function alternar(id) {
-  const ap = APARATOS[id]; if (!ap || !SE_ALTERNA.has(ap.fuente) || !ap.ultimo) return;
+  const ap = APARATOS[id]; if (!ap || !SE_ALTERNA.has(ap.fuente) || !ap.ultimo || ap.sinVincular) return;
   const clave = ap.fuente === 'luz' ? 'encendida' : 'encendido';
   ap.ultimo = { ...ap.ultimo, [clave]: !ap.ultimo[clave] };
   if (!ap.ultimo[clave] && 'potencia' in ap.ultimo) ap.ultimo.potencia = 0;
   ap.texto = ap.mostrar(ap.ultimo);
-  mostrarGlobo(); sombrasYDibujar();
+  ambiente(); mostrarGlobo(); sombrasYDibujar();
   if (window.aura.alAlternar) { window.aura.alAlternar(ap); return; }
   if (window.AuraApp && window.AuraApp.alternar) { window.AuraApp.alternar(ap.fuente, ap.ultimo.id || ap.clave || ''); return; }
   const permiso = new URLSearchParams(location.search).get('clave') || '';
@@ -436,19 +474,38 @@ function abrir(id) {
 function elegir(lista, clave) { return (lista || []).find(x => x.id === clave) || (clave ? null : (lista || [])[0]); }
 // Fase 5 (2026-12-16): Jarvis manda dónde va cada foco y enchufe real (datos.aparatos). Los de habitacion.json
 // se atan a su aparato real; los nuevos se arman en su lugar (provisorio hasta que el usuario los mueva).
+function usaAltura(ap) { return ap.fuente !== 'luz' || !!ap.pared; } // el foco del techo cuelga a su altura fija
 function moverAparato(ap, x, y, z) {
-  const luz = ap.fuente === 'luz', dy = luz ? 0 : (y ?? 0) - (ap.y ?? 0);
+  const dy = usaAltura(ap) ? (y ?? 0) - (ap.y ?? 0) : 0;
   for (const o of [ap.objeto, ap.extra]) if (o) { o.position.x += x - ap.x; o.position.y += dy; o.position.z += z - ap.z; }
-  ap.x = x; ap.z = z; if (!luz) ap.y = y ?? 0;
+  ap.x = x; ap.z = z; if (usaAltura(ap)) ap.y = y ?? 0;
+}
+// Cambió de techo (o mesa) a pared, o al revés: se vuelve a armar con su forma nueva.
+function rearmar(ap, x, y, z, pared) {
+  if (resaltado === ap.id) brillar(ap.id, false);
+  for (const o of [ap.objeto, ap.extra]) if (o) { scene.remove(o); o.traverse(h => { if (h.isMesh) { h.geometry.dispose(); h.material.dispose(); } }); }
+  Object.assign(ap, { x, y, z, pared: pared || '' });
+  const nuevo = ARMAR[ap.tipo]({ ...ap, carga: ap.pared ? null : ap.carga });
+  ap.objeto = nuevo.objeto; ap.extra = nuevo.extra || null; ap.mostrar = nuevo.mostrar; ap.dePared = !!nuevo.dePared;
+  ap.texto = ap.mostrar(ap.ultimo || { encendida: false, encendido: false });
+  if (resaltado === ap.id) brillar(ap.id, true);
 }
 function ubicar(lista) {
+  const atadas = new Set(lista.map(a => a.plantilla).filter(Boolean));
   for (const a of lista) {
     let ap = a.plantilla ? APARATOS[a.plantilla] : APARATOS[a.id];
-    if (!ap) { const f = ARMAR[a.tipo]; if (!f) continue; ap = APARATOS[a.id] = { ...a, ...f(a), texto: '' }; }
-    const otroY = a.fuente !== 'luz' && Math.abs((ap.y ?? 0) - (a.y ?? 0)) > 1e-3;
-    if (ap.id !== moviendo && (Math.abs(ap.x - a.x) > 1e-3 || Math.abs(ap.z - a.z) > 1e-3 || otroY)) moverAparato(ap, a.x, a.y, a.z);
-    ap.clave = a.id; ap.provisorio = a.provisorio;
+    if (!ap) { const f = ARMAR[a.tipo]; if (!f) continue; const hecho = f(a); ap = APARATOS[a.id] = { ...a, ...hecho, dePared: !!hecho.dePared, texto: '' }; }
+    if (ap.id !== moviendo) {
+      if ((a.pared || '') !== (ap.pared || '')) rearmar(ap, a.x, a.y, a.z, a.pared);
+      else if (Math.abs(ap.x - a.x) > 1e-3 || Math.abs(ap.z - a.z) > 1e-3 || (usaAltura(ap) && Math.abs((ap.y ?? 0) - (a.y ?? 0)) > 1e-3)) moverAparato(ap, a.x, a.y, a.z);
+    }
+    ap.clave = a.id; ap.provisorio = a.provisorio; ap.sinVincular = false;
     if (!a.plantilla) { ap.nombre = a.nombre || ap.nombre; ap.lugar = a.lugar || ap.lugar; }
+  }
+  // Un lugar de habitacion.json sin aparato real todavía (p. ej. la luz ambiental antes de sumarla): apagado.
+  for (const ap of Object.values(APARATOS)) {
+    if (!SE_ALTERNA.has(ap.fuente) || atadas.has(ap.id) || lista.some(a => a.id === ap.id)) continue;
+    ap.sinVincular = true; ap.ultimo = null; ap.mostrar({ encendida: false, encendido: false }); ap.texto = 'Todavía no está en Jarvis';
   }
 }
 function dejarEn(px, py) {
@@ -459,14 +516,23 @@ function dejarEn(px, py) {
   rayo.setFromCamera(punto, camara);
   const golpe = rayo.intersectObjects(scene.children, true).find(h => h.object.visible && h.object.userData.id !== ap.id);
   if (!golpe) return;
-  const borde = 0.08, x = Math.min(HAB.ancho - borde, Math.max(borde, golpe.point.x)), z = Math.min(HAB.fondo - borde, Math.max(borde, golpe.point.z));
-  const y = ap.fuente === 'luz' ? 0 : Math.max(0, Math.min(HAB.alto - 0.1, golpe.point.y));
-  moverAparato(ap, x, y, z); ap.provisorio = false;
+  const borde = 0.08;
+  let x = Math.min(HAB.ancho - borde, Math.max(borde, golpe.point.x)), z = Math.min(HAB.fondo - borde, Math.max(borde, golpe.point.z));
+  let y = Math.max(0, Math.min(HAB.alto - 0.1, golpe.point.y));
+  // ¿Una pared? El aparato queda montado en ella (la cara de adentro).
+  const pared = (Object.entries(paredes).find(([, m]) => m === golpe.object) || [''])[0];
+  const enPared = GIRO_PARED[pared] != null ? pared : '';
+  if (enPared === 'este') x = HAB.ancho; else if (enPared === 'oeste') x = 0;
+  else if (enPared === 'norte') z = 0; else if (enPared === 'sur') z = HAB.fondo;
+  if (enPared) y = Math.max(0.1, Math.min(HAB.alto - 0.15, y));
+  else if (ap.fuente === 'luz') y = 0; // en el techo, colgando
+  if ((ap.pared || '') !== enPared) rearmar(ap, x, y, z, enPared); else moverAparato(ap, x, y, z);
+  ap.provisorio = false;
   mostrarGlobo(); sombrasYDibujar();
   if (window.aura.alUbicar) { window.aura.alUbicar(ap); return; }
   const permiso = new URLSearchParams(location.search).get('clave') || '';
   fetch('ubicar', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Aura-Clave': permiso },
-                    body: JSON.stringify({ clave: ap.clave || ap.id, x, y, z }) }).catch(() => {});
+                    body: JSON.stringify({ clave: ap.clave || ap.id, x, y, z, pared: enPared }) }).catch(() => {});
 }
 function estado(datos) {
   if (datos.aparatos) ubicar(datos.aparatos);
@@ -478,6 +544,7 @@ function estado(datos) {
     else if (ap.fuente === 'camara') e = (datos.camaras || {})[ap.clave];
     if (e) { ap.ultimo = e; ap.texto = ap.mostrar(e); }
   }
+  ambiente();
   mostrarGlobo();
   sombrasYDibujar();
 }

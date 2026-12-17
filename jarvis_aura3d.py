@@ -22,6 +22,7 @@ import jarvis_core
 
 VISTAS = frozenset({"luces", "enchufes", "tele", "camaras"})
 FUENTES_QUE_SE_ALTERNAN = frozenset({"luz", "enchufe"})
+PAREDES = frozenset({"norte", "sur", "este", "oeste"})
 
 # --- Dónde está cada foco y enchufe real (fase 5, 2026-12-16) -----------------------------------------------
 # habitacion.json (en git) trae los lugares del cuarto; qué aparato real va en cada uno, y los que se movieron o se
@@ -101,21 +102,23 @@ def plan_de_aparatos(config: dict, luces: list[dict], enchufes: list[dict], ubic
             base = plantillas.get(u.get("plantilla") or "")
             if base is not None:
                 item.update(plantilla=base["id"], lugar=item["lugar"] or base.get("lugar", ""))
-            for eje in ("x", "y", "z"):
+            for eje in ("x", "y", "z", "pared"):
                 if eje in u:
                     item[eje] = u[eje]
                 elif base is not None and eje in base:
                     item[eje] = base[eje]
             item.setdefault("y", 0.0)
+            item["pared"] = item.get("pared") if item.get("pared") in PAREDES else ""
             aparatos.append(item)
     return aparatos, cambio
 
 
-def mover(aparato_id: str, x: float, y: float, z: float, archivo: Path | None = None) -> None:
-    """Guarda dónde quedó un aparato (clic derecho y clic en la habitación). Deja de ser provisorio."""
+def mover(aparato_id: str, x: float, y: float, z: float, archivo: Path | None = None, pared: str = "") -> None:
+    """Guarda dónde quedó un aparato (clic derecho y clic en la habitación). Deja de ser provisorio. ``pared``
+    (norte/sur/este/oeste): quedó montado en esa pared; vacío: en el techo o sobre una superficie."""
     ubicaciones = leer_ubicaciones(archivo)
     actual = ubicaciones.get(aparato_id) if isinstance(ubicaciones.get(aparato_id), dict) else {}
-    nuevo = {"x": round(x, 3), "y": round(y, 3), "z": round(z, 3)}
+    nuevo = {"x": round(x, 3), "y": round(y, 3), "z": round(z, 3), "pared": pared if pared in PAREDES else ""}
     if actual.get("plantilla"):
         nuevo["plantilla"] = actual["plantilla"]
     ubicaciones[aparato_id] = nuevo
@@ -179,10 +182,11 @@ class Servidor:
                     except (KeyError, TypeError, ValueError):
                         self._responder(400)
                         return
-                    if not (-1 <= x <= 10 and -1 <= y <= 4 and -1 <= z <= 10) or not clave:
+                    pared = str(datos.get("pared") or "")
+                    if not (-1 <= x <= 10 and -1 <= y <= 4 and -1 <= z <= 10) or not clave or pared not in PAREDES | {""}:
                         self._responder(400)
                         return
-                    mover(clave, x, y, z)
+                    mover(clave, x, y, z, pared=pared)
                     logging.info("AURA 3D: moví un aparato a (%.2f, %.2f, %.2f).", x, y, z)
                 elif ruta == "/abrir":
                     vista = str(datos.get("vista", ""))

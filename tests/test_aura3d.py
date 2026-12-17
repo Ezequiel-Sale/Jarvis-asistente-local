@@ -122,6 +122,7 @@ class EstadoTests(unittest.TestCase):
         archivo = Path(carpeta.name) / "ubicaciones.json"
         datos = jarvis_aura3d.estado_para_pagina(luces, enchufes, tele, frigate, archivo_ubicaciones=archivo)
         self.assertEqual([a["id"] for a in datos["aparatos"]], ["a", "b", "p"])
+        self.assertEqual(datos["aparatos"][1]["plantilla"], "foco-ambiental")
         self.assertTrue(archivo.is_file())
         self.assertEqual(datos["luces"][0], {"id": "a", "encendida": True, "brillo": 40, "color": "#ff0000"})
         self.assertFalse(datos["luces"][1]["encendida"])
@@ -215,7 +216,8 @@ class UbicacionesTests(unittest.TestCase):
 
     def test_el_primero_toma_el_lugar_del_cuarto_y_el_nuevo_uno_provisorio(self):
         ubicaciones = {}
-        luces = [{"id": "f1", "nombre": "Cuarto", "lugar": "techo"}, {"id": "f2", "nombre": "Nuevo", "lugar": ""}]
+        luces = [{"id": "f1", "nombre": "Cuarto", "lugar": "techo"}, {"id": "f2", "nombre": "Nuevo", "lugar": ""},
+                 {"id": "f3", "nombre": "Otro más", "lugar": ""}]
         enchufes = [{"id": "e1", "nombre": "Enchufe", "lugar": ""}, {"id": "e2", "nombre": "Otro", "lugar": ""}]
         aparatos, cambio = self.aura.plan_de_aparatos(self.config, luces, enchufes, ubicaciones)
         self.assertTrue(cambio)
@@ -223,10 +225,14 @@ class UbicacionesTests(unittest.TestCase):
         self.assertEqual((por_id["f1"]["plantilla"], por_id["f1"]["provisorio"]), ("foco", False))
         self.assertEqual(por_id["e1"]["plantilla"], "enchufe")
         self.assertEqual((por_id["e1"]["x"], por_id["e1"]["y"]), (0.42, 0.5))  # sobre la mesa de luz
-        for nuevo in ("f2", "e2"):
+        # El segundo foco va a la luz ambiental reservada (pared este, detrás de los monitores; pedido del usuario).
+        self.assertEqual((por_id["f2"]["plantilla"], por_id["f2"]["pared"], por_id["f2"]["provisorio"]),
+                         ("foco-ambiental", "este", False))
+        self.assertEqual(por_id["f1"]["pared"], "")
+        for nuevo in ("f3", "e2"):
             self.assertTrue(por_id[nuevo]["provisorio"])
             self.assertNotIn("plantilla", por_id[nuevo])
-        self.assertNotEqual((por_id["f2"]["x"], por_id["f2"]["z"]), (por_id["f1"]["x"], por_id["f1"]["z"]))
+        self.assertNotEqual((por_id["f3"]["x"], por_id["f3"]["z"]), (por_id["f1"]["x"], por_id["f1"]["z"]))
         # La segunda vez ya están ubicados: nada cambia.
         otra_vez, cambio = self.aura.plan_de_aparatos(self.config, luces, enchufes, ubicaciones)
         self.assertFalse(cambio)
@@ -236,13 +242,16 @@ class UbicacionesTests(unittest.TestCase):
         ubicaciones = {}
         self.aura.plan_de_aparatos(self.config, [], [{"id": "e1"}, {"id": "e2"}], ubicaciones)
         self.aura.guardar_ubicaciones(ubicaciones, self.archivo)
-        self.aura.mover("e2", 3.6, 0.76, 1.2, self.archivo)
+        self.aura.mover("e2", 4.0, 0.3, 1.2, self.archivo, pared="este")
         self.aura.mover("e1", 0.3, 0.5, 2.4, self.archivo)
+        self.aura.mover("e1", 0.3, 0.5, 2.4, self.archivo, pared="cualquiera")  # una pared que no existe: ninguna
         leidas = self.aura.leer_ubicaciones(self.archivo)
-        self.assertEqual(leidas["e2"], {"x": 3.6, "y": 0.76, "z": 1.2})
+        self.assertEqual(leidas["e2"], {"x": 4.0, "y": 0.3, "z": 1.2, "pared": "este"})
+        self.assertEqual(leidas["e1"]["pared"], "")
         self.assertEqual(leidas["e1"]["plantilla"], "enchufe")  # sigue con su velador
         aparatos, _ = self.aura.plan_de_aparatos(self.config, [], [{"id": "e1"}, {"id": "e2"}], leidas)
-        self.assertEqual({a["id"]: (a["x"], a["provisorio"]) for a in aparatos}, {"e1": (0.3, False), "e2": (3.6, False)})
+        self.assertEqual({a["id"]: (a["x"], a["pared"], a["provisorio"]) for a in aparatos},
+                         {"e1": (0.3, "", False), "e2": (4.0, "este", False)})
 
     def test_archivo_roto_se_ignora(self):
         self.archivo.write_text("{roto", encoding="utf-8")
@@ -265,8 +274,12 @@ class UbicacionesTests(unittest.TestCase):
             self.assertEqual(pedir({"clave": "e2", "x": 1, "y": 0, "z": 2}, clave="otra"), 403)
             self.assertEqual(pedir({"clave": "e2", "x": "mucho", "y": 0, "z": 2}), 400)
             self.assertEqual(pedir({"clave": "e2", "x": 50, "y": 0, "z": 2}), 400)
+            self.assertEqual(pedir({"clave": "e2", "x": 1, "y": 0, "z": 2, "pared": "techo-raro"}), 400)
             self.assertEqual(pedir({"clave": "e2", "x": 1, "y": 0, "z": 2}), 204)
-        self.assertEqual(self.aura.leer_ubicaciones(self.archivo)["e2"], {"x": 1.0, "y": 0.0, "z": 2.0})
+            self.assertEqual(pedir({"clave": "f2", "x": 4, "y": 1.2, "z": 1.6, "pared": "este"}), 204)
+        leidas = self.aura.leer_ubicaciones(self.archivo)
+        self.assertEqual(leidas["e2"], {"x": 1.0, "y": 0.0, "z": 2.0, "pared": ""})
+        self.assertEqual(leidas["f2"]["pared"], "este")
 
 
 if __name__ == "__main__":
