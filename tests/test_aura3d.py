@@ -284,3 +284,63 @@ class UbicacionesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CieloTests(unittest.TestCase):
+    """El cielo de afuera (2026-12-17): el clima de Open-Meteo de la ciudad guardada, sin internet en los tests."""
+
+    def setUp(self):
+        from plugins import clima
+
+        self.clima = clima
+        self.addCleanup(clima._preferencias.clear)
+        clima._cielo.update(momento=None, datos=None)
+        self.addCleanup(clima._cielo.update, momento=None, datos=None)
+
+    @staticmethod
+    def _respuesta():
+        from unittest import mock
+
+        respuesta = mock.Mock()
+        respuesta.json.return_value = {
+            "current": {"weather_code": 63, "is_day": 0, "cloud_cover": 88, "wind_speed_10m": 14.5, "temperature_2m": 17.2},
+            "daily": {"sunrise": ["2026-12-17T06:05"], "sunset": ["2026-12-17T20:21"]},
+        }
+        return respuesta
+
+    def test_datos_del_cielo(self):
+        datos = self.clima.datos_del_cielo(self._respuesta().json(), {"latitude": -30.0, "longitude": -60.0})
+        self.assertEqual(datos, {"codigo": 63, "texto": "lluvia", "dia": False, "nubes": 88, "viento": 14.5,
+                                 "temperatura": 17.2, "salida": "06:05", "puesta": "20:21", "sur": True})
+
+    def test_se_consulta_cada_15_minutos(self):
+        from unittest import mock
+
+        self.clima._preferencias["obtener"] = lambda clave: json.dumps({"name": "X", "latitude": -30.0, "longitude": -60.0})
+        with mock.patch.object(self.clima.requests, "get", return_value=self._respuesta()) as pedir:
+            self.assertEqual(self.clima.cielo_actual(ahora=1000)["codigo"], 63)
+            self.clima.cielo_actual(ahora=1000 + 60)
+            self.assertEqual(pedir.call_count, 1)
+            self.clima.cielo_actual(ahora=1000 + self.clima.CACHE_CIELO + 1)
+            self.assertEqual(pedir.call_count, 2)
+
+    def test_sin_ciudad_o_sin_internet_no_hay_cielo(self):
+        from unittest import mock
+
+        self.assertIsNone(self.clima.cielo_actual(ahora=1000))
+        self.clima._preferencias["obtener"] = lambda clave: json.dumps({"name": "X", "latitude": -30.0, "longitude": -60.0})
+        self.clima._cielo.update(momento=None)
+        with mock.patch.object(self.clima.requests, "get", side_effect=self.clima.requests.ConnectionError("sin red")) as pedir:
+            self.assertIsNone(self.clima.cielo_actual(ahora=2000))
+            self.assertIsNone(self.clima.cielo_actual(ahora=2000 + 60))  # no reintenta enseguida
+            self.assertEqual(pedir.call_count, 1)
+
+    def test_va_a_la_escena(self):
+        import jarvis_aura3d
+
+        cielo = {"codigo": 0, "dia": True}
+        self.assertEqual(jarvis_aura3d.estado_para_pagina(None, None, cielo=cielo)["cielo"], cielo)
+        self.assertNotIn("cielo", jarvis_aura3d.estado_para_pagina(None, None))
+        escena = (CARPETA / "escena.js").read_text(encoding="utf-8")
+        self.assertIn("from './cielo.js'", escena)
+        self.assertTrue((CARPETA / "cielo.js").is_file())

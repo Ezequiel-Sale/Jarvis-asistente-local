@@ -220,10 +220,11 @@ class Servidor:
 # --- Estado para la escena ---------------------------------------------------------------------------
 
 def estado_para_pagina(luces: dict | None, enchufes: dict | None, tele=None, frigate: dict | None = None,
-                       archivo_ubicaciones: Path | None = None) -> dict:
+                       archivo_ubicaciones: Path | None = None, cielo: dict | None = None) -> dict:
     """Lo que pinta ``window.aura.estado``. ``luces`` y ``enchufes`` son los datos de AURA (``luces_datos`` y
     ``enchufes_datos``), ``tele`` el ``EstadoTV`` y ``frigate`` las estadísticas de Frigate (o None). Con luces y
-    enchufes también va ``aparatos``: dónde está cada uno (``plan_de_aparatos``)."""
+    enchufes también va ``aparatos``: dónde está cada uno (``plan_de_aparatos``). ``cielo`` es el clima de afuera
+    (``plugins.clima.cielo_actual``); sin él la escena arma el cielo con la hora."""
     import jarvis_ui_luces
 
     datos: dict = {"luces": [], "enchufes": [], "camaras": {}}
@@ -243,6 +244,8 @@ def estado_para_pagina(luces: dict | None, enchufes: dict | None, tele=None, fri
         datos["tele"] = {"encendida": encendida, "app": jarvis_app_tv.etiqueta_app(tele.app) if encendida and tele.app else ""}
     for nombre, camara in ((frigate or {}).get("cameras") or {}).items():
         datos["camaras"][nombre] = {"vivo": float(camara.get("camera_fps") or 0) > 0}
+    if cielo:
+        datos["cielo"] = cielo
     if luces is not None and enchufes is not None:
         try:
             ubicaciones = leer_ubicaciones(archivo_ubicaciones)

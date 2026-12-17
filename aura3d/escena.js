@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoundedBoxGeometry } from './vendor/RoundedBoxGeometry.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
+import { crearCielo } from './cielo.js';
 
 const CIAN = new THREE.Color('#42E8D8');
 const lienzo = document.getElementById('escena');
@@ -24,6 +25,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false; // la escena es quieta: las sombras se recalculan solo cuando cambia algo
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.autoClear = false; // primero el cielo (telón de fondo, cielo.js), después la habitación encima
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#07111C');
 scene.fog = new THREE.Fog('#07111C', 10, 24);
@@ -42,6 +44,8 @@ let pendiente = false;
 function cuadro() {
   pendiente = false;
   paredesSegunCamara();
+  renderer.clear();
+  if (afuera) { afuera.dibujar(renderer, camara); renderer.clearDepth(); }
   renderer.render(scene, camara);
   moverGlobo();
   if (HAB && !window.aura.lista) { window.aura.lista = true; document.body.classList.add('lista'); }
@@ -216,8 +220,13 @@ function focoDePared(a) {
 function ambiente() {
   const prendido = Object.values(APARATOS).some(ap => ap.fuente === 'luz' && !ap.dePared && !ap.sinVincular && ap.ultimo?.encendida);
   if (!cielo) return;
-  cielo.intensity = prendido ? 0.35 : 0.06; scene.environmentIntensity = prendido ? 0.28 : 0.03;
+  // De día entra algo de la luz de afuera, con el color del cielo (cielo.js).
+  cielo.color.copy(CIELO_BASE).lerp(luzDeAfuera.color, luzDeAfuera.cantidad * 0.6);
+  cielo.intensity = (prendido ? 0.35 : 0.06) + 0.2 * luzDeAfuera.cantidad;
+  scene.environmentIntensity = (prendido ? 0.28 : 0.03) + 0.08 * luzDeAfuera.cantidad;
 }
+const CIELO_BASE = new THREE.Color('#9fb7d6');
+const luzDeAfuera = { color: CIELO_BASE.clone(), cantidad: 0 };
 
 const ARMAR = {
   foco(a) {
@@ -300,7 +309,7 @@ const ARMAR = {
 };
 
 // --- La habitación ---------------------------------------------------------------------------------------
-let HAB, CONFIG, cielo;
+let HAB, CONFIG, cielo, afuera = null, datosCielo = null;
 const paredes = {};
 function armar(config) {
   CONFIG = config; HAB = config.habitacion;
@@ -314,14 +323,23 @@ function armar(config) {
   paredes.techo = caja(scene, ancho + 0.2, 0.06, fondo + 0.2, pared, ancho / 2, alto + 0.03, fondo / 2);
   caja(scene, ancho, 0.08, 0.015, BLANCO, ancho / 2, 0.04, 0.008);
   caja(scene, 0.015, 0.08, fondo, BLANCO, ancho - 0.008, 0.04, fondo / 2);
-  const exterior = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), mat({ color: '#0c1a26', roughness: 1 }));
-  exterior.rotation.x = -Math.PI / 2; exterior.position.y = -0.05; exterior.receiveShadow = true; scene.add(exterior);
+  // El terreno de afuera: un círculo que se desvanece en el cielo.
+  const desvanecer = textura(256, 256, (g) => {
+    const r = g.createRadialGradient(128, 128, 40, 128, 128, 128); r.addColorStop(0, '#fff'); r.addColorStop(1, '#000');
+    g.fillStyle = r; g.fillRect(0, 0, 256, 256);
+  });
+  const exterior = new THREE.Mesh(new THREE.CircleGeometry(9, 64), mat({ color: '#0c1a26', roughness: 1, transparent: true, alphaMap: desvanecer }));
+  exterior.rotation.x = -Math.PI / 2; exterior.position.set(ancho / 2, -0.05, fondo / 2); exterior.receiveShadow = true; scene.add(exterior);
   const norte = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.6), new THREE.MeshBasicMaterial({ transparent: true, map: textura(256, 256, (g) => {
     g.fillStyle = '#42E8D8'; g.beginPath(); g.moveTo(128, 20); g.lineTo(190, 150); g.lineTo(128, 120); g.lineTo(66, 150); g.closePath(); g.fill();
     g.font = 'bold 72px system-ui'; g.textAlign = 'center'; g.fillText('N', 128, 230);
   }) }));
   norte.rotation.x = -Math.PI / 2; norte.position.set(-0.6, -0.04, -0.6); scene.add(norte);
   cielo = new THREE.HemisphereLight('#9fb7d6', '#2a2018', 0.35); scene.add(cielo);
+  afuera = crearCielo(scene, { centro: new THREE.Vector3(ancho / 2, 0, fondo / 2), suelo: exterior.material,
+                               evitar: { x0: -0.6, x1: ancho + 0.6, z0: -0.6, z1: fondo + 0.6 },
+                               luz: (color, cantidad) => { luzDeAfuera.color.copy(color); luzDeAfuera.cantidad = cantidad; ambiente(); } });
+  afuera.estado(datosCielo);
   for (const m of config.muebles) { const f = MUEBLES[m.tipo]; if (f) f(grupo(m.x, m.y, m.z, m.rot)); }
   for (const a of config.aparatos) {
     const f = ARMAR[a.tipo]; if (!f) continue;
@@ -536,6 +554,9 @@ function dejarEn(px, py) {
 }
 function estado(datos) {
   if (datos.aparatos) ubicar(datos.aparatos);
+  if (datos.cielo !== undefined && JSON.stringify(datos.cielo) !== JSON.stringify(datosCielo)) {
+    datosCielo = datos.cielo; afuera?.estado(datosCielo); mostrarAfuera();
+  }
   for (const ap of Object.values(APARATOS)) {
     let e = null;
     if (ap.fuente === 'luz') e = elegir(datos.luces, ap.clave);
@@ -548,6 +569,25 @@ function estado(datos) {
   mostrarGlobo();
   sombrasYDibujar();
 }
+
+// El cartel de afuera («Afuera · 18 °C · parcialmente nublado») y el reloj del cielo (amanecer y atardecer).
+function mostrarAfuera() {
+  const cartel = document.getElementById('afuera'); if (!cartel) return;
+  const d = datosCielo;
+  cartel.hidden = !d;
+  if (d) cartel.textContent = `Afuera · ${d.temperatura != null ? Math.round(d.temperatura) + ' °C · ' : ''}${d.texto || ''}`;
+}
+setInterval(() => { if (afuera) { afuera.reloj(); dibujar(); } }, 60_000);
+// Lo que se mueve en el cielo (nubes, lluvia, nieve, relámpagos), a pocos cuadros por segundo y solo a la vista.
+let ultimoLatido = 0;
+function latido(t) {
+  requestAnimationFrame(latido);
+  const fps = afuera && !document.hidden ? afuera.fps() : 0;
+  if (!fps || t - ultimoLatido < 1000 / fps - 2) return;
+  const dt = ultimoLatido ? Math.min(0.15, (t - ultimoLatido) / 1000) : 0; ultimoLatido = t;
+  afuera.avanzar(dt, t); dibujar();
+}
+requestAnimationFrame(latido);
 
 window.aura = { estado, irA, abrir, alternar, en: aparatoEn, alAbrir: null, alAlternar: null, aparatos: APARATOS, dibujar: sombrasYDibujar, lista: false };
 fetch('habitacion.json', { cache: 'no-store' }).then(r => r.json()).then(armar).then(() => {

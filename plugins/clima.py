@@ -6,7 +6,10 @@ Privacidad: solo se envía a Open-Meteo el nombre de la ciudad consultada.
 """
 
 import json
+import logging
 import re
+import threading
+import time
 import unicodedata
 
 import requests
@@ -265,6 +268,57 @@ def consultar_clima(city: str = "", day: str = "today") -> str:
         except Exception:
             pass
     return texto
+
+
+# El cielo de AURA 3D (2026-12-17, pedido del usuario): afuera de la habitación se ve el cielo de verdad (día o
+# noche, nubes, lluvia, nieve, niebla o tormenta) de la ciudad guardada. Se consulta cada 15 min (5 min si falló)
+# y se comparte entre la PC y el celular.
+CACHE_CIELO = 15 * 60
+REINTENTO_CIELO = 5 * 60
+_cielo: dict = {"momento": None, "datos": None}
+_cielo_candado = threading.Lock()
+
+
+def datos_del_cielo(datos: dict, lugar: dict) -> dict:
+    """Lo que pinta la escena: código WMO, si es de día, nubes (%), viento (km/h), salida y puesta del sol."""
+    actual, diario = datos["current"], datos.get("daily") or {}
+    sol = horas_de_sol(datos) or ("", "")
+    codigo = int(actual.get("weather_code") or 0)
+    return {"codigo": codigo, "texto": _CODIGOS_WMO.get(codigo, "condiciones variables"),
+            "dia": bool(actual.get("is_day", 1)), "nubes": int(actual.get("cloud_cover") or 0),
+            "viento": float(actual.get("wind_speed_10m") or 0), "temperatura": actual.get("temperature_2m"),
+            "salida": sol[0], "puesta": sol[1], "sur": float(lugar.get("latitude") or 0) < 0}
+
+
+def cielo_actual(ahora: float | None = None) -> dict | None:
+    """El cielo de la ciudad guardada (None si no hay ciudad o no hay internet). Bloquea: llamar desde un hilo."""
+    ahora = time.monotonic() if ahora is None else ahora
+    with _cielo_candado:
+        momento, guardado = _cielo["momento"], _cielo["datos"]
+        if momento is not None and ahora - momento < (CACHE_CIELO if guardado else REINTENTO_CIELO):
+            return guardado
+        _cielo["momento"] = ahora
+        try:
+            obtener = _preferencias.get("obtener")
+            lugar = _lugar_guardado(obtener(PREFERENCIA_CIUDAD) if callable(obtener) else None)
+            if lugar is None:
+                _cielo["datos"] = None
+                return None
+            if "legacy_name" in lugar:
+                lugar = buscar_ciudad(lugar["legacy_name"])
+            respuesta = requests.get(
+                FORECAST_URL,
+                params={"latitude": lugar["latitude"], "longitude": lugar["longitude"],
+                        "current": "weather_code,is_day,cloud_cover,wind_speed_10m,temperature_2m",
+                        "daily": "sunrise,sunset", "timezone": "auto", "forecast_days": 1},
+                timeout=TIMEOUT_HTTP,
+            )
+            respuesta.raise_for_status()
+            _cielo["datos"] = datos_del_cielo(respuesta.json(), lugar)
+        except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+            logging.info("AURA 3D: no se pudo leer el cielo (%s); se reintenta en 5 min.", error)
+            _cielo["datos"] = None
+        return _cielo["datos"]
 
 
 def procesar_comando(texto: str, contexto) -> str | None:

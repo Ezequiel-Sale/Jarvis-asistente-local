@@ -3,7 +3,8 @@
 Parte de ``JarvisApp`` (jarvis_app.py), que hereda de esta clase. La página y el servidor están en
 ``jarvis_aura3d``; la vista con WebView2, en ``jarvis_ui_habitacion``. Mientras la pestaña está a la vista se
 releen las luces y los enchufes cada 5 s (como las pestañas Luces y Enchufes) y Frigate dice qué cámara está en
-vivo; la tele ya está en memoria (``self.tv.estado``). Tocar un aparato llega como evento ``aura3d_abrir`` y abre
+vivo; la tele ya está en memoria (``self.tv.estado``). El cielo de afuera es el clima de la ciudad guardada
+(``plugins.clima.cielo_actual``, cada 15 min). Tocar un aparato llega como evento ``aura3d_abrir`` y abre
 su vista: Luces, Enchufes, Tele (el control remoto) o Cámaras (con esa cámara ampliada).
 """
 
@@ -14,6 +15,17 @@ import jarvis_aura3d
 
 INTERVALO_HABITACION_MS = 5_000
 LECTURAS_PARA_SIN_SENAL = 2  # Frigate a veces da 0 fps un momento: «sin señal» recién con dos lecturas seguidas
+
+
+def _leer_cielo() -> dict | None:
+    """El clima de afuera para el cielo de la escena (Open-Meteo, cada 15 min; hilo secundario)."""
+    try:
+        from plugins import clima
+
+        return clima.cielo_actual()
+    except Exception:
+        logging.debug("AURA 3D: no se pudo leer el cielo.", exc_info=True)
+        return None
 
 
 class HabitacionMixin:
@@ -66,9 +78,9 @@ class HabitacionMixin:
         except Exception:
             logging.debug("AURA 3D: no se pudo leer Frigate.", exc_info=True)
             datos = None
-        finally:
-            self._habitacion_frigate_leyendo = False
         self._habitacion_frigate = datos
+        self._habitacion_cielo = _leer_cielo()
+        self._habitacion_frigate_leyendo = False
 
     def _habitacion_pintar_estado(self) -> None:
         """Hilo de Tk: manda a la escena lo último que se sabe (si la vista 3D está abierta)."""
@@ -77,7 +89,8 @@ class HabitacionMixin:
             return
         tele = getattr(getattr(self, "tv", None), "estado", None)
         datos = jarvis_aura3d.estado_para_pagina(self.__dict__.get("_luces_ultimos"), self.__dict__.get("_enchufes_ultimos"),
-                                                 tele, self.__dict__.get("_habitacion_frigate"))
+                                                 tele, self.__dict__.get("_habitacion_frigate"),
+                                                 cielo=self.__dict__.get("_habitacion_cielo"))
         ceros = self.__dict__.setdefault("_habitacion_camaras_ceros", {})
         for nombre, camara in datos["camaras"].items():
             ceros[nombre] = 0 if camara["vivo"] else ceros.get(nombre, 0) + 1
@@ -95,7 +108,8 @@ class HabitacionMixin:
         except Exception:
             logging.debug("AURA 3D: no se pudo leer Frigate para el celular.", exc_info=True)
             frigate = None
-        return jarvis_aura3d.estado_para_pagina(luces, enchufes, getattr(getattr(self, "tv", None), "estado", None), frigate)
+        return jarvis_aura3d.estado_para_pagina(luces, enchufes, getattr(getattr(self, "tv", None), "estado", None), frigate,
+                                                cielo=_leer_cielo())
 
     def _on_aura3d_alternar(self, fuente: str, clave: str) -> None:
         """Clic con la rueda en un foco o un enchufe de la habitación: se prende o se apaga (sin salir de ella)."""
