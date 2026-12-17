@@ -23,7 +23,8 @@ import kotlin.concurrent.thread
  * La página vive en Jarvis (``aura3d/``): el WebView la pide a «https://aura.jarvis/…» y cada archivo se intercepta y
  * se trae de /api/aura3d/archivos/… con el token de la app (nada sale a internet). Cada 3 s, mientras está a la vista,
  * GET /api/aura3d/estado y se le pasa a ``window.aura.estado``. Tocar un aparato llama a ``AuraApp.abrir`` (interfaz de
- * JavaScript), que abre Luces, Enchufes, Tele o Cámaras (con esa cámara ampliada).
+ * JavaScript), que abre Luces, Enchufes, Tele o Cámaras (con esa cámara ampliada); mantener apretado el foco o el
+ * enchufe llama a ``AuraApp.alternar``, que lo prende o apaga.
  */
 class RoomActivity : JarvisActivity() {
 
@@ -132,8 +133,28 @@ class RoomActivity : JarvisActivity() {
         }
     }
 
-    /** Lo que la página puede pedirle a la app: abrir la vista de un aparato. */
+    /** Lo que la página puede pedirle a la app: abrir la vista de un aparato, o prender o apagar un foco o un enchufe
+     *  (mantenerlo apretado; 2026-12-16). */
     private inner class Bridge {
+        @JavascriptInterface
+        fun alternar(fuente: String, clave: String) {
+            val client = jarvisApi() ?: return
+            val (ruta, campo) = when (fuente) {
+                "luz" -> "/api/lights" to "light"
+                "enchufe" -> "/api/plugs" to "plug"
+                else -> return
+            }
+            thread {
+                try {
+                    val cuerpo = org.json.JSONObject().put("action", "toggle")
+                    if (clave.isNotEmpty()) cuerpo.put(campo, clave.take(60))
+                    client.postJson(ruta, cuerpo, 30000)
+                } catch (e: Exception) {
+                    ui.post { showNotice(e.message ?: "No pude hablar con Jarvis.") }
+                }
+            }
+        }
+
         @JavascriptInterface
         fun abrir(vista: String, clave: String) {
             val destino = when (vista) {

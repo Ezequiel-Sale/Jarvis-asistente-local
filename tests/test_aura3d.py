@@ -115,7 +115,14 @@ class EstadoTests(unittest.TestCase):
         enchufes = {"enchufes": [{"id": "p", "estado": {"encendido": True, "potencia": 9.2}, "error": None}]}
         tele = SimpleNamespace(vinculada=True, conectada=True, encendida=True, app="com.google.android.youtube.tv")
         frigate = {"cameras": {"frente": {"camera_fps": 12.0}, "salon": {"camera_fps": 0.0}}}
-        datos = jarvis_aura3d.estado_para_pagina(luces, enchufes, tele, frigate)
+        import tempfile
+
+        carpeta = tempfile.TemporaryDirectory()
+        self.addCleanup(carpeta.cleanup)
+        archivo = Path(carpeta.name) / "ubicaciones.json"
+        datos = jarvis_aura3d.estado_para_pagina(luces, enchufes, tele, frigate, archivo_ubicaciones=archivo)
+        self.assertEqual([a["id"] for a in datos["aparatos"]], ["a", "b", "p"])
+        self.assertTrue(archivo.is_file())
         self.assertEqual(datos["luces"][0], {"id": "a", "encendida": True, "brillo": 40, "color": "#ff0000"})
         self.assertFalse(datos["luces"][1]["encendida"])
         self.assertEqual(datos["enchufes"], [{"id": "p", "encendido": True, "potencia": 9.2}])
@@ -123,6 +130,7 @@ class EstadoTests(unittest.TestCase):
         self.assertEqual(datos["camaras"], {"frente": {"vivo": True}, "salon": {"vivo": False}})
         apagada = SimpleNamespace(vinculada=True, conectada=True, encendida=False, app="")
         self.assertFalse(jarvis_aura3d.estado_para_pagina(None, None, apagada)["tele"]["encendida"])
+        self.assertNotIn("aparatos", jarvis_aura3d.estado_para_pagina(None, None, apagada))  # sin datos no ubica nada
         self.assertNotIn("tele", jarvis_aura3d.estado_para_pagina(None, None, SimpleNamespace(vinculada=False)))
 
     def test_javascript_sin_cortes(self):
@@ -189,6 +197,76 @@ class MovilTests(unittest.TestCase):
         self.assertEqual(estado, 200)
         self.assertIn(b"escena.js", cuerpo)
         self.assertEqual(self.pedir("GET", "/api/aura3d/archivos/vendor/three.module.min.js")[0], 200)
+
+
+class UbicacionesTests(unittest.TestCase):
+    """Fase 5: cada foco y enchufe real con su lugar; los nuevos, en un lugar provisorio."""
+
+    def setUp(self):
+        import tempfile
+
+        import jarvis_aura3d
+
+        self.aura = jarvis_aura3d
+        carpeta = tempfile.TemporaryDirectory()
+        self.addCleanup(carpeta.cleanup)
+        self.archivo = Path(carpeta.name) / "ubicaciones.json"
+        self.config = json.loads((CARPETA / "habitacion.json").read_text(encoding="utf-8"))
+
+    def test_el_primero_toma_el_lugar_del_cuarto_y_el_nuevo_uno_provisorio(self):
+        ubicaciones = {}
+        luces = [{"id": "f1", "nombre": "Cuarto", "lugar": "techo"}, {"id": "f2", "nombre": "Nuevo", "lugar": ""}]
+        enchufes = [{"id": "e1", "nombre": "Enchufe", "lugar": ""}, {"id": "e2", "nombre": "Otro", "lugar": ""}]
+        aparatos, cambio = self.aura.plan_de_aparatos(self.config, luces, enchufes, ubicaciones)
+        self.assertTrue(cambio)
+        por_id = {a["id"]: a for a in aparatos}
+        self.assertEqual((por_id["f1"]["plantilla"], por_id["f1"]["provisorio"]), ("foco", False))
+        self.assertEqual(por_id["e1"]["plantilla"], "enchufe")
+        self.assertEqual((por_id["e1"]["x"], por_id["e1"]["y"]), (0.42, 0.5))  # sobre la mesa de luz
+        for nuevo in ("f2", "e2"):
+            self.assertTrue(por_id[nuevo]["provisorio"])
+            self.assertNotIn("plantilla", por_id[nuevo])
+        self.assertNotEqual((por_id["f2"]["x"], por_id["f2"]["z"]), (por_id["f1"]["x"], por_id["f1"]["z"]))
+        # La segunda vez ya están ubicados: nada cambia.
+        otra_vez, cambio = self.aura.plan_de_aparatos(self.config, luces, enchufes, ubicaciones)
+        self.assertFalse(cambio)
+        self.assertEqual(otra_vez, aparatos)
+
+    def test_mover_guarda_el_lugar_y_deja_de_ser_provisorio(self):
+        ubicaciones = {}
+        self.aura.plan_de_aparatos(self.config, [], [{"id": "e1"}, {"id": "e2"}], ubicaciones)
+        self.aura.guardar_ubicaciones(ubicaciones, self.archivo)
+        self.aura.mover("e2", 3.6, 0.76, 1.2, self.archivo)
+        self.aura.mover("e1", 0.3, 0.5, 2.4, self.archivo)
+        leidas = self.aura.leer_ubicaciones(self.archivo)
+        self.assertEqual(leidas["e2"], {"x": 3.6, "y": 0.76, "z": 1.2})
+        self.assertEqual(leidas["e1"]["plantilla"], "enchufe")  # sigue con su velador
+        aparatos, _ = self.aura.plan_de_aparatos(self.config, [], [{"id": "e1"}, {"id": "e2"}], leidas)
+        self.assertEqual({a["id"]: (a["x"], a["provisorio"]) for a in aparatos}, {"e1": (0.3, False), "e2": (3.6, False)})
+
+    def test_archivo_roto_se_ignora(self):
+        self.archivo.write_text("{roto", encoding="utf-8")
+        self.assertEqual(self.aura.leer_ubicaciones(self.archivo), {})
+
+    def test_servidor_ubicar(self):
+        from unittest.mock import patch
+
+        servidor = self.aura.Servidor(lambda *_a: None)
+        self.addCleanup(servidor.cerrar)
+        import http.client
+
+        def pedir(cuerpo, clave=servidor.clave):
+            conexion = http.client.HTTPConnection("127.0.0.1", servidor.puerto, timeout=5)
+            self.addCleanup(conexion.close)
+            conexion.request("POST", "/ubicar", body=json.dumps(cuerpo), headers={"X-Aura-Clave": clave})
+            return conexion.getresponse().status
+
+        with patch.object(self.aura, "ruta_ubicaciones", return_value=self.archivo):
+            self.assertEqual(pedir({"clave": "e2", "x": 1, "y": 0, "z": 2}, clave="otra"), 403)
+            self.assertEqual(pedir({"clave": "e2", "x": "mucho", "y": 0, "z": 2}), 400)
+            self.assertEqual(pedir({"clave": "e2", "x": 50, "y": 0, "z": 2}), 400)
+            self.assertEqual(pedir({"clave": "e2", "x": 1, "y": 0, "z": 2}), 204)
+        self.assertEqual(self.aura.leer_ubicaciones(self.archivo)["e2"], {"x": 1.0, "y": 0.0, "z": 2.0})
 
 
 if __name__ == "__main__":

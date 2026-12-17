@@ -213,17 +213,19 @@ const ARMAR = {
     caja(g, 0.08, 0.08, 0.045, BLANCO, 0, 0.04, 0, 0.012);
     const led = new THREE.Mesh(new THREE.SphereGeometry(0.004, 12, 12), mat({ color: '#42E8D8', emissive: '#42E8D8', emissiveIntensity: 6 }));
     led.position.set(0.023, 0.06, 0.023); g.add(led);
-    const c = a.carga || { x: a.x - 0.2, z: a.z };
-    const v = grupo(c.x, a.y, c.z);
-    cilindro(v, 0.055, 0.065, 0.2, mat({ color: '#e4dccd', roughness: 0.35 }), 0, 0.1, 0);
-    const pantalla = cilindro(v, 0.09, 0.13, 0.17, mat({ color: '#f3e6cc', emissive: '#ffcf8a', emissiveIntensity: 1.6, roughness: 0.9, side: THREE.DoubleSide, transparent: true, opacity: 0.96 }), 0, 0.28, 0, 48);
-    pantalla.castShadow = false;
-    const luz = new THREE.PointLight('#ffc98a', 3.2, 0, 2); luz.position.y = 0.28; luz.castShadow = true;
-    luz.shadow.mapSize.set(1024, 1024); luz.shadow.bias = -0.003; luz.shadow.normalBias = 0.03; luz.shadow.radius = 5; v.add(luz);
-    marcar(v, a.id);
+    let v = null, pantalla = null, luz = null; // lo que tiene enchufado (el velador), si habitacion.json lo dice
+    if (a.carga) {
+      v = grupo(a.carga.x, a.y, a.carga.z);
+      cilindro(v, 0.055, 0.065, 0.2, mat({ color: '#e4dccd', roughness: 0.35 }), 0, 0.1, 0);
+      pantalla = cilindro(v, 0.09, 0.13, 0.17, mat({ color: '#f3e6cc', emissive: '#ffcf8a', emissiveIntensity: 1.6, roughness: 0.9, side: THREE.DoubleSide, transparent: true, opacity: 0.96 }), 0, 0.28, 0, 48);
+      pantalla.castShadow = false;
+      luz = new THREE.PointLight('#ffc98a', 3.2, 0, 2); luz.position.y = 0.28; luz.castShadow = true;
+      luz.shadow.mapSize.set(1024, 1024); luz.shadow.bias = -0.003; luz.shadow.normalBias = 0.03; luz.shadow.radius = 5; v.add(luz);
+      marcar(v, a.id);
+    }
     return { objeto: marcar(g, a.id), extra: v, mostrar(e) {
       const on = !!e.encendido;
-      luz.intensity = on ? 3.2 : 0; pantalla.material.emissiveIntensity = on ? 1.6 : 0;
+      if (luz) { luz.intensity = on ? 3.2 : 0; pantalla.material.emissiveIntensity = on ? 1.6 : 0; }
       const color = on ? '#42E8D8' : '#FF7188'; led.material.color.set(color); led.material.emissive.set(color);
       if (!on) return 'Apagado';
       return e.potencia != null ? `Prendido · ${String(Math.round(e.potencia * 10) / 10).replace('.', ',')} W` : 'Prendido';
@@ -354,8 +356,10 @@ function mostrarGlobo() {
   globo.querySelector('.lugar').textContent = ap.lugar || '';
   globo.querySelector('.nombre').textContent = ap.nombre;
   globo.querySelector('.estado').textContent = ap.texto;
-  globo.querySelector('.accion').textContent = 'Clic: abrir ' + (NOMBRE_VISTA[ap.vista] || ap.vista)
-    + (SE_ALTERNA.has(ap.fuente) && !window.AuraApp ? ' · rueda: prender o apagar' : '');
+  const pc = !window.AuraApp;
+  globo.querySelector('.accion').textContent = (pc ? 'Clic: abrir ' : 'Tocá para abrir ') + (NOMBRE_VISTA[ap.vista] || ap.vista)
+    + (SE_ALTERNA.has(ap.fuente) ? (pc ? ' · rueda: prender o apagar · clic derecho: mover' : ' · mantené apretado: prender o apagar') : '')
+    + (ap.provisorio ? ' · LUGAR PROVISORIO' : '');
   moverGlobo();
 }
 function moverGlobo() {
@@ -364,16 +368,37 @@ function moverGlobo() {
   globo.style.left = `${(c.x + 1) / 2 * lienzo.clientWidth}px`;
   globo.style.top = `${(1 - c.y) / 2 * lienzo.clientHeight - 16}px`;
 }
-let inicio = null;
-lienzo.addEventListener('pointerdown', (e) => { inicio = [e.clientX, e.clientY, e.button]; viaje = null; });
+let inicio = null, apretado = null, moviendo = '';
+const modo = document.getElementById('modo');
+lienzo.addEventListener('pointerdown', (e) => {
+  inicio = [e.clientX, e.clientY, e.button]; viaje = null;
+  clearTimeout(apretado);
+  if (e.pointerType === 'touch') { // mantener apretado en el celular: prender o apagar
+    const [x, y] = [e.clientX, e.clientY];
+    apretado = setTimeout(() => {
+      if (!inicio || Math.hypot(inicio[0] - x, inicio[1] - y) > 6) return;
+      const id = aparatoEn(x, y);
+      if (id && SE_ALTERNA.has(APARATOS[id].fuente)) { inicio.usado = true; navigator.vibrate?.(30); alternar(id); }
+    }, 550);
+  }
+});
+lienzo.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const id = aparatoEn(e.clientX, e.clientY);
+  if (!id || !SE_ALTERNA.has(APARATOS[id].fuente)) return;
+  moviendo = id;
+  modo.textContent = `Hacé clic donde va «${APARATOS[id].nombre}» (Esc cancela)`; modo.hidden = false;
+});
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && moviendo) { moviendo = ''; modo.hidden = true; } });
 lienzo.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); // sin el desplazamiento automático
 lienzo.addEventListener('pointermove', (e) => { if (!inicio || e.pointerType === 'mouse' && e.buttons === 0) resaltar(aparatoEn(e.clientX, e.clientY)); });
 lienzo.addEventListener('pointerleave', () => resaltar(''));
 lienzo.addEventListener('pointerup', (e) => {
   const quieto = inicio && Math.hypot(e.clientX - inicio[0], e.clientY - inicio[1]) < 6;
-  const boton = inicio ? inicio[2] : 0;
-  inicio = null;
-  if (!quieto) return;
+  const boton = inicio ? inicio[2] : 0, usado = inicio && inicio.usado;
+  inicio = null; clearTimeout(apretado);
+  if (!quieto || usado) return;
+  if (moviendo && boton === 0) { dejarEn(e.clientX, e.clientY); return; }
   const id = aparatoEn(e.clientX, e.clientY);
   if (!id) { resaltar(''); return; }
   if (boton === 1) alternar(id); else if (boton === 0) abrir(id);
@@ -389,6 +414,7 @@ function alternar(id) {
   ap.texto = ap.mostrar(ap.ultimo);
   mostrarGlobo(); sombrasYDibujar();
   if (window.aura.alAlternar) { window.aura.alAlternar(ap); return; }
+  if (window.AuraApp && window.AuraApp.alternar) { window.AuraApp.alternar(ap.fuente, ap.ultimo.id || ap.clave || ''); return; }
   const permiso = new URLSearchParams(location.search).get('clave') || '';
   fetch('alternar', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Aura-Clave': permiso },
                       body: JSON.stringify({ fuente: ap.fuente, clave: ap.ultimo.id || ap.clave || '' }) })
@@ -408,7 +434,42 @@ function abrir(id) {
 // datos: {luces: [{id, encendida, color, brillo}], enchufes: [{id, encendido, potencia}], tele: {encendida, app},
 //         camaras: {frente: {vivo}, salon: {vivo}}}. Cada aparato toma el suyo (por «clave» o el primero).
 function elegir(lista, clave) { return (lista || []).find(x => x.id === clave) || (clave ? null : (lista || [])[0]); }
+// Fase 5 (2026-12-16): Jarvis manda dónde va cada foco y enchufe real (datos.aparatos). Los de habitacion.json
+// se atan a su aparato real; los nuevos se arman en su lugar (provisorio hasta que el usuario los mueva).
+function moverAparato(ap, x, y, z) {
+  const luz = ap.fuente === 'luz', dy = luz ? 0 : (y ?? 0) - (ap.y ?? 0);
+  for (const o of [ap.objeto, ap.extra]) if (o) { o.position.x += x - ap.x; o.position.y += dy; o.position.z += z - ap.z; }
+  ap.x = x; ap.z = z; if (!luz) ap.y = y ?? 0;
+}
+function ubicar(lista) {
+  for (const a of lista) {
+    let ap = a.plantilla ? APARATOS[a.plantilla] : APARATOS[a.id];
+    if (!ap) { const f = ARMAR[a.tipo]; if (!f) continue; ap = APARATOS[a.id] = { ...a, ...f(a), texto: '' }; }
+    const otroY = a.fuente !== 'luz' && Math.abs((ap.y ?? 0) - (a.y ?? 0)) > 1e-3;
+    if (ap.id !== moviendo && (Math.abs(ap.x - a.x) > 1e-3 || Math.abs(ap.z - a.z) > 1e-3 || otroY)) moverAparato(ap, a.x, a.y, a.z);
+    ap.clave = a.id; ap.provisorio = a.provisorio;
+    if (!a.plantilla) { ap.nombre = a.nombre || ap.nombre; ap.lugar = a.lugar || ap.lugar; }
+  }
+}
+function dejarEn(px, py) {
+  const ap = APARATOS[moviendo]; moviendo = ''; modo.hidden = true;
+  if (!ap) return;
+  const r = lienzo.getBoundingClientRect();
+  punto.set((px - r.left) / r.width * 2 - 1, -((py - r.top) / r.height) * 2 + 1);
+  rayo.setFromCamera(punto, camara);
+  const golpe = rayo.intersectObjects(scene.children, true).find(h => h.object.visible && h.object.userData.id !== ap.id);
+  if (!golpe) return;
+  const borde = 0.08, x = Math.min(HAB.ancho - borde, Math.max(borde, golpe.point.x)), z = Math.min(HAB.fondo - borde, Math.max(borde, golpe.point.z));
+  const y = ap.fuente === 'luz' ? 0 : Math.max(0, Math.min(HAB.alto - 0.1, golpe.point.y));
+  moverAparato(ap, x, y, z); ap.provisorio = false;
+  mostrarGlobo(); sombrasYDibujar();
+  if (window.aura.alUbicar) { window.aura.alUbicar(ap); return; }
+  const permiso = new URLSearchParams(location.search).get('clave') || '';
+  fetch('ubicar', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Aura-Clave': permiso },
+                    body: JSON.stringify({ clave: ap.clave || ap.id, x, y, z }) }).catch(() => {});
+}
 function estado(datos) {
+  if (datos.aparatos) ubicar(datos.aparatos);
   for (const ap of Object.values(APARATOS)) {
     let e = null;
     if (ap.fuente === 'luz') e = elegir(datos.luces, ap.clave);

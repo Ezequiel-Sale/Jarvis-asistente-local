@@ -12,13 +12,114 @@ from __future__ import annotations
 import http.server
 import json
 import logging
+import math
 import secrets
 import sys
 import threading
 from pathlib import Path
 
+import jarvis_core
+
 VISTAS = frozenset({"luces", "enchufes", "tele", "camaras"})
 FUENTES_QUE_SE_ALTERNAN = frozenset({"luz", "enchufe"})
+
+# --- Dónde está cada foco y enchufe real (fase 5, 2026-12-16) -----------------------------------------------
+# habitacion.json (en git) trae los lugares del cuarto; qué aparato real va en cada uno, y los que se movieron o se
+# sumaron después, van en aura3d_ubicaciones.json junto a Jarvis (fuera de git: lleva los ids de Tuya):
+# {"<id>": {"plantilla": "foco"}} o {"<id>": {"x", "y", "z", "provisorio"}}. Un aparato nuevo toma el lugar libre de
+# su tipo en habitacion.json o, si no hay, un lugar provisorio (focos en el techo, enchufes contra una pared).
+LUGARES_PROVISORIOS = {
+    "luz": [(1.0, 0.0, 1.5), (3.0, 0.0, 1.5), (2.0, 0.0, 0.7), (2.0, 0.0, 2.3), (1.0, 0.0, 0.7), (3.0, 0.0, 2.3)],
+    "enchufe": [(3.85, 0.0, 2.85), (2.0, 0.0, 2.9), (0.15, 0.0, 0.15), (3.85, 0.0, 0.15), (1.2, 0.0, 2.9)],
+}
+SEPARACION_MINIMA = 0.5
+_lock_ubicaciones = threading.Lock()
+
+
+def ruta_ubicaciones() -> Path:
+    return Path(jarvis_core.APP_DIR) / "aura3d_ubicaciones.json"
+
+
+def leer_ubicaciones(archivo: Path | None = None) -> dict:
+    try:
+        datos = json.loads((archivo or ruta_ubicaciones()).read_text(encoding="utf-8"))
+        return datos if isinstance(datos, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        logging.warning("AURA 3D: no se pudo leer aura3d_ubicaciones.json; se arma de nuevo.", exc_info=True)
+        return {}
+
+
+def guardar_ubicaciones(ubicaciones: dict, archivo: Path | None = None) -> None:
+    archivo = archivo or ruta_ubicaciones()
+    with _lock_ubicaciones:
+        temporal = archivo.with_suffix(".tmp")
+        temporal.write_text(json.dumps(ubicaciones, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporal.replace(archivo)
+
+
+_config: dict | None = None
+
+
+def habitacion(raiz: Path | None = None) -> dict:
+    """habitacion.json (se lee una vez)."""
+    global _config
+    if _config is None or raiz is not None:
+        _config = json.loads(((raiz or carpeta()) / "habitacion.json").read_text(encoding="utf-8"))
+    return _config
+
+
+def plan_de_aparatos(config: dict, luces: list[dict], enchufes: list[dict], ubicaciones: dict) -> tuple[list[dict], bool]:
+    """Cada foco y enchufe real con su lugar en la escena. ``luces`` y ``enchufes``: [{id, nombre, lugar}].
+    Devuelve (aparatos, si cambió ``ubicaciones``: hay que guardarlo)."""
+    plantillas = {a["id"]: a for a in config.get("aparatos", []) if a.get("fuente") in FUENTES_QUE_SE_ALTERNAN}
+    tomadas = {u["plantilla"] for u in ubicaciones.values() if isinstance(u, dict) and u.get("plantilla")}
+    cambio = False
+    aparatos: list[dict] = []
+    for fuente, tipo, vista, reales in (("luz", "foco", "luces", luces), ("enchufe", "enchufe", "enchufes", enchufes)):
+        ocupados = [(p["x"], p["z"]) for p in plantillas.values() if p["fuente"] == fuente]
+        ocupados += [(u["x"], u["z"]) for u in ubicaciones.values() if isinstance(u, dict) and "x" in u and "z" in u]
+        for real in reales:
+            u = ubicaciones.get(real["id"])
+            if not isinstance(u, dict) or (u.get("plantilla") and u["plantilla"] not in plantillas):
+                libre = next((p for p in plantillas.values() if p["fuente"] == fuente and p["id"] not in tomadas), None)
+                if libre is not None:
+                    u = {"plantilla": libre["id"]}
+                    tomadas.add(libre["id"])
+                else:
+                    x, y, z = next((lugar for lugar in LUGARES_PROVISORIOS[fuente]
+                                    if all(math.dist((lugar[0], lugar[2]), o) >= SEPARACION_MINIMA for o in ocupados)),
+                                   LUGARES_PROVISORIOS[fuente][0])
+                    u = {"x": x, "y": y, "z": z, "provisorio": True}
+                    ocupados.append((x, z))
+                ubicaciones[real["id"]] = u
+                cambio = True
+            item = {"id": real["id"], "tipo": tipo, "fuente": fuente, "vista": vista, "clave": real["id"],
+                    "nombre": real.get("nombre") or ("Foco" if fuente == "luz" else "Enchufe"),
+                    "lugar": (real.get("lugar") or "").upper(), "provisorio": bool(u.get("provisorio"))}
+            base = plantillas.get(u.get("plantilla") or "")
+            if base is not None:
+                item.update(plantilla=base["id"], lugar=item["lugar"] or base.get("lugar", ""))
+            for eje in ("x", "y", "z"):
+                if eje in u:
+                    item[eje] = u[eje]
+                elif base is not None and eje in base:
+                    item[eje] = base[eje]
+            item.setdefault("y", 0.0)
+            aparatos.append(item)
+    return aparatos, cambio
+
+
+def mover(aparato_id: str, x: float, y: float, z: float, archivo: Path | None = None) -> None:
+    """Guarda dónde quedó un aparato (clic derecho y clic en la habitación). Deja de ser provisorio."""
+    ubicaciones = leer_ubicaciones(archivo)
+    actual = ubicaciones.get(aparato_id) if isinstance(ubicaciones.get(aparato_id), dict) else {}
+    nuevo = {"x": round(x, 3), "y": round(y, 3), "z": round(z, 3)}
+    if actual.get("plantilla"):
+        nuevo["plantilla"] = actual["plantilla"]
+    ubicaciones[aparato_id] = nuevo
+    guardar_ubicaciones(ubicaciones, archivo)
 ARCHIVOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
             ".json": "application/json; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
 
@@ -63,7 +164,7 @@ class Servidor:
 
             def do_POST(self) -> None:
                 ruta = self.path.split("?", 1)[0]
-                if ruta not in ("/abrir", "/alternar") or self.headers.get("X-Aura-Clave") != servidor.clave:
+                if ruta not in ("/abrir", "/alternar", "/ubicar") or self.headers.get("X-Aura-Clave") != servidor.clave:
                     self._responder(403)
                     return
                 try:
@@ -72,7 +173,18 @@ class Servidor:
                 except (ValueError, TypeError, AttributeError):
                     self._responder(400)
                     return
-                if ruta == "/abrir":
+                if ruta == "/ubicar":
+                    try:
+                        x, y, z = (float(datos[eje]) for eje in ("x", "y", "z"))
+                    except (KeyError, TypeError, ValueError):
+                        self._responder(400)
+                        return
+                    if not (-1 <= x <= 10 and -1 <= y <= 4 and -1 <= z <= 10) or not clave:
+                        self._responder(400)
+                        return
+                    mover(clave, x, y, z)
+                    logging.info("AURA 3D: moví un aparato a (%.2f, %.2f, %.2f).", x, y, z)
+                elif ruta == "/abrir":
                     vista = str(datos.get("vista", ""))
                     if vista not in VISTAS:
                         self._responder(400)
@@ -103,9 +215,11 @@ class Servidor:
 
 # --- Estado para la escena ---------------------------------------------------------------------------
 
-def estado_para_pagina(luces: dict | None, enchufes: dict | None, tele=None, frigate: dict | None = None) -> dict:
+def estado_para_pagina(luces: dict | None, enchufes: dict | None, tele=None, frigate: dict | None = None,
+                       archivo_ubicaciones: Path | None = None) -> dict:
     """Lo que pinta ``window.aura.estado``. ``luces`` y ``enchufes`` son los datos de AURA (``luces_datos`` y
-    ``enchufes_datos``), ``tele`` el ``EstadoTV`` y ``frigate`` las estadísticas de Frigate (o None)."""
+    ``enchufes_datos``), ``tele`` el ``EstadoTV`` y ``frigate`` las estadísticas de Frigate (o None). Con luces y
+    enchufes también va ``aparatos``: dónde está cada uno (``plan_de_aparatos``)."""
     import jarvis_ui_luces
 
     datos: dict = {"luces": [], "enchufes": [], "camaras": {}}
@@ -125,6 +239,17 @@ def estado_para_pagina(luces: dict | None, enchufes: dict | None, tele=None, fri
         datos["tele"] = {"encendida": encendida, "app": jarvis_app_tv.etiqueta_app(tele.app) if encendida and tele.app else ""}
     for nombre, camara in ((frigate or {}).get("cameras") or {}).items():
         datos["camaras"][nombre] = {"vivo": float(camara.get("camera_fps") or 0) > 0}
+    if luces is not None and enchufes is not None:
+        try:
+            ubicaciones = leer_ubicaciones(archivo_ubicaciones)
+            reales = lambda lista: [{"id": x["id"], "nombre": x.get("nombre", ""), "lugar": x.get("lugar", "")} for x in lista]
+            datos["aparatos"], cambio = plan_de_aparatos(habitacion(), reales(luces.get("focos") or []),
+                                                         reales(enchufes.get("enchufes") or []), ubicaciones)
+            if cambio:
+                guardar_ubicaciones(ubicaciones, archivo_ubicaciones)
+                logging.info("AURA 3D: ubiqué %d aparatos en la habitación.", len(datos["aparatos"]))
+        except (OSError, ValueError, KeyError):
+            logging.warning("AURA 3D: no se pudo ubicar los aparatos en la habitación.", exc_info=True)
     return datos
 
 
