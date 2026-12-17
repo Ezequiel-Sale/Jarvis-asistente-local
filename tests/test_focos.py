@@ -321,7 +321,7 @@ class MusicaConexionTests(Base):
                 patch.object(musica.SINCRO, "detener") as detener:
             texto = musica.SINCRO.iniciar(focos.cargar(), estilo="suave")
         detener.assert_not_called()
-        self.assertEqual(texto, "Ahora la música usa el estilo suave.")
+        self.assertEqual(texto, "Ahora la música usa el estilo suave (sensibilidad 60).")
         self.assertTrue(musica.SINCRO._cambio)
         musica.SINCRO._cambio = False
 
@@ -350,6 +350,47 @@ class MusicaTests(unittest.TestCase):
             ahora += 0.1
             _h, _s, v, _t = analizador.procesar(silencio, ahora)
         self.assertLessEqual(v, 100)
+
+    @staticmethod
+    def _cancion(frecuencia, fuerza_golpe, segundos=4.0, bpm=120):
+        """Bloques de 20 ms: un fondo agudo constante y un bombo corto (60 Hz, 60 ms) en cada tiempo."""
+        bloque = int(frecuencia * 0.02)
+        t = np.arange(int(frecuencia * segundos)) / frecuencia
+        audio = 0.1 * np.sin(2 * np.pi * 900 * t) + 0.04 * np.sin(2 * np.pi * 120 * t)
+        periodo = 60 / bpm
+        fase = (t + periodo / 2) % periodo  # el primer bombo a los 0,25 s
+        audio += fuerza_golpe * np.sin(2 * np.pi * 60 * t) * (fase < 0.06) * np.exp(-fase / 0.03)
+        return [audio[i:i + bloque].astype(np.float32) for i in range(0, len(audio) - bloque, bloque)]
+
+    def _golpes(self, sensibilidad, fuerza):
+        frecuencia = 48000
+        analizador = musica.Analizador(frecuencia, "ritmo", sensibilidad)
+        necesarias = int(frecuencia * musica.VENTANA_S)
+        acumulado, golpes = np.zeros(0, dtype=np.float32), 0
+        for i, bloque in enumerate(self._cancion(frecuencia, fuerza)):
+            acumulado = np.concatenate((acumulado, bloque))[-necesarias:]
+            if len(acumulado) >= necesarias:
+                golpes += analizador.escuchar(acumulado, i * 0.02)
+        return golpes
+
+    def test_cada_bombo_cuenta_aunque_caiga_entre_envios(self):
+        # 4 s a 120 bpm: 8 bombos. Se escucha cada 20 ms, así que ninguno se pierde.
+        self.assertEqual(self._golpes(60, 0.5), 8)
+
+    def test_la_sensibilidad_cambia_que_cuenta_como_golpe(self):
+        # Un bombo apenas por encima del bajo: con sensibilidad alta se ve; con baja, no.
+        self.assertEqual(self._golpes(90, 0.045), 8)
+        self.assertEqual(self._golpes(35, 0.045), 0)
+
+    def test_el_brillo_late_con_el_golpe(self):
+        analizador = musica.Analizador(48000, "pulso", 60)
+        analizador.latido, analizador.antes, analizador.silencio_desde = 1.0, 0.0, None
+        alto = analizador.color(0.0)[2]
+        t = np.arange(1920) / 48000
+        analizador.prom_graves = 1.0
+        analizador.escuchar((0.1 * np.sin(2 * np.pi * 900 * t)).astype(np.float32), 0.3)
+        self.assertGreater(alto, 900)
+        self.assertLess(analizador.color(0.3)[2], 400)
 
     def test_pulso_mantiene_el_color_elegido(self):
         analizador = musica.Analizador(48000, "pulso", color=(255, 0, 0))

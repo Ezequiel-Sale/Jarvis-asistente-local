@@ -1,13 +1,13 @@
 """Los focos siguen la música que suena en la PC (AURA, 2026-12-15).
 
 Sin Tkinter. Captura la salida de audio con el «loopback» de WASAPI (``jarvis_audio_movil.capturar``, el mismo
-de la app del celular), la analiza en bloques de ~40 ms (``Analizador``: energía, graves con detección de golpes
-y el «centro» del espectro) y le manda a cada foco un color unas 10 veces por segundo por el DP 28 (control en
+de la app del celular), la analiza cada 20 ms con una ventana de 40 ms (``Analizador``: energía, graves con detección de golpes
+y el «centro» del espectro) y le manda a cada foco un color unas 10 veces por segundo (y enseguida en cada golpe) por el DP 28 (control en
 vivo, sin respuesta: ``nowait``) con una conexión que queda abierta.
 
 Estilos: «ritmo» (cambia de color en cada golpe de graves y el brillo sigue el volumen), «espectro» (el color
 sale de lo agudo o grave que suena), «suave» (el color gira despacio y el brillo respira con la música) y
-«pulso» (un color fijo que late con los graves). ``sensibilidad`` 1-100 escala la ganancia.
+«pulso» (un color fijo que late con los graves). ``sensibilidad`` 1-100: más golpes (umbral más bajo) y más brillo.
 
 Al detenerla, cada foco vuelve al estado que tenía (modo, color, brillo, escena y encendido). Una orden a mano a
 un foco (``jarvis_focos.controlar``) lo suelta antes (``soltar``), sin restaurarlo.
@@ -36,8 +36,14 @@ NOMBRES_ESTILO = {"ritmo": "Ritmo", "espectro": "Espectro", "suave": "Suave", "p
 ENVIOS_POR_SEGUNDO = 10
 VENTANA_S = 0.04
 SILENCIO_RMS = 0.004
-GOLPE = 1.45  # graves por encima del promedio para contar un golpe
-ENTRE_GOLPES_S = 0.18
+# Golpe: graves por encima de su promedio reciente. Con la sensibilidad alta, el umbral baja y se aceptan golpes
+# más seguidos (2026-12-17: antes la sensibilidad solo cambiaba el brillo y los golpes se perdían).
+GOLPE_MAX, GOLPE_MIN = 2.2, 1.25
+ENTRE_GOLPES_MAX, ENTRE_GOLPES_MIN = 0.24, 0.12
+PROMEDIO_GRAVES_S = 0.35
+PISO_GOLPE = 0.08  # y por encima de esta parte del máximo reciente (no cuenta el ruido)
+LATIDO_S = 0.16
+MIN_ENTRE_ENVIOS_S = 0.05  # un golpe se manda enseguida, sin esperar el próximo envío
 PASO_TONO_GOLPE = 47
 INTENTOS_CONEXION = 4
 ESPERA_REINTENTO_S = 0.8
@@ -57,63 +63,105 @@ def _con_paciencia(trabajo, descripcion: str):
     raise RuntimeError(f"{descripcion}: {focos_mod._error(respuesta)}")
 
 
+def _suavizar(dt: float, tau: float) -> float:
+    """Cuánto pesa una lectura nueva en un promedio que olvida en ``tau`` segundos (no depende de cada cuánto se lee)."""
+    return 1.0 - math.exp(-max(0.0, dt) / tau)
+
+
 class Analizador:
-    """Muestras mono (float, -1..1) → (H 0-360, S 0-1000, V 0-1000, transición 0 salto / 1 degradé)."""
+    """Muestras mono (float, -1..1) → (H 0-360, S 0-1000, V 0-1000, transición 0 salto / 1 degradé).
+
+    ``escuchar`` analiza cada bloque de audio (cada 20 ms: no se pierde ningún golpe) y ``color`` da lo que hay que
+    mandarle al foco. Golpe: los graves (30-160 Hz) suben por encima de su promedio reciente por ``umbral``; la
+    sensibilidad baja ese umbral y deja golpes más seguidos. El brillo de «ritmo» y «pulso» salta con cada golpe y
+    cae despacio (el latido se ve aunque la música tenga el volumen parejo)."""
 
     def __init__(self, frecuencia: int, estilo: str = "ritmo", sensibilidad: int = 60,
                  color: tuple[int, int, int] = (0, 170, 255)) -> None:
         self.frecuencia = frecuencia
         self.estilo = estilo if estilo in ESTILOS else "ritmo"
-        self.ganancia = 0.4 + 1.6 * max(1, min(100, sensibilidad)) / 100
+        nivel = max(1, min(100, sensibilidad)) / 100
+        self.ganancia = 0.4 + 1.6 * nivel
+        self.umbral = GOLPE_MAX - (GOLPE_MAX - GOLPE_MIN) * nivel
+        self.entre_golpes = ENTRE_GOLPES_MAX - (ENTRE_GOLPES_MAX - ENTRE_GOLPES_MIN) * nivel
         self.tono_fijo = focos_mod.rgb_a_hsv(*color)[0]
         self.tono = 200.0
-        self.prom_graves = 1e-6
+        self.prom_graves = 0.0
+        self.max_graves = 1e-6
+        self.graves_antes = 0.0
         self.max_energia = 1e-3
+        self.energia = 0.0
+        self.centro = 500.0
+        self.latido = 0.0  # 1 en el golpe, cae con LATIDO_S
         self.brillo = 0.3
-        self.ultimo_golpe = 0.0
+        self.ultimo_golpe = -1.0
+        self.antes: float | None = None
+        self.antes_color: float | None = None
         self.silencio_desde: float | None = None
 
-    def procesar(self, muestras: np.ndarray, ahora: float) -> tuple[int, int, int, int]:
+    def escuchar(self, muestras: np.ndarray, ahora: float) -> bool:
+        """Analiza un bloque; True si hubo un golpe."""
+        dt = 0.0 if self.antes is None else ahora - self.antes
+        self.antes = ahora
+        self.latido *= math.exp(-dt / LATIDO_S)
         rms = float(np.sqrt(np.mean(np.square(muestras)))) if len(muestras) else 0.0
         if rms < SILENCIO_RMS:
-            self.silencio_desde = self.silencio_desde or ahora
-            if ahora - self.silencio_desde > 1.5:  # sin música: luz tenue, sin apagar
-                self.brillo = max(0.08, self.brillo * 0.85)
-                return round(self.tono) % 360, 1000, round(self.brillo * 1000), 1
-        else:
-            self.silencio_desde = None
-        espectro = np.abs(np.fft.rfft(muestras * np.hanning(len(muestras))))
+            self.silencio_desde = self.silencio_desde if self.silencio_desde is not None else ahora
+            self.energia *= math.exp(-dt / 0.3)
+            self.graves_antes = 0.0
+            return False
+        self.silencio_desde = None
+        espectro = np.abs(np.fft.rfft(muestras * np.hanning(len(muestras)))) ** 2
         frecuencias = np.fft.rfftfreq(len(muestras), 1 / self.frecuencia)
         graves = float(np.sum(espectro[(frecuencias >= 30) & (frecuencias < 160)]))
-        total = float(np.sum(espectro)) or 1e-9
+        total = float(np.sum(espectro)) or 1e-12
         centro = float(np.sum(frecuencias * espectro) / total)
+        self.centro += (centro - self.centro) * _suavizar(dt, 0.25)
 
-        # Ganancia automática: el máximo baja despacio, así se adapta a música fuerte o baja.
-        self.max_energia = max(rms, self.max_energia * 0.995)
-        energia = min(1.0, (rms / self.max_energia) * self.ganancia)
-        golpe = graves > self.prom_graves * GOLPE and ahora - self.ultimo_golpe > ENTRE_GOLPES_S
-        self.prom_graves = self.prom_graves * 0.92 + graves * 0.08
+        # Ganancia automática: los máximos bajan despacio, así se adapta a música fuerte o baja.
+        self.max_energia = max(rms, self.max_energia * math.exp(-dt / 8))
+        self.energia = min(1.0, (rms / self.max_energia) * self.ganancia)
+        self.max_graves = max(graves, self.max_graves * math.exp(-dt / 8))
+        if self.prom_graves <= 0:  # el primer bloque arranca el promedio (no es un golpe)
+            self.prom_graves = graves
+        golpe = (graves > self.prom_graves * self.umbral and graves > self.graves_antes
+                 and graves > self.max_graves * PISO_GOLPE and ahora - self.ultimo_golpe >= self.entre_golpes)
+        self.prom_graves += (graves - self.prom_graves) * _suavizar(dt or 0.02, PROMEDIO_GRAVES_S)
+        self.graves_antes = graves
         if golpe:
             self.ultimo_golpe = ahora
-
-        if self.estilo == "ritmo":
-            if golpe:
+            self.latido = 1.0
+            if self.estilo == "ritmo":
                 self.tono = (self.tono + PASO_TONO_GOLPE) % 360
-            self.brillo = 0.25 + 0.75 * energia
-            return round(self.tono), 1000, round(self.brillo * 1000), 0
+        return golpe
+
+    def color(self, ahora: float) -> tuple[int, int, int, int]:
+        dt = 0.1 if self.antes_color is None else ahora - self.antes_color
+        self.antes_color = ahora
+        if self.silencio_desde is not None and ahora - self.silencio_desde > 1.5:  # sin música: tenue, sin apagar
+            self.brillo = max(0.08, self.brillo * math.exp(-dt / 0.6))
+            return round(self.tono) % 360, 1000, round(self.brillo * 1000), 1
+        if self.estilo == "ritmo":
+            self.brillo = 0.15 + 0.85 * max(self.latido, 0.55 * self.energia)
+            return round(self.tono) % 360, 1000, round(self.brillo * 1000), 0
         if self.estilo == "espectro":
             # 80 Hz → rojo … 5 kHz → violeta, en escala logarítmica.
-            posicion = (math.log10(max(80.0, min(5000.0, centro))) - math.log10(80)) / (math.log10(5000) - math.log10(80))
-            self.tono = self.tono * 0.6 + posicion * 280 * 0.4
-            self.brillo = self.brillo * 0.5 + (0.2 + 0.8 * energia) * 0.5
+            posicion = (math.log10(max(80.0, min(5000.0, self.centro))) - math.log10(80)) / (math.log10(5000) - math.log10(80))
+            self.tono += (posicion * 280 - self.tono) * _suavizar(dt, 0.2)
+            objetivo = 0.2 + 0.8 * max(self.energia, 0.8 * self.latido)
+            self.brillo += (objetivo - self.brillo) * _suavizar(dt, 0.1)
             return round(self.tono) % 360, 1000, round(self.brillo * 1000), 1
         if self.estilo == "pulso":
-            self.brillo = 1.0 if golpe else max(0.15, self.brillo * 0.82)
+            self.brillo = 0.12 + 0.88 * self.latido
             return self.tono_fijo, 1000, round(self.brillo * 1000), 0
         # suave
-        self.tono = (self.tono + 0.8 + 3 * energia) % 360
-        self.brillo = self.brillo * 0.8 + (0.35 + 0.65 * energia) * 0.2
-        return round(self.tono), 900, round(self.brillo * 1000), 1
+        self.tono = (self.tono + dt * (8 + 30 * self.energia)) % 360
+        self.brillo += ((0.35 + 0.65 * self.energia) - self.brillo) * _suavizar(dt, 0.45)
+        return round(self.tono) % 360, 900, round(self.brillo * 1000), 1
+
+    def procesar(self, muestras: np.ndarray, ahora: float) -> tuple[int, int, int, int]:
+        self.escuchar(muestras, ahora)
+        return self.color(ahora)
 
 
 def valor_control(h: int, s: int, v: int, transicion: int) -> str:
@@ -171,7 +219,7 @@ class SincroMusica:
             self.sensibilidad = int(sensibilidad) if sensibilidad else self.sensibilidad
             self._color = color or self._color
             self._cambio = True
-            return f"Ahora la música usa el estilo {NOMBRES_ESTILO[self.estilo].lower()}."
+            return f"Ahora la música usa el estilo {NOMBRES_ESTILO[self.estilo].lower()} (sensibilidad {self.sensibilidad})."
         self.detener(restaurar=False)
         self.focos = list(focos)
         self.estilo = estilo if estilo in ESTILOS else self.estilo
@@ -275,7 +323,7 @@ class SincroMusica:
         analizador = Analizador(frecuencia, self.estilo, self.sensibilidad, self._color)
         necesarias = int(frecuencia * VENTANA_S)
         acumulado = np.zeros(0, dtype=np.float32)
-        proximo = 0.0
+        proximo = ultimo_envio = 0.0
         vaciar = time.monotonic() + 5
         ultimo = None
         for bloque in bloques:
@@ -295,16 +343,21 @@ class SincroMusica:
             muestras = np.frombuffer(bloque, dtype=np.int16).astype(np.float32) / 32768
             if canales > 1:
                 muestras = muestras[: len(muestras) // canales * canales].reshape(-1, canales).mean(axis=1)
-            acumulado = np.concatenate((acumulado, muestras))[-necesarias * 2:]
+            acumulado = np.concatenate((acumulado, muestras))[-necesarias:]
             ahora = time.monotonic()
-            if len(acumulado) < necesarias or ahora < proximo:
+            if len(acumulado) < necesarias:
+                continue
+            # Se escucha cada bloque (20 ms); se manda ~10 veces por segundo, o enseguida si hubo un golpe.
+            golpe = analizador.escuchar(acumulado, ahora)
+            if ahora < proximo and not (golpe and ahora - ultimo_envio >= MIN_ENTRE_ENVIOS_S):
                 continue
             proximo = ahora + 1 / ENVIOS_POR_SEGUNDO
+            ultimo_envio = ahora
             if ahora > vaciar:  # lo que el foco haya mandado y nadie leyó (con nowait no se lee nada)
                 vaciar = ahora + 5
                 for dispositivo in dispositivos.values():
                     _vaciar(dispositivo)
-            h, s, v, transicion = analizador.procesar(acumulado[-necesarias:], ahora)
+            h, s, v, transicion = analizador.color(ahora)
             self.ultimo = (h, s, v)
             valor = valor_control(h, s, v, transicion)
             if valor == ultimo:

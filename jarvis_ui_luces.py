@@ -518,7 +518,7 @@ class VistaLuces:
         menu.add_separator()
         for nombre, valor in SENSIBILIDADES:
             menu.add_radiobutton(label=f"Sensibilidad {nombre}", value=valor, variable=self._variable_sensibilidad(),
-                                 command=lambda v=valor: setattr(self, "sensibilidad", v))
+                                 command=lambda v=valor: self._elegir_sensibilidad(v))
         menu_boton.configure(menu=menu)
         menu_boton.pack(side="left", padx=(8, 0))
         self._animando = activa
@@ -676,6 +676,12 @@ class VistaLuces:
             self._alternar_musica(reiniciar=True)
         else:
             self._pintar_tarjetas()
+
+    def _elegir_sensibilidad(self, valor: int) -> None:
+        """Como el estilo: con la música andando se aplica ya (2026-12-17: antes recién al volver a sincronizar)."""
+        self.sensibilidad = valor
+        if (self.datos.get("musica") or {}).get("activa"):
+            self._alternar_musica(reiniciar=True)
 
     def _alternar_musica(self, reiniciar: bool = False) -> None:
         if (self.datos.get("musica") or {}).get("activa") and not reiniciar:
