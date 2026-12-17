@@ -117,7 +117,8 @@ class JarvisUIMixin(OrbeMixin):
             pages.grid_rowconfigure(0, weight=1)
             pages.grid_columnconfigure(0, weight=1)
             self._pages: dict[str, tk.Frame] = {}
-            for nombre in ("inicio", "chat", "rutinas", "juegos", "luces", "enchufes", "tele", "camaras", "sonido", "claude",
+            for nombre in ("inicio", "chat", "rutinas", "juegos", "habitacion", "luces", "enchufes", "tele", "camaras", "sonido",
+                           "claude",
                            *VISTAS,
                            "ajustes"):
                 pagina = tk.Frame(pages, bg=BG)
@@ -128,6 +129,7 @@ class JarvisUIMixin(OrbeMixin):
             self._build_home_page(self._pages["inicio"])
             self._build_games_page(self._pages["juegos"])
             self._build_tv_page(self._pages["tele"])
+            self._build_room_page(self._pages["habitacion"])  # AURA 3D (jarvis_app_habitacion)
             self._build_lights_page(self._pages["luces"])
             self._build_plugs_page(self._pages["enchufes"])
             self._build_claude_page(self._pages["claude"])
@@ -737,7 +739,7 @@ class JarvisUIMixin(OrbeMixin):
             return f"Listo: reajusté a Jarvis al monitor donde está (escala {round(dpi / 96 * 100)} %)."
 
         _PAGE_TITLES = {"inicio": "INICIO", "chat": "CHAT", "rutinas": "RUTINAS Y AUTOMATIZACIONES",
-                        "juegos": "JUEGOS", "luces": "LUCES", "enchufes": "ENCHUFES", "tele": "TELEVISOR",
+                        "juegos": "JUEGOS", "habitacion": "HABITACIÓN", "luces": "LUCES", "enchufes": "ENCHUFES", "tele": "TELEVISOR",
                         "camaras": "CÁMARAS", "sonido": "SONIDO",
                         "claude": "CLAUDE CODE", "ajustes": "AJUSTES",
                         **TITULOS_VISTAS}
@@ -879,6 +881,9 @@ class JarvisUIMixin(OrbeMixin):
             if nombre == "juegos" and getattr(self, "_games", None) is None:
                 self._load_games_page()
             self._rehacer_pagina(nombre)  # si cambió la escala mientras no se veía (2026-12-03)
+            al_cambiar_habitacion = getattr(self, "_habitacion_al_cambiar_pagina", None)
+            if callable(al_cambiar_habitacion):
+                al_cambiar_habitacion(anterior, nombre)  # la vista 3D se abre al entrar y se libera al rato de salir
             al_cambiar = getattr(self, "_camaras_al_cambiar_pagina", None)
             if callable(al_cambiar):
                 al_cambiar(anterior, nombre)  # el video de las cámaras corre solo con la sección a la vista

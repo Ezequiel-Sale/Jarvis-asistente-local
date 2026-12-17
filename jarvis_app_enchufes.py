@@ -119,6 +119,11 @@ class EnchufesMixin:
             if not self.__dict__.get("_enchufes_leyendo"):
                 self._enchufes_cargar()
             return
+        if evento[0] == "enchufes_datos":
+            self._enchufes_ultimos = evento[1]  # también los pinta la habitación en 3D
+            pintar_habitacion = getattr(self, "_habitacion_pintar_estado", None)
+            if callable(pintar_habitacion):
+                pintar_habitacion()
         if vista is None:
             return
         if evento[0] == "enchufes_datos":

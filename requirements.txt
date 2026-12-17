@@ -23,6 +23,7 @@ winrt-Windows.Media.Control==4!10.0.28000.2957
 winrt-Windows.Storage.Streams==4!10.0.28000.2957
 uiautomation==2.0.29
 pythonnet==3.2.1
+pywebview==6.2.1  # AURA 3D: solo sus DLL de WebView2 (jarvis_ui_habitacion)
 androidtvremote2==0.3.3
 zeroconf==0.154.0
 # Gestos con la mano (cámara): MediaPipe trae OpenCV, matplotlib y sounddevice (2026-11-16).

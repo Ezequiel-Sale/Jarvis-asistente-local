@@ -3,7 +3,7 @@
 AURA está siempre a la vista, como Jarvis (2026-12-15, pedido del usuario): una insignia (``Insignia``: bombita
 con el color de las luces, «AURA» y cuántas hay prendidas) a la izquierda del título de cada sección y, en Inicio,
 al lado del orbe de J.A.R.V.I.S.; ya no está en la barra lateral ni en la barra de abajo de Inicio (TELE y CÁMARAS
-tampoco: están adentro). SONIDO es el audio de la PC: sigue siendo una sección propia (pedido del usuario). Tocarla abre AURA en la última pestaña que se vio. Arriba de la sección, pestañas: LUCES (``jarvis_ui_luces``), ENCHUFES (``jarvis_ui_enchufes``, 2026-12-16), TELE (``jarvis_ui_tele``) y CÁMARAS (``jarvis_ui_camaras``). Cada pestaña sigue siendo su propia página (``_pages``): así la navegación por voz
+tampoco: están adentro). SONIDO es el audio de la PC: sigue siendo una sección propia (pedido del usuario). Tocarla abre AURA en la última pestaña que se vio. Arriba de la sección, pestañas: HABITACIÓN (la habitación en 3D, ``jarvis_ui_habitacion``, 2026-12-16), LUCES (``jarvis_ui_luces``), ENCHUFES (``jarvis_ui_enchufes``, 2026-12-16), TELE (``jarvis_ui_tele``) y CÁMARAS (``jarvis_ui_camaras``). Cada pestaña sigue siendo su propia página (``_pages``): así la navegación por voz
 («ve a las cámaras»), el rearmado por DPI y los eventos de cada una no cambian. El botón de AURA abre la última
 pestaña que se vio.
 """
@@ -15,7 +15,7 @@ import tkinter as tk
 import jarvis_theme as t
 import jarvis_ui_kit as kit
 
-PESTANAS = (("luces", "LUCES"), ("enchufes", "ENCHUFES"), ("tele", "TELE"), ("camaras", "CÁMARAS"))
+PESTANAS = (("habitacion", "HABITACIÓN"), ("luces", "LUCES"), ("enchufes", "ENCHUFES"), ("tele", "TELE"), ("camaras", "CÁMARAS"))
 PAGINAS = frozenset(clave for clave, _ in PESTANAS)
 
 

@@ -1,0 +1,149 @@
+"""AURA 3D (2026-12-16): la habitación en three.js (aura3d/). Sin navegador: revisa que habitacion.json y la
+escena estén de acuerdo y que three.js esté guardado dentro de Jarvis (sin internet)."""
+
+import json
+import re
+import unittest
+from pathlib import Path
+
+CARPETA = Path(__file__).resolve().parent.parent / "aura3d"
+
+
+class HabitacionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.config = json.loads((CARPETA / "habitacion.json").read_text(encoding="utf-8"))
+        cls.escena = (CARPETA / "escena.js").read_text(encoding="utf-8")
+
+    def test_medidas_de_la_habitacion(self):
+        hab = self.config["habitacion"]
+        self.assertEqual((hab["ancho"], hab["fondo"]), (4.0, 3.0))  # 4 m de oeste a este, 3 m de norte a sur
+        self.assertGreater(hab["alto"], 2)
+
+    def test_cada_tipo_tiene_con_que_armarse(self):
+        muebles = set(re.findall(r"^  (\w+)\(g\) \{", self.escena, re.M))
+        aparatos = set(re.findall(r"^  (\w+)\(a\) \{", self.escena, re.M))
+        for m in self.config["muebles"]:
+            self.assertIn(m["tipo"], muebles)
+        for a in self.config["aparatos"]:
+            self.assertIn(a["tipo"], aparatos)
+
+    def test_aparatos_unicos_con_vista_y_fuente(self):
+        ids = [a["id"] for a in self.config["aparatos"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        for a in self.config["aparatos"]:
+            self.assertIn(a["vista"], {"luces", "enchufes", "tele", "camaras"})
+            self.assertIn(a["fuente"], {"luz", "enchufe", "tele", "camara"})
+        # Pedido del usuario: tele, foco, enchufe y las dos cámaras se pueden tocar.
+        self.assertEqual({a["tipo"] for a in self.config["aparatos"]}, {"foco", "enchufe", "tele", "camara"})
+        self.assertEqual(sum(a["tipo"] == "camara" for a in self.config["aparatos"]), 2)
+
+    def test_todo_adentro_de_la_casa_menos_las_camaras(self):
+        hab = self.config["habitacion"]
+        for cosa in self.config["muebles"] + [a for a in self.config["aparatos"] if a["tipo"] != "camara"]:
+            self.assertTrue(0 <= cosa["x"] <= hab["ancho"] and 0 <= cosa["z"] <= hab["fondo"], cosa)
+        for camara in (a for a in self.config["aparatos"] if a["tipo"] == "camara"):
+            self.assertLess(camara["z"], 0)  # afuera, del lado norte
+
+    def test_vistas_rapidas(self):
+        self.assertEqual(set(self.config["vistas"]), {"general", "cama", "arriba"})
+        for v in self.config["vistas"].values():
+            self.assertEqual((len(v["posicion"]), len(v["mira"])), (3, 3))
+
+    def test_three_guardado_en_jarvis(self):
+        html = (CARPETA / "index.html").read_text(encoding="utf-8")
+        self.assertNotRegex(html + self.escena, r"https?://")  # nada de internet
+        for archivo in ("three.module.min.js", "three.core.min.js", "OrbitControls.js", "RoundedBoxGeometry.js",
+                        "RoomEnvironment.js", "LICENSE-three.txt"):
+            self.assertTrue((CARPETA / "vendor" / archivo).is_file(), archivo)
+
+
+class ServidorTests(unittest.TestCase):
+    """``jarvis_aura3d.Servidor``: sirve la página y recibe los toques (127.0.0.1, sin red de afuera)."""
+
+    def setUp(self):
+        import jarvis_aura3d
+
+        self.toques = []
+        self.servidor = jarvis_aura3d.Servidor(lambda vista, clave: self.toques.append((vista, clave)))
+        self.addCleanup(self.servidor.cerrar)
+
+    def pedir(self, metodo, ruta, cuerpo=None, clave=None):
+        import http.client
+
+        conexion = http.client.HTTPConnection("127.0.0.1", self.servidor.puerto, timeout=5)
+        self.addCleanup(conexion.close)
+        cabeceras = {"Content-Type": "application/json"}
+        if clave:
+            cabeceras["X-Aura-Clave"] = clave
+        conexion.request(metodo, ruta, body=json.dumps(cuerpo) if cuerpo is not None else None, headers=cabeceras)
+        respuesta = conexion.getresponse()
+        return respuesta.status, respuesta.read()
+
+    def test_sirve_la_pagina_y_nada_de_afuera(self):
+        estado, cuerpo = self.pedir("GET", "/index.html?clave=x")
+        self.assertEqual(estado, 200)
+        self.assertIn(b"escena.js", cuerpo)
+        self.assertEqual(self.pedir("GET", "/habitacion.json")[0], 200)
+        self.assertEqual(self.pedir("GET", "/../jarvis_app.py")[0], 404)
+        self.assertEqual(self.pedir("GET", "/vendor/LICENSE-three.txt")[0], 200)
+
+    def test_toques_solo_con_la_clave_y_vistas_conocidas(self):
+        self.assertEqual(self.pedir("POST", "/abrir", {"vista": "tele"})[0], 403)
+        self.assertEqual(self.pedir("POST", "/abrir", {"vista": "tele"}, clave="otra")[0], 403)
+        self.assertEqual(self.pedir("POST", "/abrir", {"vista": "borrar"}, clave=self.servidor.clave)[0], 400)
+        self.assertEqual(self.pedir("POST", "/abrir", {"vista": "camaras", "clave": "frente"}, clave=self.servidor.clave)[0], 204)
+        self.assertEqual(self.toques, [("camaras", "frente")])
+        self.assertIn(self.servidor.clave, self.servidor.url)
+
+
+class EstadoTests(unittest.TestCase):
+    def test_estado_para_la_escena(self):
+        from types import SimpleNamespace
+
+        import jarvis_aura3d
+
+        luces = {"focos": [{"id": "a", "estado": {"encendida": True, "modo": "color", "color": "#ff0000", "brillo": 40}, "error": None},
+                           {"id": "b", "estado": None, "error": "no responde"}]}
+        enchufes = {"enchufes": [{"id": "p", "estado": {"encendido": True, "potencia": 9.2}, "error": None}]}
+        tele = SimpleNamespace(vinculada=True, conectada=True, encendida=True, app="com.google.android.youtube.tv")
+        frigate = {"cameras": {"frente": {"camera_fps": 12.0}, "salon": {"camera_fps": 0.0}}}
+        datos = jarvis_aura3d.estado_para_pagina(luces, enchufes, tele, frigate)
+        self.assertEqual(datos["luces"][0], {"id": "a", "encendida": True, "brillo": 40, "color": "#ff0000"})
+        self.assertFalse(datos["luces"][1]["encendida"])
+        self.assertEqual(datos["enchufes"], [{"id": "p", "encendido": True, "potencia": 9.2}])
+        self.assertTrue(datos["tele"]["encendida"])
+        self.assertEqual(datos["camaras"], {"frente": {"vivo": True}, "salon": {"vivo": False}})
+        apagada = SimpleNamespace(vinculada=True, conectada=True, encendida=False, app="")
+        self.assertFalse(jarvis_aura3d.estado_para_pagina(None, None, apagada)["tele"]["encendida"])
+        self.assertNotIn("tele", jarvis_aura3d.estado_para_pagina(None, None, SimpleNamespace(vinculada=False)))
+
+    def test_javascript_sin_cortes(self):
+        import jarvis_aura3d
+
+        script = jarvis_aura3d.a_javascript({"tele": {"app": "</script><b>"}})
+        self.assertNotIn("</script>", script)
+        self.assertTrue(script.startswith("window.aura ? (window.aura.estado("))
+
+
+class AbrirTests(unittest.TestCase):
+    def test_tocar_abre_la_vista_y_amplia_la_camara(self):
+        from unittest.mock import Mock, patch
+
+        from jarvis_app_habitacion import HabitacionMixin
+
+        host = HabitacionMixin()
+        host._show_page = Mock()
+        host._vista_camaras = Mock()
+        frente = {"nombre": "GEOTEK 77", "ip": "x"}
+        host._camaras = Mock(return_value=Mock(camaras=[{"nombre": "GEOTEK 91", "ip": "y"}, frente]))
+        with patch("jarvis_frigate.nombre_frigate", side_effect=lambda c: "frente" if "77" in c["nombre"] else "salon"):
+            host._on_aura3d_abrir("camaras", "frente")
+        host._show_page.assert_called_once_with("camaras")
+        host._vista_camaras.ampliar.assert_called_once_with(frente)
+        host._on_aura3d_abrir("tele", "")
+        host._show_page.assert_called_with("tele")
+
+
+if __name__ == "__main__":
+    unittest.main()

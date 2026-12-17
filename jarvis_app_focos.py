@@ -169,6 +169,10 @@ class FocosMixin:
             import jarvis_ui_aura
 
             jarvis_ui_aura.pintar_insignias(self, evento[1].get("focos") or [])
+            self._luces_ultimos = evento[1]  # también los pinta la habitación en 3D
+            pintar_habitacion = getattr(self, "_habitacion_pintar_estado", None)
+            if callable(pintar_habitacion):
+                pintar_habitacion()
         if vista is None:
             return
         if evento[0] == "luces_datos":

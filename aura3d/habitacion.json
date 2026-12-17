@@ -1,0 +1,23 @@
+{
+  "_nota": "AURA 3D (2026-12-16): la habitación del usuario. Metros; x de oeste a este, z de norte a sur, y hacia arriba. rot en grados (giro alrededor de y). Se puede mover un mueble o un aparato sin tocar el código.",
+  "habitacion": {"ancho": 4.0, "fondo": 3.0, "alto": 2.6},
+  "muebles": [
+    {"tipo": "cama", "x": 0.98, "z": 1.45, "rot": 0},
+    {"tipo": "alfombra", "x": 1.5, "z": 1.45, "rot": 0},
+    {"tipo": "mesa_de_luz", "x": 0.28, "z": 2.45, "rot": 0},
+    {"tipo": "escritorio", "x": 3.6, "z": 1.5, "rot": 0},
+    {"tipo": "silla", "x": 2.95, "z": 1.5, "rot": 0}
+  ],
+  "aparatos": [
+    {"id": "foco", "tipo": "foco", "nombre": "Foco del techo", "lugar": "TECHO", "x": 2.0, "z": 1.5, "vista": "luces", "fuente": "luz", "clave": ""},
+    {"id": "enchufe", "tipo": "enchufe", "nombre": "Velador", "lugar": "MESA DE LUZ", "x": 0.42, "y": 0.5, "z": 2.56, "vista": "enchufes", "fuente": "enchufe", "clave": "", "carga": {"tipo": "velador", "x": 0.2, "z": 2.5}},
+    {"id": "tele", "tipo": "tele", "nombre": "Tele", "lugar": "PARED ESTE", "x": 3.97, "y": 1.85, "z": 1.5, "rot": 180, "vista": "tele", "fuente": "tele"},
+    {"id": "cam-frente", "tipo": "camara", "nombre": "Cámara del frente", "lugar": "AFUERA · NORTE", "x": 0.9, "y": 2.86, "z": -0.18, "rot": 0, "vista": "camaras", "fuente": "camara", "clave": "frente"},
+    {"id": "cam-salon", "tipo": "camara", "nombre": "Cámara del salón", "lugar": "AFUERA · NORTE", "x": 3.1, "y": 2.86, "z": -0.18, "rot": 0, "vista": "camaras", "fuente": "camara", "clave": "salon"}
+  ],
+  "vistas": {
+    "general": {"nombre": "General", "posicion": [-2.7, 5.3, 6.5], "mira": [2.0, 0.95, 1.2]},
+    "cama": {"nombre": "Desde la cama", "posicion": [0.4, 1.5, 1.45], "mira": [4.0, 0.95, 1.5]},
+    "arriba": {"nombre": "Arriba", "posicion": [2.0, 7.5, 1.55], "mira": [2.0, 0.0, 1.5]}
+  }
+}

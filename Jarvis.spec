@@ -1,5 +1,10 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
+from pathlib import Path
+
+import webview  # pywebview: solo sus DLL de WebView2 (AURA 3D)
+
+_WEBVIEW = Path(webview.__file__).resolve().parent / 'lib'
 
 
 a = Analysis(
@@ -24,7 +29,13 @@ a = Analysis(
     + collect_data_files('googleapiclient')
     # Extensión «Jarvis para Brave» (se carga desde _internal/brave_extension; config.js lo escribe Jarvis).
     + [('brave_extension/manifest.json', 'brave_extension'), ('brave_extension/background.js', 'brave_extension'),
-       ('brave_extension/saltar.js', 'brave_extension')],
+       ('brave_extension/saltar.js', 'brave_extension')]
+    # AURA 3D (jarvis_aura3d): la página three.js de la habitación (three.js local, MIT) y los DLL de WebView2
+    # que trae pywebview (solo esos: el resto de pywebview no se usa).
+    + [(str(f), 'aura3d') for f in Path('aura3d').glob('*') if f.suffix in ('.html', '.js', '.json')]
+    + [(str(f), 'aura3d/vendor') for f in Path('aura3d/vendor').glob('*')]
+    + [(str(_WEBVIEW / 'Microsoft.Web.WebView2.Core.dll'), 'webview2'),
+       (str(_WEBVIEW / 'runtimes' / 'win-x64' / 'native' / 'WebView2Loader.dll'), 'webview2')],
     hiddenimports=['mss.windows', 'av', 'dxcam', 'pyaudiowpatch', 'pystray._win32', 'pystray._util.win32',
                    'winrt.windows.media.control', 'winrt.windows.storage.streams', 'winrt.windows.foundation',
                    # Interfaces COM de UI Automation ya generadas (clic en pantalla).

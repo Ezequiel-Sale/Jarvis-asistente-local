@@ -87,6 +87,7 @@ from jarvis_app_ajustes import AjustesMixin
 from jarvis_app_juego import JuegoMixin
 from jarvis_app_tv import TvMixin
 from jarvis_app_enchufes import EnchufesMixin
+from jarvis_app_habitacion import HabitacionMixin
 from jarvis_app_focos import FocosMixin
 from jarvis_app_herramientas import HerramientasMixin
 from jarvis_app_gestos import GestosMixin
@@ -122,6 +123,7 @@ class JarvisApp(
     TvMixin,
     FocosMixin,
     EnchufesMixin,
+    HabitacionMixin,
     HerramientasMixin,
     GestosMixin,
     VistasMixin,
@@ -1058,6 +1060,8 @@ class JarvisApp(
                         self._on_luces_evento(event)
                     elif event[0] in ("enchufes_refrescar", "enchufes_datos", "enchufes_info", "enchufes_error"):
                         self._on_enchufes_evento(event)
+                    elif event[0] == "aura3d_abrir":
+                        self._on_aura3d_abrir(event[1], event[2])
                     elif event[0] == "supresion_trabada":
                         self._on_supresion_trabada()
                     elif event[0] == "supresion_confirmada":

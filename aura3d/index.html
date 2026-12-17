@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AURA · Habitación</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #07111C; color: #E8F0FA; font-family: 'Segoe UI', system-ui, sans-serif; overflow: hidden; }
+  #escena { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  #vistas { position: absolute; top: 14px; right: 14px; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  #vistas button, #demo button { background: #0D1B2AE6; border: 1px solid #24445A; color: #A9CBFF; border-radius: 10px;
+    font: 600 12px 'Segoe UI', system-ui, sans-serif; padding: 8px 12px; min-height: 36px; cursor: pointer; }
+  #vistas button:hover, #demo button:hover { border-color: #42E8D8; color: #8EFFF2; }
+  button:focus-visible { outline: 2px solid #42E8D8; outline-offset: 2px; }
+  #ayuda { position: absolute; left: 16px; bottom: 12px; font-size: 12px; color: #8293A8; pointer-events: none; }
+  #globo { position: absolute; transform: translate(-50%, -100%); background: #0D1B2AF2; border: 1px solid #42E8D8;
+    border-radius: 12px; padding: 10px 14px; pointer-events: none; display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
+  #globo[hidden] { display: none; }
+  #globo .lugar { font: 700 10px Consolas, monospace; color: #A98BFF; letter-spacing: 1px; }
+  #globo .nombre { font-weight: 700; font-size: 15px; }
+  #globo .estado { font-size: 12px; color: #42E8D8; }
+  #globo .accion { font-size: 11px; color: #8293A8; }
+  #cargando { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #8293A8; font-size: 14px; }
+  body.lista #cargando { display: none; }
+  #demo { position: absolute; left: 14px; top: 14px; display: none; flex-direction: column; gap: 6px; }
+  #aviso { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); background: #0D1B2AF2; border: 1px solid #24445A;
+    border-radius: 10px; padding: 8px 14px; font-size: 13px; display: none; }
+</style>
+<script type="importmap">{"imports": {"three": "./vendor/three.module.min.js"}}</script>
+</head>
+<body>
+<div id="cargando" role="status">Cargando tu habitación…</div>
+<canvas id="escena" aria-label="Tu habitación en 3D: la cama, la mesa de luz con el enchufe, el escritorio con dos monitores y la tele, el foco del techo y las dos cámaras de afuera"></canvas>
+<div id="vistas" role="group" aria-label="Vistas rápidas">
+  <button data-vista="general">General</button>
+  <button data-vista="cama">Desde la cama</button>
+  <button data-vista="arriba">Arriba</button>
+</div>
+<div id="globo" hidden><span class="lugar"></span><span class="nombre"></span><span class="estado"></span><span class="accion"></span></div>
+<div id="ayuda">Arrastrá para girar · rueda para acercar · tocá un aparato para abrirlo</div>
+<div id="demo" aria-label="Datos de prueba">
+  <button data-prueba="foco">Foco</button>
+  <button data-prueba="enchufe">Enchufe</button>
+  <button data-prueba="tele">Tele</button>
+  <button data-prueba="camara">Cámara del salón</button>
+</div>
+<div id="aviso" role="status"></div>
+<script type="module" src="./escena.js"></script>
+<script type="module">
+  document.getElementById('vistas').addEventListener('click', (e) => { const v = e.target.dataset.vista; if (v) window.aura.irA(v); });
+  // ?demo: datos de prueba para ver los estados sin Jarvis (fase 2).
+  if (location.search.includes('demo')) {
+    const datos = { luces: [{ id: 'f', encendida: true, color: '#ffd9a6', brillo: 70 }], enchufes: [{ id: 'e', encendido: true, potencia: 9.2 }],
+                    tele: { encendida: true, app: 'YouTube' }, camaras: { frente: { vivo: true }, salon: { vivo: true } } };
+    const panel = document.getElementById('demo'), aviso = document.getElementById('aviso');
+    panel.style.display = 'flex';
+    panel.addEventListener('click', (e) => {
+      const p = e.target.dataset.prueba;
+      if (p === 'foco') datos.luces[0].encendida = !datos.luces[0].encendida;
+      if (p === 'enchufe') { const x = datos.enchufes[0]; x.encendido = !x.encendido; x.potencia = x.encendido ? 9.2 : 0; }
+      if (p === 'tele') datos.tele.encendida = !datos.tele.encendida;
+      if (p === 'camara') datos.camaras.salon.vivo = !datos.camaras.salon.vivo;
+      window.aura.estado(datos);
+    });
+    addEventListener('aura-lista', () => {
+      window.aura.estado(datos);
+      window.aura.alAbrir = (ap) => { aviso.textContent = `Jarvis abriría: ${ap.vista} (${ap.nombre})`; aviso.style.display = 'block';
+        clearTimeout(window.__aviso); window.__aviso = setTimeout(() => { aviso.style.display = 'none'; }, 2500); };
+    });
+  }
+</script>
+</body>
+</html>

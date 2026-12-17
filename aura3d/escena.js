@@ -1,0 +1,400 @@
+// AURA 3D (2026-12-16, pedido del usuario): la habitación del usuario en three.js, la primera pestaña de AURA.
+//
+// Se arma con habitacion.json (muebles y aparatos con su posición). Se gira con el mouse o el dedo, tiene vistas
+// rápidas y las paredes que quedan entre la cámara y el cuarto se ocultan solas. Los aparatos (foco, enchufe con su
+// velador, tele y cámaras) se resaltan al pasar el mouse, muestran su estado y, al tocarlos, se avisa a Jarvis
+// (POST ./abrir {id, vista, clave} con la clave de la sesión); Jarvis abre su vista. El estado llega con window.aura.estado({...}).
+// Solo dibuja cuando algo cambia: quieta no gasta placa de video.
+
+import * as THREE from 'three';
+import { OrbitControls } from './vendor/OrbitControls.js';
+import { RoundedBoxGeometry } from './vendor/RoundedBoxGeometry.js';
+import { RoomEnvironment } from './vendor/RoomEnvironment.js';
+
+const CIAN = new THREE.Color('#42E8D8');
+const lienzo = document.getElementById('escena');
+const globo = document.getElementById('globo');
+const MOVIMIENTO_REDUCIDO = matchMedia('(prefers-reduced-motion: reduce)');
+
+// --- Motor ---------------------------------------------------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false; // la escena es quieta: las sombras se recalculan solo cuando cambia algo
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#07111C');
+scene.fog = new THREE.Fog('#07111C', 10, 24);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.28;
+const camara = new THREE.PerspectiveCamera(38, 1, 0.05, 60);
+const controles = new OrbitControls(camara, lienzo);
+controles.enableDamping = false;
+controles.maxPolarAngle = 1.4;
+controles.minDistance = 1.2;
+controles.maxDistance = 14;
+controles.enablePan = false;
+
+let pendiente = false;
+function cuadro() {
+  pendiente = false;
+  paredesSegunCamara();
+  renderer.render(scene, camara);
+  moverGlobo();
+  if (HAB && !window.aura.lista) { window.aura.lista = true; document.body.classList.add('lista'); }
+}
+function dibujar() {
+  if (pendiente) return;
+  // Oculta (Jarvis la prepara antes de mostrarla) no hay cuadros de animación: se dibuja directo, una vez.
+  if (document.hidden) { if (!window.aura.lista) cuadro(); return; }
+  pendiente = true;
+  requestAnimationFrame(cuadro);
+}
+function sombrasYDibujar() { renderer.shadowMap.needsUpdate = true; dibujar(); }
+controles.addEventListener('change', dibujar);
+document.addEventListener('visibilitychange', dibujar);
+// Si la placa de video suelta el 3D (pestaña oculta, otro programa pesado), three.js lo rearma: se vuelve a dibujar.
+lienzo.addEventListener('webglcontextlost', (e) => e.preventDefault());
+lienzo.addEventListener('webglcontextrestored', () => sombrasYDibujar());
+new ResizeObserver(() => {
+  const w = lienzo.clientWidth, h = lienzo.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false); camara.aspect = w / h; camara.updateProjectionMatrix(); dibujar();
+}).observe(lienzo);
+
+// --- Texturas hechas por código (sin archivos ni internet) ------------------------------------------------
+function textura(w, h, pintar, repetir) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; pintar(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  if (repetir) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repetir); }
+  return t;
+}
+function ruido(g, w, h, a) {
+  const d = g.getImageData(0, 0, w, h);
+  for (let i = 0; i < d.data.length; i += 4) { const n = (Math.random() - 0.5) * a; d.data[i] += n; d.data[i + 1] += n; d.data[i + 2] += n; }
+  g.putImageData(d, 0, 0);
+}
+const PISO = textura(1024, 1024, (g, w, h) => {
+  const tablas = 8, alto = h / tablas;
+  for (let f = 0; f < tablas; f++) {
+    let x = -Math.random() * 300;
+    while (x < w) {
+      const largo = 260 + Math.random() * 300, t = 0.85 + Math.random() * 0.3;
+      g.fillStyle = `rgb(${Math.round(150 * t)},${Math.round(108 * t)},${Math.round(72 * t)})`; g.fillRect(x, f * alto, largo, alto);
+      for (let k = 0; k < 14; k++) {
+        g.strokeStyle = `rgba(70,45,25,${0.08 + Math.random() * 0.12})`; g.lineWidth = 1 + Math.random() * 2; g.beginPath();
+        const y = f * alto + Math.random() * alto; g.moveTo(x, y);
+        g.bezierCurveTo(x + largo * 0.3, y + (Math.random() - 0.5) * 18, x + largo * 0.7, y + (Math.random() - 0.5) * 18, x + largo, y); g.stroke();
+      }
+      g.fillStyle = 'rgba(40,25,15,0.55)'; g.fillRect(x, f * alto, 2, alto); x += largo;
+    }
+    g.fillStyle = 'rgba(40,25,15,0.6)'; g.fillRect(0, f * alto, w, 2);
+  }
+  ruido(g, w, h, 14);
+}, [2.2, 2.2]);
+const PARED = textura(512, 512, (g, w, h) => { g.fillStyle = '#d8d3cb'; g.fillRect(0, 0, w, h); ruido(g, w, h, 10); }, [3, 2]);
+const tela = (color) => textura(256, 256, (g, w, h) => {
+  g.fillStyle = color; g.fillRect(0, 0, w, h);
+  for (let y = 0; y < h; y += 3) { g.fillStyle = 'rgba(255,255,255,0.035)'; g.fillRect(0, y, w, 1); }
+  ruido(g, w, h, 12);
+}, [4, 4]);
+const PANTALLA_JARVIS = textura(640, 380, (g, w, h) => {
+  g.fillStyle = '#07111C'; g.fillRect(0, 0, w, h); g.fillStyle = '#0D1B2A'; g.fillRect(0, 0, 120, h);
+  for (let i = 0; i < 7; i++) { g.fillStyle = i === 2 ? '#42E8D8' : '#24445A'; g.fillRect(18, 40 + i * 34, 80, 8); }
+  const gr = g.createRadialGradient(380, 190, 10, 380, 190, 120);
+  gr.addColorStop(0, 'rgba(66,232,216,0.9)'); gr.addColorStop(0.5, 'rgba(66,232,216,0.25)'); gr.addColorStop(1, 'rgba(66,232,216,0)');
+  g.fillStyle = gr; g.fillRect(240, 50, 280, 280); g.strokeStyle = '#42E8D8'; g.lineWidth = 3; g.beginPath(); g.arc(380, 190, 70, 0, 7); g.stroke();
+});
+const PANTALLA_CODIGO = textura(640, 380, (g, w, h) => {
+  g.fillStyle = '#0B1320'; g.fillRect(0, 0, w, h);
+  const colores = ['#A98BFF', '#42E8D8', '#E8F0FA', '#8293A8', '#FFC777'];
+  for (let y = 24; y < h - 10; y += 18) {
+    let x = 24 + (Math.random() * 4 | 0) * 22;
+    for (let k = 2 + (Math.random() * 5 | 0); k > 0; k--) { const l = 30 + Math.random() * 90; g.globalAlpha = 0.75; g.fillStyle = colores[(Math.random() * 5) | 0]; g.fillRect(x, y, l, 7); x += l + 10; }
+  }
+  g.globalAlpha = 1;
+});
+const PANTALLA_TELE = textura(800, 460, (g, w, h) => {
+  const cielo = g.createLinearGradient(0, 0, 0, h); cielo.addColorStop(0, '#1d3d78'); cielo.addColorStop(0.55, '#e88a5a'); cielo.addColorStop(1, '#2a1c2e');
+  g.fillStyle = cielo; g.fillRect(0, 0, w, h); g.fillStyle = '#ffd39a'; g.beginPath(); g.arc(560, 270, 40, 0, 7); g.fill();
+  g.fillStyle = '#2a2038'; g.beginPath(); g.moveTo(0, 330); g.lineTo(180, 230); g.lineTo(330, 310); g.lineTo(520, 200); g.lineTo(800, 320); g.lineTo(800, 460); g.lineTo(0, 460); g.fill();
+  g.fillStyle = '#17121f'; g.beginPath(); g.moveTo(0, 390); g.lineTo(260, 320); g.lineTo(470, 380); g.lineTo(800, 350); g.lineTo(800, 460); g.lineTo(0, 460); g.fill();
+});
+
+// --- Ayudas para armar ---------------------------------------------------------------------------------
+const mat = (o) => new THREE.MeshStandardMaterial(o);
+function caja(padre, w, h, d, m, x, y, z, r) {
+  const me = new THREE.Mesh(r ? new RoundedBoxGeometry(w, h, d, 4, r) : new THREE.BoxGeometry(w, h, d), m);
+  me.position.set(x, y, z); me.castShadow = me.receiveShadow = true; padre.add(me); return me;
+}
+function cilindro(padre, rt, rb, h, m, x, y, z, seg = 32) {
+  const me = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m);
+  me.position.set(x, y, z); me.castShadow = me.receiveShadow = true; padre.add(me); return me;
+}
+function grupo(x, y, z, rot) {
+  const g = new THREE.Group(); g.position.set(x, y || 0, z); g.rotation.y = -(rot || 0) * Math.PI / 180; scene.add(g); return g;
+}
+const METAL = mat({ color: '#1c1f24', roughness: 0.4, metalness: 0.6 });
+const BLANCO = mat({ color: '#f2f0ec', roughness: 0.6 });
+
+// --- Muebles (cada uno en su propio sistema: el frente mira a +x) -------------------------------------------
+const MUEBLES = {
+  cama(g) { // 2 plazas (1,40 × 1,90); la cabecera en -x
+    caja(g, 1.95, 0.28, 1.46, mat({ color: '#5b3d29', roughness: 0.55 }), 0.02, 0.16, 0, 0.02);
+    caja(g, 0.08, 1.05, 1.56, mat({ map: tela('#6d727c'), roughness: 0.95 }), -0.92, 0.6, 0, 0.035);
+    caja(g, 1.88, 0.24, 1.4, mat({ color: '#efece6', roughness: 0.9 }), 0.02, 0.42, 0, 0.06);
+    caja(g, 1.35, 0.1, 1.5, mat({ map: tela('#344566'), roughness: 0.92 }), 0.27, 0.57, 0, 0.05);
+    caja(g, 0.3, 0.03, 1.46, mat({ map: tela('#5b4a3e'), roughness: 0.97 }), 0.8, 0.622, 0, 0.012);
+    for (const z of [-0.37, 0.37]) caja(g, 0.38, 0.14, 0.62, mat({ map: tela('#ece8e1'), roughness: 0.95 }), -0.62, 0.62, z, 0.06);
+  },
+  alfombra(g) { caja(g, 2.2, 0.012, 1.6, mat({ map: tela('#7d7f86'), roughness: 1 }), 0, 0.006, 0, 0.005); },
+  mesa_de_luz(g) {
+    caja(g, 0.45, 0.5, 0.4, mat({ color: '#9a7652', roughness: 0.5 }), 0, 0.25, 0, 0.015);
+    caja(g, 0.38, 0.005, 0.005, mat({ color: '#3b2a1c' }), 0, 0.33, 0.205);
+    cilindro(g, 0.012, 0.012, 0.004, mat({ color: '#c9b79c', metalness: 0.8, roughness: 0.3 }), 0, 0.4, 0.202);
+  },
+  escritorio(g) { // la persona se sienta del lado -x
+    caja(g, 0.7, 0.035, 1.8, mat({ color: '#a07b56', roughness: 0.45 }), 0, 0.74, 0, 0.01);
+    for (const [x, z] of [[-0.3, -0.84], [-0.3, 0.84], [0.3, -0.84], [0.3, 0.84]]) caja(g, 0.04, 0.72, 0.04, METAL, x, 0.36, z);
+    const monitor = (z, tex, giro) => {
+      const m = new THREE.Group();
+      const marco = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.38, 0.63, 3, 0.008), mat({ color: '#111317', roughness: 0.35 }));
+      marco.castShadow = true; m.add(marco);
+      const pan = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.34), mat({ map: tex, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: 0.9, roughness: 0.2 }));
+      pan.rotation.y = -Math.PI / 2; pan.position.x = -0.0155; m.add(pan);
+      m.position.set(0.12, 1.04, z); m.rotation.y = giro; g.add(m);
+      caja(g, 0.04, 0.26, 0.05, METAL, 0.16, 0.87, z); caja(g, 0.2, 0.012, 0.22, METAL, 0.14, 0.763, z);
+    };
+    monitor(-0.35, PANTALLA_CODIGO, -0.12); monitor(0.34, PANTALLA_JARVIS, 0.12);
+    caja(g, 0.16, 0.02, 0.44, mat({ color: '#1a1d22', roughness: 0.6 }), -0.18, 0.768, 0, 0.006);
+    caja(g, 0.1, 0.025, 0.06, mat({ color: '#1a1d22', roughness: 0.5 }), -0.15, 0.77, 0.42, 0.012);
+  },
+  silla(g) {
+    const negro = mat({ color: '#25272c', roughness: 0.8 });
+    caja(g, 0.5, 0.08, 0.5, negro, 0, 0.48, 0, 0.03); caja(g, 0.07, 0.62, 0.48, negro, -0.25, 0.86, 0, 0.035);
+    cilindro(g, 0.025, 0.025, 0.36, METAL, 0, 0.26, 0);
+    for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2; caja(g, 0.3, 0.025, 0.04, METAL, Math.cos(a) * 0.15, 0.06, Math.sin(a) * 0.15).rotation.y = -a; }
+  },
+};
+
+// --- Aparatos: cada uno guarda cómo mostrar su estado --------------------------------------------------------
+const APARATOS = {};
+function marcar(objeto, id) { objeto.traverse(h => { h.userData.id = id; }); return objeto; }
+
+const ARMAR = {
+  foco(a) {
+    const g = grupo(a.x, 0, a.z);
+    const alto = HAB.alto;
+    cilindro(g, 0.004, 0.004, alto - 2.28, mat({ color: '#111' }), 0, (alto + 2.28) / 2, 0, 8);
+    cilindro(g, 0.025, 0.03, 0.06, BLANCO, 0, 2.26, 0);
+    const bulbo = new THREE.Mesh(new THREE.SphereGeometry(0.055, 32, 32), mat({ color: '#fff', emissive: '#ffe2b0', emissiveIntensity: 6 }));
+    bulbo.position.y = 2.18; g.add(bulbo);
+    const luz = new THREE.PointLight('#ffd9a6', 9, 0, 2); luz.position.y = 2.14; luz.castShadow = true;
+    luz.shadow.mapSize.set(2048, 2048); luz.shadow.bias = -0.0015; luz.shadow.normalBias = 0.02; luz.shadow.radius = 6; g.add(luz);
+    return { objeto: marcar(g, a.id), mostrar(e) {
+      const on = !!e.encendida, brillo = (e.brillo ?? 100) / 100;
+      const color = new THREE.Color(e.color || '#ffd9a6');
+      luz.intensity = on ? 2 + 9 * brillo : 0; luz.color.copy(color);
+      bulbo.material.emissive.copy(color); bulbo.material.emissiveIntensity = on ? 2 + 4 * brillo : 0.04;
+      cielo.intensity = on ? 0.35 : 0.06; scene.environmentIntensity = on ? 0.28 : 0.03;
+      return on ? `Prendida · ${Math.round(brillo * 100)} %` : 'Apagada';
+    } };
+  },
+  enchufe(a) {
+    const g = grupo(a.x, a.y, a.z);
+    caja(g, 0.08, 0.08, 0.045, BLANCO, 0, 0.04, 0, 0.012);
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.004, 12, 12), mat({ color: '#42E8D8', emissive: '#42E8D8', emissiveIntensity: 6 }));
+    led.position.set(0.023, 0.06, 0.023); g.add(led);
+    const c = a.carga || { x: a.x - 0.2, z: a.z };
+    const v = grupo(c.x, a.y, c.z);
+    cilindro(v, 0.055, 0.065, 0.2, mat({ color: '#e4dccd', roughness: 0.35 }), 0, 0.1, 0);
+    const pantalla = cilindro(v, 0.09, 0.13, 0.17, mat({ color: '#f3e6cc', emissive: '#ffcf8a', emissiveIntensity: 1.6, roughness: 0.9, side: THREE.DoubleSide, transparent: true, opacity: 0.96 }), 0, 0.28, 0, 48);
+    pantalla.castShadow = false;
+    const luz = new THREE.PointLight('#ffc98a', 3.2, 0, 2); luz.position.y = 0.28; luz.castShadow = true;
+    luz.shadow.mapSize.set(1024, 1024); luz.shadow.bias = -0.003; luz.shadow.normalBias = 0.03; luz.shadow.radius = 5; v.add(luz);
+    marcar(v, a.id);
+    return { objeto: marcar(g, a.id), extra: v, mostrar(e) {
+      const on = !!e.encendido;
+      luz.intensity = on ? 3.2 : 0; pantalla.material.emissiveIntensity = on ? 1.6 : 0;
+      const color = on ? '#42E8D8' : '#FF7188'; led.material.color.set(color); led.material.emissive.set(color);
+      if (!on) return 'Apagado';
+      return e.potencia != null ? `Prendido · ${String(Math.round(e.potencia * 10) / 10).replace('.', ',')} W` : 'Prendido';
+    } };
+  },
+  tele(a) {
+    const g = grupo(a.x, a.y, a.z, a.rot);
+    const marco = new THREE.Mesh(new RoundedBoxGeometry(0.045, 0.72, 1.24, 3, 0.01), mat({ color: '#0d0f12', roughness: 0.3 }));
+    marco.castShadow = true; g.add(marco);
+    const pan = new THREE.Mesh(new THREE.PlaneGeometry(1.21, 0.69), mat({ map: PANTALLA_TELE, emissive: '#ffffff', emissiveMap: PANTALLA_TELE, emissiveIntensity: 0.85, roughness: 0.15 }));
+    pan.rotation.y = Math.PI / 2; pan.position.x = 0.023; g.add(pan);
+    return { objeto: marcar(g, a.id), mostrar(e) {
+      const on = !!e.encendida;
+      pan.material.emissiveIntensity = on ? 0.85 : 0; pan.material.color.set(on ? '#ffffff' : '#050608');
+      return on ? (e.app ? `Prendida · ${e.app}` : 'Prendida') : 'Apagada';
+    } };
+  },
+  camara(a) {
+    const g = grupo(a.x, a.y, a.z, a.rot);
+    const blanco = mat({ color: '#f1f1ee', roughness: 0.35 });
+    const cuerpo = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.3, 32), blanco); cuerpo.rotation.x = Math.PI / 2; cuerpo.castShadow = true; g.add(cuerpo);
+    const visera = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.018, 0.24), blanco); visera.position.set(0, 0.078, -0.06); g.add(visera);
+    const lente = new THREE.Mesh(new THREE.CircleGeometry(0.052, 32), mat({ color: '#05070a', roughness: 0.05, metalness: 0.5 })); lente.position.z = -0.151; lente.rotation.y = Math.PI; g.add(lente);
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 12, 12), mat({ color: '#42E8D8', emissive: '#42E8D8', emissiveIntensity: 5 })); led.position.set(0.04, -0.035, -0.15); g.add(led);
+    const brazo = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.21, 12), mat({ color: '#d9d9d6' })); brazo.position.set(0, -0.09, 0.09); g.add(brazo);
+    g.rotation.x = 0.15;
+    const soporte = grupo(a.x, a.y - 0.16, a.z + 0.13, a.rot); caja(soporte, 0.06, 0.2, 0.06, mat({ color: '#d9d9d6' }), 0, 0, 0);
+    marcar(soporte, a.id);
+    return { objeto: marcar(g, a.id), mostrar(e) {
+      const vivo = e.vivo !== false, color = vivo ? '#42E8D8' : '#FF7188';
+      led.material.color.set(color); led.material.emissive.set(color);
+      return vivo ? 'En vivo' : 'Sin señal';
+    } };
+  },
+};
+
+// --- La habitación ---------------------------------------------------------------------------------------
+let HAB, CONFIG, cielo;
+const paredes = {};
+function armar(config) {
+  CONFIG = config; HAB = config.habitacion;
+  const { ancho, fondo, alto } = HAB;
+  const pared = mat({ map: PARED, roughness: 0.95 });
+  caja(scene, ancho, 0.04, fondo, mat({ map: PISO, roughness: 0.62 }), ancho / 2, -0.02, fondo / 2);
+  paredes.norte = caja(scene, ancho + 0.2, alto, 0.1, pared, ancho / 2, alto / 2, -0.05);
+  paredes.sur = caja(scene, ancho + 0.2, alto, 0.1, pared, ancho / 2, alto / 2, fondo + 0.05);
+  paredes.oeste = caja(scene, 0.1, alto, fondo + 0.2, pared, -0.05, alto / 2, fondo / 2);
+  paredes.este = caja(scene, 0.1, alto, fondo + 0.2, pared, ancho + 0.05, alto / 2, fondo / 2);
+  paredes.techo = caja(scene, ancho + 0.2, 0.06, fondo + 0.2, pared, ancho / 2, alto + 0.03, fondo / 2);
+  caja(scene, ancho, 0.08, 0.015, BLANCO, ancho / 2, 0.04, 0.008);
+  caja(scene, 0.015, 0.08, fondo, BLANCO, ancho - 0.008, 0.04, fondo / 2);
+  const exterior = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), mat({ color: '#0c1a26', roughness: 1 }));
+  exterior.rotation.x = -Math.PI / 2; exterior.position.y = -0.05; exterior.receiveShadow = true; scene.add(exterior);
+  const norte = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.6), new THREE.MeshBasicMaterial({ transparent: true, map: textura(256, 256, (g) => {
+    g.fillStyle = '#42E8D8'; g.beginPath(); g.moveTo(128, 20); g.lineTo(190, 150); g.lineTo(128, 120); g.lineTo(66, 150); g.closePath(); g.fill();
+    g.font = 'bold 72px system-ui'; g.textAlign = 'center'; g.fillText('N', 128, 230);
+  }) }));
+  norte.rotation.x = -Math.PI / 2; norte.position.set(-0.6, -0.04, -0.6); scene.add(norte);
+  cielo = new THREE.HemisphereLight('#9fb7d6', '#2a2018', 0.35); scene.add(cielo);
+  for (const m of config.muebles) { const f = MUEBLES[m.tipo]; if (f) f(grupo(m.x, m.y, m.z, m.rot)); }
+  for (const a of config.aparatos) {
+    const f = ARMAR[a.tipo]; if (!f) continue;
+    APARATOS[a.id] = { ...a, ...f(a), texto: '' };
+  }
+  for (const ap of Object.values(APARATOS)) ap.texto = ap.mostrar({ encendida: true, encendido: true, vivo: true, brillo: 70 });
+  const v = config.vistas.general; camara.position.set(...v.posicion); controles.target.set(...v.mira); controles.update();
+  sombrasYDibujar();
+}
+
+// Paredes en modo «casa de muñecas»: la que queda entre la cámara y el cuarto no se dibuja.
+function paredesSegunCamara() {
+  if (!HAB) return;
+  const p = camara.position;
+  paredes.oeste.visible = p.x > 0; paredes.este.visible = p.x < HAB.ancho;
+  paredes.norte.visible = p.z > 0; paredes.sur.visible = p.z < HAB.fondo;
+  paredes.techo.visible = p.y < HAB.alto;
+}
+
+// --- Vistas rápidas (con un viaje corto, salvo con «reducir movimiento») -----------------------------------
+let viaje = null;
+function irA(nombre) {
+  const v = CONFIG.vistas[nombre]; if (!v) return;
+  const desde = [camara.position.clone(), controles.target.clone()], hasta = [new THREE.Vector3(...v.posicion), new THREE.Vector3(...v.mira)];
+  if (MOVIMIENTO_REDUCIDO.matches) { camara.position.copy(hasta[0]); controles.target.copy(hasta[1]); controles.update(); sombrasYDibujar(); return; }
+  const inicio = performance.now(), dura = 650, id = viaje = Symbol();
+  const paso = (t) => {
+    if (viaje !== id) return;
+    const k = Math.min(1, (t - inicio) / dura), s = k * k * (3 - 2 * k);
+    camara.position.lerpVectors(desde[0], hasta[0], s); controles.target.lerpVectors(desde[1], hasta[1], s); controles.update();
+    if (k < 1) requestAnimationFrame(paso); else sombrasYDibujar();
+  };
+  requestAnimationFrame(paso);
+}
+
+// --- Resaltar, globo y tocar ---------------------------------------------------------------------------
+const rayo = new THREE.Raycaster(), punto = new THREE.Vector2();
+let resaltado = '';
+function aparatoEn(x, y) {
+  const r = lienzo.getBoundingClientRect();
+  punto.set((x - r.left) / r.width * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+  rayo.setFromCamera(punto, camara);
+  const golpe = rayo.intersectObjects(scene.children, true).find(h => h.object.visible); // la primera cosa visible tapa lo de atrás
+  return golpe ? (golpe.object.userData.id || '') : '';
+}
+function brillar(id, si) {
+  const ap = APARATOS[id]; if (!ap) return;
+  for (const o of [ap.objeto, ap.extra]) o && o.traverse(h => {
+    if (!h.isMesh) return;
+    const m = h.material;
+    if (si) { h.userData.emisivo = [m.emissive.clone(), m.emissiveIntensity]; if (!m.emissiveMap) { m.emissive.copy(CIAN); m.emissiveIntensity = 0.35; } else m.emissiveIntensity += 0.35; }
+    else if (h.userData.emisivo) { m.emissive.copy(h.userData.emisivo[0]); m.emissiveIntensity = h.userData.emisivo[1]; delete h.userData.emisivo; }
+  });
+}
+function resaltar(id) {
+  if (id === resaltado) return;
+  if (resaltado) brillar(resaltado, false);
+  resaltado = id;
+  if (id) brillar(id, true);
+  lienzo.style.cursor = id ? 'pointer' : 'grab';
+  mostrarGlobo();
+  dibujar();
+}
+const NOMBRE_VISTA = { luces: 'las luces', enchufes: 'los enchufes', tele: 'el control remoto', camaras: 'las cámaras' };
+function mostrarGlobo() {
+  const ap = APARATOS[resaltado];
+  globo.hidden = !ap;
+  if (!ap) return;
+  globo.querySelector('.lugar').textContent = ap.lugar || '';
+  globo.querySelector('.nombre').textContent = ap.nombre;
+  globo.querySelector('.estado').textContent = ap.texto;
+  globo.querySelector('.accion').textContent = 'Tocá para abrir ' + (NOMBRE_VISTA[ap.vista] || ap.vista);
+  moverGlobo();
+}
+function moverGlobo() {
+  const ap = APARATOS[resaltado]; if (!ap || globo.hidden) return;
+  const c = new THREE.Box3().setFromObject(ap.objeto).getCenter(new THREE.Vector3()).project(camara);
+  globo.style.left = `${(c.x + 1) / 2 * lienzo.clientWidth}px`;
+  globo.style.top = `${(1 - c.y) / 2 * lienzo.clientHeight - 16}px`;
+}
+let inicio = null;
+lienzo.addEventListener('pointerdown', (e) => { inicio = [e.clientX, e.clientY]; viaje = null; });
+lienzo.addEventListener('pointermove', (e) => { if (!inicio || e.pointerType === 'mouse' && e.buttons === 0) resaltar(aparatoEn(e.clientX, e.clientY)); });
+lienzo.addEventListener('pointerleave', () => resaltar(''));
+lienzo.addEventListener('pointerup', (e) => {
+  const quieto = inicio && Math.hypot(e.clientX - inicio[0], e.clientY - inicio[1]) < 6;
+  inicio = null;
+  if (!quieto) return;
+  const id = aparatoEn(e.clientX, e.clientY);
+  if (id) abrir(id); else resaltar('');
+});
+function abrir(id) {
+  const ap = APARATOS[id]; if (!ap) return;
+  if (window.aura.alAbrir) { window.aura.alAbrir(ap); return; }
+  const permiso = new URLSearchParams(location.search).get('clave') || ''; // la da Jarvis en la dirección
+  fetch('abrir', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Aura-Clave': permiso },
+                   body: JSON.stringify({ id: ap.id, vista: ap.vista, clave: ap.clave || '' }) })
+    .catch(() => {});
+}
+
+// --- Estado en vivo ----------------------------------------------------------------------------------
+// datos: {luces: [{id, encendida, color, brillo}], enchufes: [{id, encendido, potencia}], tele: {encendida, app},
+//         camaras: {frente: {vivo}, salon: {vivo}}}. Cada aparato toma el suyo (por «clave» o el primero).
+function elegir(lista, clave) { return (lista || []).find(x => x.id === clave) || (clave ? null : (lista || [])[0]); }
+function estado(datos) {
+  for (const ap of Object.values(APARATOS)) {
+    let e = null;
+    if (ap.fuente === 'luz') e = elegir(datos.luces, ap.clave);
+    else if (ap.fuente === 'enchufe') e = elegir(datos.enchufes, ap.clave);
+    else if (ap.fuente === 'tele') e = datos.tele;
+    else if (ap.fuente === 'camara') e = (datos.camaras || {})[ap.clave];
+    if (e) ap.texto = ap.mostrar(e);
+  }
+  mostrarGlobo();
+  sombrasYDibujar();
+}
+
+window.aura = { estado, irA, abrir, alAbrir: null, aparatos: APARATOS, dibujar: sombrasYDibujar, lista: false };
+fetch('habitacion.json', { cache: 'no-store' }).then(r => r.json()).then(armar).then(() => {
+  window.dispatchEvent(new Event('aura-lista'));
+});
