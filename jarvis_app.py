@@ -271,6 +271,7 @@ class JarvisApp(
             tele_accion=self._tv_action_from_mobile,
             luces=(self._lights_for_mobile, self._lights_action_from_mobile),
             enchufes=(self._plugs_for_mobile, self._plugs_action_from_mobile),
+            aura3d=self._aura3d_for_mobile,
             atajos=self._shortcuts_for_mobile,
             atajo_accion=self._shortcut_from_mobile,
             comandos=self._commands_for_mobile,
@@ -1062,6 +1063,8 @@ class JarvisApp(
                         self._on_enchufes_evento(event)
                     elif event[0] == "aura3d_abrir":
                         self._on_aura3d_abrir(event[1], event[2])
+                    elif event[0] == "aura3d_alternar":
+                        self._on_aura3d_alternar(event[1], event[2])
                     elif event[0] == "supresion_trabada":
                         self._on_supresion_trabada()
                     elif event[0] == "supresion_confirmada":

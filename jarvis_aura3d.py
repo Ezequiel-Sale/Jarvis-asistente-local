@@ -18,6 +18,7 @@ import threading
 from pathlib import Path
 
 VISTAS = frozenset({"luces", "enchufes", "tele", "camaras"})
+FUENTES_QUE_SE_ALTERNAN = frozenset({"luz", "enchufe"})
 ARCHIVOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
             ".json": "application/json; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
 
@@ -29,13 +30,14 @@ def carpeta() -> Path:
 
 
 class Servidor:
-    """Sirve ``aura3d/`` y recibe los toques. ``al_abrir(vista, clave)`` corre en el hilo del servidor: tiene que
-    solo publicar un evento."""
+    """Sirve ``aura3d/`` y recibe los toques. ``al_abrir(vista, clave)`` y ``al_alternar(fuente, clave)`` (clic con
+    la rueda en un foco o un enchufe) corren en el hilo del servidor: tienen que solo publicar un evento."""
 
-    def __init__(self, al_abrir, raiz: Path | None = None) -> None:
+    def __init__(self, al_abrir, raiz: Path | None = None, al_alternar=None) -> None:
         self.raiz = (raiz or carpeta()).resolve()
         self.clave = secrets.token_urlsafe(18)
         self.al_abrir = al_abrir
+        self.al_alternar = al_alternar
         servidor = self
 
         class Manejador(http.server.BaseHTTPRequestHandler):
@@ -60,19 +62,28 @@ class Servidor:
                 self._responder(200, archivo.read_bytes(), ARCHIVOS[archivo.suffix])
 
             def do_POST(self) -> None:
-                if self.path.split("?", 1)[0] != "/abrir" or self.headers.get("X-Aura-Clave") != servidor.clave:
+                ruta = self.path.split("?", 1)[0]
+                if ruta not in ("/abrir", "/alternar") or self.headers.get("X-Aura-Clave") != servidor.clave:
                     self._responder(403)
                     return
                 try:
                     datos = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", "0")), 4096)) or b"{}")
-                    vista, clave = str(datos.get("vista", "")), str(datos.get("clave", ""))[:40]
-                except (ValueError, TypeError):
+                    clave = str(datos.get("clave", ""))[:60]
+                except (ValueError, TypeError, AttributeError):
                     self._responder(400)
                     return
-                if vista not in VISTAS:
-                    self._responder(400)
-                    return
-                servidor.al_abrir(vista, clave)
+                if ruta == "/abrir":
+                    vista = str(datos.get("vista", ""))
+                    if vista not in VISTAS:
+                        self._responder(400)
+                        return
+                    servidor.al_abrir(vista, clave)
+                else:
+                    fuente = str(datos.get("fuente", ""))
+                    if fuente not in FUENTES_QUE_SE_ALTERNAN or servidor.al_alternar is None:
+                        self._responder(400)
+                        return
+                    servidor.al_alternar(fuente, clave)
                 self._responder(204)
 
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Manejador)

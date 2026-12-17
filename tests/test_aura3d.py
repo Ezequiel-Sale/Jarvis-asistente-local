@@ -65,7 +65,8 @@ class ServidorTests(unittest.TestCase):
         import jarvis_aura3d
 
         self.toques = []
-        self.servidor = jarvis_aura3d.Servidor(lambda vista, clave: self.toques.append((vista, clave)))
+        self.servidor = jarvis_aura3d.Servidor(lambda vista, clave: self.toques.append((vista, clave)),
+                                               al_alternar=lambda fuente, clave: self.toques.append(("alternar", fuente, clave)))
         self.addCleanup(self.servidor.cerrar)
 
     def pedir(self, metodo, ruta, cuerpo=None, clave=None):
@@ -95,6 +96,12 @@ class ServidorTests(unittest.TestCase):
         self.assertEqual(self.pedir("POST", "/abrir", {"vista": "camaras", "clave": "frente"}, clave=self.servidor.clave)[0], 204)
         self.assertEqual(self.toques, [("camaras", "frente")])
         self.assertIn(self.servidor.clave, self.servidor.url)
+
+    def test_clic_con_la_rueda_solo_focos_y_enchufes(self):
+        self.assertEqual(self.pedir("POST", "/alternar", {"fuente": "luz", "clave": "f1"})[0], 403)
+        self.assertEqual(self.pedir("POST", "/alternar", {"fuente": "tele"}, clave=self.servidor.clave)[0], 400)
+        self.assertEqual(self.pedir("POST", "/alternar", {"fuente": "enchufe", "clave": "p1"}, clave=self.servidor.clave)[0], 204)
+        self.assertEqual(self.toques, [("alternar", "enchufe", "p1")])
 
 
 class EstadoTests(unittest.TestCase):
@@ -143,6 +150,45 @@ class AbrirTests(unittest.TestCase):
         host._vista_camaras.ampliar.assert_called_once_with(frente)
         host._on_aura3d_abrir("tele", "")
         host._show_page.assert_called_with("tele")
+
+    def test_clic_con_la_rueda_prende_o_apaga(self):
+        from unittest.mock import Mock
+
+        from jarvis_app_habitacion import HabitacionMixin
+
+        host = HabitacionMixin()
+        host._luces_ejecutar, host._enchufes_ejecutar = Mock(), Mock()
+        host._on_aura3d_alternar("luz", "f1")
+        host._on_aura3d_alternar("enchufe", "")
+        host._luces_ejecutar.assert_called_once_with({"action": "toggle", "light": "f1"})
+        host._enchufes_ejecutar.assert_called_once_with({"action": "toggle"})
+
+
+class MovilTests(unittest.TestCase):
+    """La habitación en el celular: los archivos y el estado salen del servidor del celular, con su token."""
+
+    def setUp(self):
+        import queue
+
+        import jarvis_mobile as m
+        from test_movil import _pedir, _vincular
+
+        guardado = {}
+        self.servidor = m.ServidorMovil(queue.Queue(), m.Vinculacion(guardado.get, guardado.__setitem__),
+                                        aura3d=lambda: {"luces": [], "enchufes": [], "camaras": {"frente": {"vivo": True}}})
+        self.token = _vincular(self.servidor)
+        self.pedir = lambda metodo, ruta, token=self.token: _pedir(self.servidor, metodo, ruta, None, token=token)
+
+    def test_estado_y_archivos_con_token(self):
+        self.assertEqual(self.pedir("GET", "/api/aura3d/estado"),
+                         (200, {"luces": [], "enchufes": [], "camaras": {"frente": {"vivo": True}}}))
+        self.assertEqual(self.pedir("GET", "/api/aura3d/estado", token=None)[0], 401)
+        self.assertEqual(self.pedir("GET", "/api/aura3d/archivos/../jarvis_app.py")[0], 404)
+        self.assertEqual(self.pedir("GET", "/api/aura3d/archivos/nada.html")[0], 404)
+        estado, cuerpo = self.pedir("GET", "/api/aura3d/archivos/index.html")
+        self.assertEqual(estado, 200)
+        self.assertIn(b"escena.js", cuerpo)
+        self.assertEqual(self.pedir("GET", "/api/aura3d/archivos/vendor/three.module.min.js")[0], 200)
 
 
 if __name__ == "__main__":

@@ -643,14 +643,15 @@ class LightsActivity : JarvisActivity() {
     }
 }
 
-/** Selector de arriba de AURA: LUCES · ENCHUFES · TELE · CÁMARAS (cada una es su pantalla; se recuerda la última). */
+/** Selector de arriba de AURA: HABITACIÓN · LUCES · ENCHUFES · TELE · CÁMARAS (cada una es su pantalla; se recuerda la última). */
 fun auraBar(activity: android.app.Activity, current: String): LinearLayout {
     val bar = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         setBackgroundColor(activity.getColor(R.color.panel))
         setPadding(activity.dp(10), 0, activity.dp(10), 0)
     }
-    for ((key, label, target) in listOf(Triple("lights", "LUCES", LightsActivity::class.java),
+    for ((key, label, target) in listOf(Triple("room", "HABITACIÓN", RoomActivity::class.java),
+            Triple("lights", "LUCES", LightsActivity::class.java),
             Triple("plugs", "ENCHUFES", PlugsActivity::class.java), Triple("tv", "TELE", TvActivity::class.java), Triple("cameras", "CÁMARAS", CamerasActivity::class.java))) {
         val active = key == current
         val item = LinearLayout(activity).apply {
@@ -663,7 +664,8 @@ fun auraBar(activity: android.app.Activity, current: String): LinearLayout {
                 activity.overridePendingTransition(0, 0)
             }
         }
-        item.addView(activity.monoLabel(label, activity.getColor(if (active) R.color.cyan else R.color.muted), 12f).apply {
+        item.addView(activity.monoLabel(label, activity.getColor(if (active) R.color.cyan else R.color.muted), 10.5f).apply {
+            maxLines = 1
             gravity = Gravity.CENTER
             setPadding(0, activity.dp(12), 0, activity.dp(10))
         })

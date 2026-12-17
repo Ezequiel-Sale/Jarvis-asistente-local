@@ -320,11 +320,12 @@ class AuraBadge(context: Context, private val active: Boolean = false, private v
         paint()
         setOnClickListener {
             val activity = context as? Activity ?: return@setOnClickListener
-            val target = when (prefs.getString("aura", "lights")) {
+            val target = when (prefs.getString("aura", "room")) {
                 "tv" -> TvActivity::class.java
                 "cameras" -> CamerasActivity::class.java
                 "plugs" -> PlugsActivity::class.java
-                else -> LightsActivity::class.java
+                "lights" -> LightsActivity::class.java
+                else -> RoomActivity::class.java
             }
             if (activity.javaClass == target) return@setOnClickListener
             activity.startActivity(Intent(activity, target)
@@ -456,11 +457,12 @@ object Tabs {
                     background = RippleDrawable(ColorStateList.valueOf(activity.getColor(R.color.hover)), null, null)
                     setOnClickListener {
                         val target = if (tab.key != "aura") tab.target else when (
-                            activity.getSharedPreferences("jarvis", Context.MODE_PRIVATE).getString("aura", "lights")) {
+                            activity.getSharedPreferences("jarvis", Context.MODE_PRIVATE).getString("aura", "room")) {
                             "tv" -> TvActivity::class.java
                             "cameras" -> CamerasActivity::class.java
                             "plugs" -> PlugsActivity::class.java
-                            else -> LightsActivity::class.java
+                            "lights" -> LightsActivity::class.java
+                            else -> RoomActivity::class.java
                         }
                         activity.startActivity(Intent(activity, target)
                             .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION))

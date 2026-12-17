@@ -20,7 +20,8 @@ class HabitacionMixin:
     def _aura3d_servidor(self) -> jarvis_aura3d.Servidor:
         servidor = self.__dict__.get("_aura3d_servidor_activo")
         if servidor is None:
-            servidor = jarvis_aura3d.Servidor(lambda vista, clave: self.events.put(("aura3d_abrir", vista, clave)))
+            servidor = jarvis_aura3d.Servidor(lambda vista, clave: self.events.put(("aura3d_abrir", vista, clave)),
+                                              al_alternar=lambda fuente, clave: self.events.put(("aura3d_alternar", fuente, clave)))
             self._aura3d_servidor_activo = servidor
         return servidor
 
@@ -82,6 +83,27 @@ class HabitacionMixin:
             ceros[nombre] = 0 if camara["vivo"] else ceros.get(nombre, 0) + 1
             camara["vivo"] = ceros[nombre] < LECTURAS_PARA_SIN_SENAL
         vista.ejecutar(jarvis_aura3d.a_javascript(datos))
+
+    def _aura3d_for_mobile(self) -> dict:
+        """La habitación del celular (hilo HTTP: bloquea mientras lee luces, enchufes y Frigate)."""
+        luces = self._luces_leer() if callable(getattr(self, "_luces_leer", None)) else None
+        enchufes = self._enchufes_leer() if callable(getattr(self, "_enchufes_leer", None)) else None
+        try:
+            import jarvis_frigate
+
+            frigate = jarvis_frigate.estadisticas() if jarvis_frigate.corriendo() else None
+        except Exception:
+            logging.debug("AURA 3D: no se pudo leer Frigate para el celular.", exc_info=True)
+            frigate = None
+        return jarvis_aura3d.estado_para_pagina(luces, enchufes, getattr(getattr(self, "tv", None), "estado", None), frigate)
+
+    def _on_aura3d_alternar(self, fuente: str, clave: str) -> None:
+        """Clic con la rueda en un foco o un enchufe de la habitación: se prende o se apaga (sin salir de ella)."""
+        logging.info("AURA 3D: prender o apagar %s.", "el foco" if fuente == "luz" else "el enchufe")
+        if fuente == "luz":
+            self._luces_ejecutar({"action": "toggle", **({"light": clave} if clave else {})})
+        elif fuente == "enchufe":
+            self._enchufes_ejecutar({"action": "toggle", **({"plug": clave} if clave else {})})
 
     def _on_aura3d_abrir(self, vista: str, clave: str) -> None:
         """Se tocó un aparato en la habitación: su vista (y, si es una cámara, esa cámara ampliada)."""

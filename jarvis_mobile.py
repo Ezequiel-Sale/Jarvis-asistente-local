@@ -362,6 +362,7 @@ class ServidorMovil:
         notificaciones: tuple[Callable[[], object], Callable[[], None]] | None = None,
         luces: tuple[Callable[[], dict], Callable[[dict], str]] | None = None,
         enchufes: tuple[Callable[[], dict], Callable[[dict], str]] | None = None,
+        aura3d: Callable[[], dict] | None = None,
     ) -> None:
         self.eventos_app = eventos_app  # cola de la app: todo lo que toca Tk pasa por ahí
         self.vinculacion = vinculacion
@@ -419,6 +420,8 @@ class ServidorMovil:
         # AURA (2026-12-15): (estado de los focos, escenas y colores; orden {action, …} → texto por tool_registry).
         self.luces = luces
         self.enchufes = enchufes
+        # AURA 3D (2026-12-16): el estado que pinta la habitación en el celular (la página sale de /api/aura3d/archivos).
+        self.aura3d = aura3d
         self.red = red  # HOME LAB (2026-12-06): (estado de la red, medir la velocidad → texto)  # NEXUS (2026-12-06): rango ("1h"…"30d") → puntos del historial del equipo
 
     # --- Lo que publica la app (hilo de Tk) -------------------------------------
@@ -1140,6 +1143,19 @@ class ServidorMovil:
             except Exception as error:  # la herramienta explica qué falló (y valida los argumentos)
                 raise _Error(409, str(error) or "No se pudo controlar los enchufes.") from error
             return self._json({"ok": True, "text": texto, "plugs": leer()})
+        if metodo == "GET" and ruta.startswith("/api/aura3d/archivos/"):
+            # La habitación 3D (aura3d/): la app la carga en un WebView y pide cada archivo con su token.
+            import jarvis_aura3d
+
+            raiz = jarvis_aura3d.carpeta().resolve()
+            archivo = (raiz / ruta[len("/api/aura3d/archivos/"):]).resolve()
+            if raiz not in archivo.parents or archivo.suffix not in jarvis_aura3d.ARCHIVOS or not archivo.is_file():
+                raise _Error(404, "Ese archivo de la habitación no existe.")
+            return 200, jarvis_aura3d.ARCHIVOS[archivo.suffix], archivo.read_bytes()
+        if metodo == "GET" and ruta == "/api/aura3d/estado":
+            if self.aura3d is None:
+                raise _Error(501, "La habitación 3D no está disponible.")
+            return self._json(self.aura3d())
         if metodo == "GET" and ruta == "/api/status":
             if self.estado_equipo is None:
                 raise _Error(501, "El estado del equipo no está disponible.")

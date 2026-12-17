@@ -38,7 +38,7 @@
   <button data-vista="arriba">Arriba</button>
 </div>
 <div id="globo" hidden><span class="lugar"></span><span class="nombre"></span><span class="estado"></span><span class="accion"></span></div>
-<div id="ayuda">Arrastrá para girar · rueda para acercar · tocá un aparato para abrirlo</div>
+<div id="ayuda">Arrastrá para girar · rueda para acercar · clic en un aparato para abrirlo · clic con la rueda en el foco o el enchufe para prenderlo o apagarlo</div>
 <div id="demo" aria-label="Datos de prueba">
   <button data-prueba="foco">Foco</button>
   <button data-prueba="enchufe">Enchufe</button>
@@ -48,6 +48,7 @@
 <div id="aviso" role="status"></div>
 <script type="module" src="./escena.js"></script>
 <script type="module">
+  if (window.AuraApp) document.getElementById('ayuda').textContent = 'Arrastrá para girar · pellizcá para acercar · tocá un aparato para abrirlo';
   document.getElementById('vistas').addEventListener('click', (e) => { const v = e.target.dataset.vista; if (v) window.aura.irA(v); });
   // ?demo: datos de prueba para ver los estados sin Jarvis (fase 2).
   if (location.search.includes('demo')) {
@@ -65,6 +66,8 @@
     });
     addEventListener('aura-lista', () => {
       window.aura.estado(datos);
+      window.aura.alAlternar = (ap) => { const x = ap.fuente === 'luz' ? datos.luces[0] : datos.enchufes[0];
+        Object.assign(x, ap.ultimo); aviso.textContent = `Jarvis prendería o apagaría: ${ap.nombre}`; aviso.style.display = 'block'; };
       window.aura.alAbrir = (ap) => { aviso.textContent = `Jarvis abriría: ${ap.vista} (${ap.nombre})`; aviso.style.display = 'block';
         clearTimeout(window.__aviso); window.__aviso = setTimeout(() => { aviso.style.display = 'none'; }, 2500); };
     });

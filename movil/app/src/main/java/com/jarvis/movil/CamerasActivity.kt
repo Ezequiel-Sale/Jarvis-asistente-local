@@ -56,6 +56,7 @@ class CamerasActivity : JarvisActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requested = intent.getStringExtra("camara")?.takeIf { it.isNotEmpty() }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(getColor(R.color.bg))
@@ -190,10 +191,21 @@ class CamerasActivity : JarvisActivity() {
         }
     }
 
+    /** La cámara que se tocó en AURA → HABITACIÓN: se agranda apenas llega su primera imagen. */
+    private var requested: String? = null
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        requested = intent.getStringExtra("camara")?.takeIf { it.isNotEmpty() }
+        val tile = requested?.let { synchronized(tiles) { tiles[it] } }
+        if (tile?.drawable != null) { requested = null; openCamera(tile.tag as? String ?: return, tile) }
+    }
+
     private fun showFrame(id: String, bitmap: Bitmap, mine: Int) {
         ui.post {
             if (mine != generation) return@post
             tiles[id]?.setImageBitmap(bitmap)
+            if (requested == id && fullscreen == null) { requested = null; tiles[id]?.let { openCamera(id, it) } }
             // A pantalla completa manda el video en alta; el chico solo la llena hasta que llega el primero.
             fullscreen?.let { (openId, view) -> if (openId == id && !hdShowing) view.setFrameKeepZoom(bitmap) }
         }
@@ -287,6 +299,7 @@ class CamerasActivity : JarvisActivity() {
                 setOnClickListener { openCamera(id, this) }
             }
             card.addView(image, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            image.tag = id
             synchronized(tiles) { tiles[id] = image }
             liveBox.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         }

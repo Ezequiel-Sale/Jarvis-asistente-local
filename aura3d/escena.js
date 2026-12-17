@@ -36,6 +36,7 @@ controles.maxPolarAngle = 1.4;
 controles.minDistance = 1.2;
 controles.maxDistance = 14;
 controles.enablePan = false;
+controles.mouseButtons.MIDDLE = null; // la rueda (clic) prende y apaga focos y enchufes; girarla sigue acercando
 
 let pendiente = false;
 function cuadro() {
@@ -61,7 +62,8 @@ lienzo.addEventListener('webglcontextrestored', () => sombrasYDibujar());
 new ResizeObserver(() => {
   const w = lienzo.clientWidth, h = lienzo.clientHeight;
   if (!w || !h) return;
-  renderer.setSize(w, h, false); camara.aspect = w / h; camara.updateProjectionMatrix(); dibujar();
+  // En vertical (el celular) se abre más el ángulo para que entre la habitación entera.
+  renderer.setSize(w, h, false); camara.aspect = w / h; camara.fov = w < h ? 62 : 38; camara.updateProjectionMatrix(); dibujar();
 }).observe(lienzo);
 
 // --- Texturas hechas por código (sin archivos ni internet) ------------------------------------------------
@@ -181,7 +183,11 @@ const MUEBLES = {
 
 // --- Aparatos: cada uno guarda cómo mostrar su estado --------------------------------------------------------
 const APARATOS = {};
-function marcar(objeto, id) { objeto.traverse(h => { h.userData.id = id; }); return objeto; }
+// Cada aparato con materiales propios: si compartiera el blanco con los zócalos, resaltarlo los pintaba de cian.
+function marcar(objeto, id) {
+  objeto.traverse(h => { h.userData.id = id; if (h.isMesh && !h.userData.propio) { h.material = h.material.clone(); h.userData.propio = true; } });
+  return objeto;
+}
 
 const ARMAR = {
   foco(a) {
@@ -348,7 +354,8 @@ function mostrarGlobo() {
   globo.querySelector('.lugar').textContent = ap.lugar || '';
   globo.querySelector('.nombre').textContent = ap.nombre;
   globo.querySelector('.estado').textContent = ap.texto;
-  globo.querySelector('.accion').textContent = 'Tocá para abrir ' + (NOMBRE_VISTA[ap.vista] || ap.vista);
+  globo.querySelector('.accion').textContent = 'Clic: abrir ' + (NOMBRE_VISTA[ap.vista] || ap.vista)
+    + (SE_ALTERNA.has(ap.fuente) && !window.AuraApp ? ' · rueda: prender o apagar' : '');
   moverGlobo();
 }
 function moverGlobo() {
@@ -358,19 +365,39 @@ function moverGlobo() {
   globo.style.top = `${(1 - c.y) / 2 * lienzo.clientHeight - 16}px`;
 }
 let inicio = null;
-lienzo.addEventListener('pointerdown', (e) => { inicio = [e.clientX, e.clientY]; viaje = null; });
+lienzo.addEventListener('pointerdown', (e) => { inicio = [e.clientX, e.clientY, e.button]; viaje = null; });
+lienzo.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); // sin el desplazamiento automático
 lienzo.addEventListener('pointermove', (e) => { if (!inicio || e.pointerType === 'mouse' && e.buttons === 0) resaltar(aparatoEn(e.clientX, e.clientY)); });
 lienzo.addEventListener('pointerleave', () => resaltar(''));
 lienzo.addEventListener('pointerup', (e) => {
   const quieto = inicio && Math.hypot(e.clientX - inicio[0], e.clientY - inicio[1]) < 6;
+  const boton = inicio ? inicio[2] : 0;
   inicio = null;
   if (!quieto) return;
   const id = aparatoEn(e.clientX, e.clientY);
-  if (id) abrir(id); else resaltar('');
+  if (!id) { resaltar(''); return; }
+  if (boton === 1) alternar(id); else if (boton === 0) abrir(id);
 });
+// Clic con la rueda (2026-12-16, pedido del usuario): el foco o el enchufe se prende o se apaga sin salir de la
+// habitación. La escena cambia ya (con lo último que se sabe) y Jarvis lo hace; la lectura siguiente confirma.
+const SE_ALTERNA = new Set(['luz', 'enchufe']);
+function alternar(id) {
+  const ap = APARATOS[id]; if (!ap || !SE_ALTERNA.has(ap.fuente) || !ap.ultimo) return;
+  const clave = ap.fuente === 'luz' ? 'encendida' : 'encendido';
+  ap.ultimo = { ...ap.ultimo, [clave]: !ap.ultimo[clave] };
+  if (!ap.ultimo[clave] && 'potencia' in ap.ultimo) ap.ultimo.potencia = 0;
+  ap.texto = ap.mostrar(ap.ultimo);
+  mostrarGlobo(); sombrasYDibujar();
+  if (window.aura.alAlternar) { window.aura.alAlternar(ap); return; }
+  const permiso = new URLSearchParams(location.search).get('clave') || '';
+  fetch('alternar', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Aura-Clave': permiso },
+                      body: JSON.stringify({ fuente: ap.fuente, clave: ap.ultimo.id || ap.clave || '' }) })
+    .catch(() => {});
+}
 function abrir(id) {
   const ap = APARATOS[id]; if (!ap) return;
   if (window.aura.alAbrir) { window.aura.alAbrir(ap); return; }
+  if (window.AuraApp) { window.AuraApp.abrir(ap.vista, ap.clave || ''); return; } // la app del celular (WebView)
   const permiso = new URLSearchParams(location.search).get('clave') || ''; // la da Jarvis en la dirección
   fetch('abrir', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Aura-Clave': permiso },
                    body: JSON.stringify({ id: ap.id, vista: ap.vista, clave: ap.clave || '' }) })
@@ -388,13 +415,13 @@ function estado(datos) {
     else if (ap.fuente === 'enchufe') e = elegir(datos.enchufes, ap.clave);
     else if (ap.fuente === 'tele') e = datos.tele;
     else if (ap.fuente === 'camara') e = (datos.camaras || {})[ap.clave];
-    if (e) ap.texto = ap.mostrar(e);
+    if (e) { ap.ultimo = e; ap.texto = ap.mostrar(e); }
   }
   mostrarGlobo();
   sombrasYDibujar();
 }
 
-window.aura = { estado, irA, abrir, alAbrir: null, aparatos: APARATOS, dibujar: sombrasYDibujar, lista: false };
+window.aura = { estado, irA, abrir, alternar, en: aparatoEn, alAbrir: null, alAlternar: null, aparatos: APARATOS, dibujar: sombrasYDibujar, lista: false };
 fetch('habitacion.json', { cache: 'no-store' }).then(r => r.json()).then(armar).then(() => {
   window.dispatchEvent(new Event('aura-lista'));
 });
