@@ -456,6 +456,8 @@ def estado(foco: Foco, **contexto) -> dict:
 
     if jarvis_focos_musica.SINCRO.activa_en(foco.id):  # con la música andando no acepta otra conexión
         return jarvis_focos_musica.SINCRO.estado_de(foco.id)
+    if jarvis_focos_musica.SINCRO.espera_a(foco.id):  # la música ya lo está reintentando: no se le pelea la conexión
+        raise RuntimeError(f"La luz «{foco.nombre}» no responde.")
     return _con_reintento(foco, _estado_crudo, **contexto)
 
 
@@ -596,7 +598,8 @@ def controlar(accion: str, luz: str | None = None, *, nivel: int | None = None, 
     if accion == "brightness" and not nivel:
         accion = "off"
     focos = cargar(archivo)
-    elegidos = elegir(luz, focos)
+    # La música sin decir qué luz es para todas (y para cortarla no hace falta decirlo).
+    elegidos = elegir(luz or ("todas" if accion == "music" else None), focos)
     import jarvis_focos_musica
 
     if accion == "music":
@@ -709,7 +712,7 @@ def comprobar(argumentos: dict, *, archivo: Path | None = None) -> tuple[bool, s
 
 # --- Órdenes directas ----------------------------------------------------------------------------------
 
-_LUZ = r"(?:tod[ao]s )?(?:la |las |el |los )?(?:luz|luces|foco|focos|lampara|lamparas)"
+_LUZ = r"(?:tod[ao]s |amb[ao]s )?(?:la |las |el |los )?(?:dos )?(?:luz|luces|foco|focos|lampara|lamparas)"
 _LUGAR = r"(?: (?:del?|de la|de los|de las|en el|en la) (?P<lugar>[a-z0-9 ]+?))?"
 _COLOR = r"(?P<color>" + "|".join(sorted(set(COLORES) | set(_FORMAS_COLOR), key=len, reverse=True)) + r")"
 _TONO = r"(?P<tono>calida|calido|neutra|neutro|natural|fria|frio)"

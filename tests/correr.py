@@ -20,10 +20,11 @@ import unittest
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
+MARGEN = 200  # lo que se ve, al menos, de una ventana pedida fuera del monitor
 
 
-def monitor_secundario() -> tuple[int, int] | None:
-    """Esquina superior izquierda del primer monitor que no es el principal, en las coordenadas de Tk."""
+def monitor_secundario() -> tuple[int, int, int, int] | None:
+    """(x, y, ancho, alto) del primer monitor que no es el principal, en las coordenadas de Tk."""
     if os.name != "nt":
         return None
     from ctypes import wintypes
@@ -34,7 +35,7 @@ def monitor_secundario() -> tuple[int, int] | None:
         _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
                     ("dwFlags", wintypes.DWORD)]
 
-    secundarios: list[tuple[int, int]] = []
+    secundarios: list[tuple[int, int, int, int]] = []
     procedimiento = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
                                        ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
 
@@ -42,7 +43,8 @@ def monitor_secundario() -> tuple[int, int] | None:
         info = MONITORINFO()
         info.cbSize = ctypes.sizeof(info)
         if user32.GetMonitorInfoW(hmonitor, ctypes.byref(info)) and not info.dwFlags & 1:
-            secundarios.append((info.rcWork.left, info.rcWork.top))
+            area = info.rcWork
+            secundarios.append((area.left, area.top, area.right - area.left, area.bottom - area.top))
         return True
 
     user32.EnumDisplayMonitors(None, None, procedimiento(recolectar), 0)
@@ -52,19 +54,22 @@ def monitor_secundario() -> tuple[int, int] | None:
 _POSICION = re.compile(r"^(?P<tam>\d+x\d+)?(?P<x>[+-]-?\d+)(?P<y>[+-]-?\d+)$")
 
 
-def mover_geometria(geometria: str, origen: tuple[int, int]) -> str:
+def mover_geometria(geometria: str, origen: tuple[int, ...]) -> str:
     """«800x600+300+200» → la misma posición dentro del monitor secundario. Sin posición o fuera de la
-    pantalla (negativa, como «+-4000+-4000»), igual."""
+    pantalla (negativa, como «+-4000+-4000»), igual. Con el tamaño del monitor, la esquina queda siempre adentro
+    (2026-12-17: un «+2000+0», pensado para el principal de 2560, pasaba del secundario de 1920 y volvía al principal)."""
     coincidencia = _POSICION.match(geometria or "")
     if not coincidencia:
         return geometria
     x, y = int(coincidencia["x"].replace("+", "", 1)), int(coincidencia["y"].replace("+", "", 1))
     if x < 0 or y < 0:
         return geometria
+    if len(origen) == 4:
+        x, y = min(x, max(0, origen[2] - MARGEN)), min(y, max(0, origen[3] - MARGEN))
     return f"{coincidencia['tam'] or ''}+{origen[0] + x}+{origen[1] + y}"
 
 
-def instalar(origen: tuple[int, int]) -> None:
+def instalar(origen: tuple[int, ...]) -> None:
     geometria_original = tkinter.Wm.wm_geometry
 
     def wm_geometry(self, newGeometry=None):

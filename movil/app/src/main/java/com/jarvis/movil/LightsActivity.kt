@@ -329,6 +329,13 @@ class LightsActivity : JarvisActivity() {
 
     private fun musicBody(enabled: Boolean): JSONObject = JSONObject().put("action", "music").put("enabled", enabled).apply {
         if (enabled) put("style", style).put("color", hexOfHue(hue))
+        // Con la música andando, el estilo es para los focos que ya la siguen, no para la tarjeta elegida.
+        val music = data?.optJSONObject("music")
+        if (music?.optBoolean("active") == true) {
+            val following = music.optJSONArray("lights")
+            if (following != null && following.length() > 0)
+                put("light", if (following.length() == 1) following.getString(0) else "todas")
+        }
     }
 
     private fun chip(label: String, active: Boolean, onClick: () -> Unit): TextView = TextView(this).apply {

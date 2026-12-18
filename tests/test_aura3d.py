@@ -142,6 +142,20 @@ class EstadoTests(unittest.TestCase):
         self.assertTrue(script.startswith("window.aura ? (window.aura.estado("))
 
 
+class ReabrirTests(unittest.TestCase):
+    def test_el_cargador_de_webview2_se_configura_una_sola_vez(self):
+        """2026-12-17: al reabrir la vista (cerrada a los 10 min) se configuraba de nuevo y WebView2 daba error."""
+        from unittest import mock
+
+        import jarvis_ui_habitacion
+
+        entorno = mock.Mock()
+        with mock.patch.object(jarvis_ui_habitacion, "_cargador_listo", False):
+            jarvis_ui_habitacion.configurar_cargador(entorno, Path("x"))
+            jarvis_ui_habitacion.configurar_cargador(entorno, Path("x"))
+        entorno.SetLoaderDllFolderPath.assert_called_once_with("x")
+
+
 class AbrirTests(unittest.TestCase):
     def test_tocar_abre_la_vista_y_amplia_la_camara(self):
         from unittest.mock import Mock, patch

@@ -498,7 +498,7 @@ class VistaLuces:
     def _tarjeta_musica(self, activa: bool) -> None:
         e = self.e
         caja = self._caja(elegida=activa)
-        tk.Label(caja, text="MÚSICA", bg=t.PANEL, fg=t.VIOLET, font=("Consolas", 8, "bold"), anchor="w").pack(fill="x")
+        tk.Label(caja, text=f"MÚSICA · {self._nombre_musica(activa)}", bg=t.PANEL, fg=t.VIOLET, font=("Consolas", 8, "bold"), anchor="w").pack(fill="x")
         self.barras = tk.Canvas(caja, height=round(52 * e), bg=t.PANEL, highlightthickness=0, bd=0)
         self.barras.jarvis_colores_propios = True  # con la música, el color que se manda al foco
         self.barras.pack(fill="x", pady=(round(8 * e), 0))
@@ -524,6 +524,17 @@ class VistaLuces:
         self._animando = activa
         if activa:
             self._animar()
+
+    def _luz_musica(self) -> str:
+        """Con la música andando, cambiar el estilo o la sensibilidad es para los focos que ya la siguen (no para la
+        tarjeta elegida: con los dos sincronizados, dejaba a uno afuera)."""
+        siguen = (self.datos.get("musica") or {}).get("focos") or []
+        return siguen[0] if len(siguen) == 1 else "todas" if siguen else self._luz()
+
+    def _nombre_musica(self, activa: bool) -> str:
+        luz = self._luz_musica() if activa else self._luz()
+        nombre = next((f["nombre"] for f in self.datos.get("focos") or [] if f["id"] == luz), "")
+        return ("todas las luces" if luz == "todas" else nombre).upper()
 
     def _variable_estilo(self) -> tk.StringVar:
         if not hasattr(self, "_var_estilo"):
@@ -688,7 +699,7 @@ class VistaLuces:
             self._ejecutar({"action": "music", "enabled": False})
         else:
             self._ejecutar({"action": "music", "enabled": True, "style": self.estilo, "level": self.sensibilidad,
-                            "color": self.rueda.rgb()})
+                            "color": self.rueda.rgb()}, luz=self._luz_musica() if reiniciar else None)
 
     def _buscar(self) -> None:
         if not self.datos.get("nube"):

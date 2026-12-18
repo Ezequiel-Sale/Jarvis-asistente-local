@@ -316,7 +316,8 @@ def cielo_actual(ahora: float | None = None) -> dict | None:
             respuesta.raise_for_status()
             _cielo["datos"] = datos_del_cielo(respuesta.json(), lugar)
         except (requests.RequestException, ValueError, KeyError, TypeError) as error:
-            logging.info("AURA 3D: no se pudo leer el cielo (%s); se reintenta en 5 min.", error)
+            # Solo el tipo: el texto del error trae la dirección, con las coordenadas de la casa.
+            logging.info("AURA 3D: no se pudo leer el cielo (%s); se reintenta en 5 min.", type(error).__name__)
             _cielo["datos"] = None
         return _cielo["datos"]
 

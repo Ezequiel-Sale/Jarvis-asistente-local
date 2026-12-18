@@ -44,6 +44,19 @@ def carpeta_webview2() -> tuple[Path, Path]:
     return lib, lib / "runtimes" / "win-x64" / "native"
 
 
+_cargador_listo = False
+
+
+def configurar_cargador(entorno, carpeta: Path) -> None:
+    """Dónde está WebView2Loader.dll: se dice una sola vez por arranque, antes de crear el primer entorno.
+    2026-12-17: se repetía al reabrir la vista (cerrada a los 10 min sin uso) y WebView2 lo rechazaba: la
+    habitación no volvía a abrirse hasta reiniciar Jarvis."""
+    global _cargador_listo
+    if not _cargador_listo:
+        entorno.SetLoaderDllFolderPath(str(carpeta))
+        _cargador_listo = True
+
+
 class Habitacion3D:
     def __init__(self, app, page: tk.Frame) -> None:
         self.app, self.page = app, page
@@ -138,7 +151,7 @@ class Habitacion3D:
 
     def _mostrar_aviso(self, texto: str) -> None:
         self.aviso.configure(text=texto, fg=t.ERROR if self.error else t.MUTED)
-        self.aviso.place(relx=0.5, rely=0.5, anchor="center")
+        self.aviso.place(relx=0.5, rely=0.5, relwidth=0.8, anchor="center")  # con ancho: si no, queda en columna
 
     def _crear(self) -> None:
         import time
@@ -159,12 +172,13 @@ class Habitacion3D:
             clr.AddReference(str(nucleo / "Microsoft.Web.WebView2.Core.dll"))
             from Microsoft.Web.WebView2.Core import CoreWebView2Environment
 
-            CoreWebView2Environment.SetLoaderDllFolderPath(str(cargador))
+            configurar_cargador(CoreWebView2Environment, cargador)
             datos = Path(jarvis_core.APP_DIR) / "cache" / "webview2"
             datos.mkdir(parents=True, exist_ok=True)
             self._tareas["entorno"] = CoreWebView2Environment.CreateAsync(None, str(datos), None)
         except Exception as error:  # sin WebView2 Runtime, sin los DLL o sin pythonnet
-            self._fallar(f"No pude abrir la vista 3D: {error}")
+            logging.debug("WebView2 no abrió.", exc_info=True)
+            self._fallar(f"No pude abrir la vista 3D: {(str(error).splitlines() or ['sin detalle'])[0]}")
             return
         self.page.after(ESPERA_TAREA_MS, self._esperar_entorno)
 

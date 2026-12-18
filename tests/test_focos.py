@@ -5,6 +5,7 @@ y ``tuya_nube.json`` van en una carpeta temporal y la música se prueba con mues
 
 import json
 import tempfile
+import time
 import tkinter as tk
 import unittest
 from pathlib import Path
@@ -396,6 +397,117 @@ class MusicaTests(unittest.TestCase):
         analizador = musica.Analizador(48000, "pulso", color=(255, 0, 0))
         muestras = np.random.default_rng(1).normal(0, 0.1, 1920).astype(np.float32)
         self.assertEqual(analizador.procesar(muestras, 1.0)[0], 0)
+
+
+class MusicaVariosFocosTests(Base):
+    """2026-12-17 (pedido del usuario): los dos focos siguen la música a la vez."""
+
+    def setUp(self):
+        super().setUp()
+        self.escribir("Cuarto", "PC")
+        self.focos_falsos = {"id0": FocoDeMusica(), "id1": FocoDeMusica()}
+        for objetivo, atributo, valor in (
+                (focos, "_dispositivo", lambda f: self.focos_falsos[f.id]),
+                (musica, "REINTENTO_FOCO_S", 0.05),
+                (__import__("jarvis_audio_movil"), "capturar", self._capturar)):
+            parche = patch.object(objetivo, atributo, valor)
+            parche.start()
+            self.addCleanup(parche.stop)
+        musica.SINCRO.error = None
+
+    @staticmethod
+    def _capturar(detener):
+        """Un bombo cada medio segundo, en tiempo real, hasta que se detiene."""
+        yield (48000).to_bytes(4, "big") + (1).to_bytes(2, "big")
+        t = np.arange(960) / 48000
+        fondo, bombo = 0.05 * np.sin(2 * np.pi * 900 * t), 0.6 * np.sin(2 * np.pi * 60 * t)
+        for i in range(10 ** 6):
+            if detener.wait(0.02):
+                return
+            yield ((bombo if i % 25 < 3 else fondo) * 32767).astype(np.int16).tobytes()
+
+    def _colores(self, foco_id):
+        return [o[2] for o in list(self.focos_falsos[foco_id].ordenes) if o[:2] == ("dp", "28")]
+
+    def _esperar(self, condicion, que):
+        limite = time.monotonic() + 5
+        while not condicion():
+            self.assertLess(time.monotonic(), limite, que)
+            time.sleep(0.01)
+
+    def test_los_dos_reciben_los_mismos_colores_y_vuelven_como_estaban(self):
+        self.focos_falsos["id1"].dps["20"] = True
+        texto = focos.controlar("music", "todas", activado=True, estilo="ritmo")
+        self.assertIn("siguen la música", texto)
+        self._esperar(lambda: min(len(self._colores(i)) for i in ("id0", "id1")) > 12, "no llegaron colores a los dos")
+        a, b = set(self._colores("id0")), set(self._colores("id1"))
+        self.assertGreater(len(a & b) / len(a | b), 0.7)
+        focos.controlar("music", activado=False)  # sin decir qué luz, aunque haya dos
+        self.assertFalse(musica.SINCRO.activa)
+        self.assertEqual([self.focos_falsos[i].dps["20"] for i in ("id0", "id1")], [False, True])
+        self.assertEqual([self.focos_falsos[i].dps["21"] for i in ("id0", "id1")], ["white", "white"])
+
+    def test_vuelve_a_la_escena_sin_pasar_por_blanco(self):
+        antes = {"20": True, "21": "scene", "22": 1000, "23": 500, "24": "00f003e803e8", "25": "07464602"}
+        self.assertEqual(musica.valores_de_antes(antes), {"21": "scene", "25": "07464602"})
+        self.assertEqual(musica.valores_de_antes({**antes, "21": "white"}), {"21": "white", "22": 1000, "23": 500})
+        self.assertEqual(musica.valores_de_antes({**antes, "21": "colour"}), {"21": "colour", "24": "00f003e803e8"})
+
+    def test_uno_lento_no_frena_al_otro(self):
+        self.focos_falsos["id0"].demora = 0.4
+        focos.controlar("music", activado=True)
+        self._esperar(lambda: len(self._colores("id1")) > 15, "el foco lento frenó al otro")
+        self.assertLess(len(self._colores("id0")), 8)
+
+    def test_uno_sin_respuesta_no_corta_la_musica_y_se_suma_al_volver(self):
+        self.focos_falsos["id0"].responde = False
+        focos.controlar("music", activado=True)
+        self._esperar(lambda: len(self._colores("id1")) > 3 and musica.SINCRO.espera_a("id0"), "se cortó la música")
+        self.assertFalse(musica.SINCRO.activa_en("id0"))
+        with self.assertRaisesRegex(RuntimeError, "no responde"):
+            focos.estado(focos.cargar()[0])
+        self.focos_falsos["id0"].responde = True
+        self._esperar(lambda: self._colores("id0"), "no volvió a sumarse")
+        self.assertTrue(musica.SINCRO.activa_en("id0"))
+
+    def test_si_se_corta_a_mitad_se_reconecta(self):
+        focos.controlar("music", activado=True)
+        self._esperar(lambda: self._colores("id0"), "no arrancó")
+        self.focos_falsos["id0"].responde = False
+        self._esperar(lambda: musica.SINCRO.espera_a("id0"), "no notó el corte")
+        self.focos_falsos["id0"].responde = True
+        self._esperar(lambda: musica.SINCRO.activa_en("id0"), "no se reconectó")
+
+    def test_ninguno_responde(self):
+        for foco in self.focos_falsos.values():
+            foco.responde = False
+        focos.controlar("music", activado=True)
+        self._esperar(lambda: not musica.SINCRO.activa, "siguió sin focos")
+        self.assertIn("no responde", musica.SINCRO.error)
+
+    def test_frases_para_los_dos(self):
+        for frase in ("sincroniza los dos focos con la música", "que las dos luces sigan la música",
+                      "sincroniza ambos focos con la música", "sincroniza las luces con la música"):
+            with self.subTest(frase=frase):
+                self.assertEqual(focos.detectar(frase),
+                                 ("lights_control", {"light": "todas", "action": "music", "enabled": True}))
+
+
+class FocoDeMusica(FocoFalso):
+    demora = 0.0
+
+    def set_value(self, dp, valor, nowait=False):
+        time.sleep(self.demora)
+        return super().set_value(dp, valor, nowait)
+
+    def set_multiple_values(self, valores, nowait=False):
+        return super().set_multiple_values(valores)
+
+    def set_socketPersistent(self, _persistente):
+        pass
+
+    def close(self):
+        pass
 
 
 class NubeTests(Base):

@@ -47,9 +47,11 @@ MIN_ENTRE_ENVIOS_S = 0.05  # un golpe se manda enseguida, sin esperar el próxim
 PASO_TONO_GOLPE = 47
 INTENTOS_CONEXION = 4
 ESPERA_REINTENTO_S = 0.8
+REINTENTO_FOCO_S = 10  # un foco que no contesta se prueba de nuevo mientras sigue la música
+FALLOS_PARA_RECONECTAR = 3
 
 
-def _con_paciencia(trabajo, descripcion: str):
+def _con_paciencia(trabajo, descripcion: str, cancelado=lambda: False):
     """El foco tarda un momento en soltar la conexión anterior: se reintenta unas veces antes de rendirse."""
     for intento in range(INTENTOS_CONEXION):
         try:
@@ -58,6 +60,8 @@ def _con_paciencia(trabajo, descripcion: str):
             respuesta = {"Error": str(error)}
         if not focos_mod._error(respuesta):
             return respuesta
+        if cancelado():
+            break
         if intento < INTENTOS_CONEXION - 1:
             time.sleep(ESPERA_REINTENTO_S)
     raise RuntimeError(f"{descripcion}: {focos_mod._error(respuesta)}")
@@ -169,6 +173,14 @@ def valor_control(h: int, s: int, v: int, transicion: int) -> str:
     return "%x" % transicion + focos_mod.hsv_a_hex(h, s, v) + "00000000"
 
 
+def _cerrar(dispositivo) -> None:
+    try:
+        dispositivo.set_socketPersistent(False)
+        dispositivo.close()
+    except Exception:
+        pass
+
+
 def _vaciar(dispositivo) -> None:
     conexion = getattr(dispositivo, "socket", None)
     if conexion is None:
@@ -186,6 +198,121 @@ def _vaciar(dispositivo) -> None:
             pass
 
 
+def valores_de_antes(anterior: dict) -> dict:
+    """Los DP para devolver un foco a como estaba: el modo y solo los datos de ese modo. Mandar también el brillo y
+    la temperatura del blanco lo pasaba a blanco (2026-12-17: estaba en una escena y volvía en blanco)."""
+    del_modo = {"white": ("22", "23"), "colour": ("24",), "scene": ("25",)}.get(str(anterior.get("21")), ())
+    return {k: anterior[k] for k in ("21", *del_modo) if anterior.get(k) is not None}
+
+
+class _Emisor(threading.Thread):
+    """El hilo de un foco (2026-12-17, dos focos a la vez): mantiene su conexión y manda siempre el último valor.
+
+    Con un solo hilo para todos, un foco con mal Wi-Fi frenaba a los demás y uno sin respuesta cortaba la música.
+    Ahora cada uno va por su lado: el que no contesta se reintenta cada ``REINTENTO_FOCO_S`` y se suma al volver."""
+
+    def __init__(self, sincro: "SincroMusica", foco: focos_mod.Foco) -> None:
+        super().__init__(name="JarvisLucesMusicaFoco", daemon=True)
+        self.sincro, self.foco = sincro, foco
+        self.conectado = self.probado = False
+        self.error: str | None = None
+        self._condicion = threading.Condition()
+        self._valor: str | None = None
+        self._encargos: list[dict] = []
+        self._fin = False
+
+    def mandar(self, valor: str) -> None:
+        with self._condicion:
+            self._valor = valor  # si el foco viene atrasado, lo viejo se saltea
+            self._condicion.notify()
+
+    def encargar(self, valores: dict) -> None:
+        with self._condicion:
+            self._encargos.append(valores)
+            self._condicion.notify()
+
+    def cerrar(self) -> None:
+        with self._condicion:
+            self._fin = True
+            self._condicion.notify()
+
+    def _conectar(self):
+        foco = self.foco
+        no_responde = f"La luz «{foco.nombre}» no responde"
+        with focos_mod.candado(foco.id):
+            dispositivo = focos_mod._dispositivo(foco)
+            try:
+                estado = _con_paciencia(dispositivo.status, no_responde, lambda: self._fin)
+                if "dps" not in (estado or {}):
+                    raise RuntimeError(f"{no_responde}.")
+                if self._fin:
+                    raise RuntimeError("La música terminó antes de conectar.")
+                # Al volver a conectarse no se pisa: lo que hay que devolver es lo de antes de la música.
+                self.sincro._anteriores.setdefault(foco.id, dict(estado["dps"]))
+                dispositivo.set_socketPersistent(True)  # desde acá, una sola conexión hasta el final
+                _con_paciencia(lambda: dispositivo.set_multiple_values(
+                    {focos_mod._dp(dispositivo, "switch", "20"): True,
+                     focos_mod._dp(dispositivo, "mode", "21"): "colour"}), no_responde, lambda: self._fin)
+            except Exception:
+                _cerrar(dispositivo)
+                raise
+            return dispositivo
+
+    def _marcar(self, conectado: bool) -> None:
+        self.conectado = conectado
+        (self.sincro._sin_respuesta.discard if conectado else self.sincro._sin_respuesta.add)(self.foco.id)
+        self.probado = True
+        self.sincro._avisar()
+
+    def run(self) -> None:
+        dispositivo, ultimo, fallos, vaciar = None, None, 0, 0.0
+        while not self._fin:
+            if dispositivo is None:
+                try:
+                    dispositivo = self._conectar()
+                except Exception as error:
+                    if self._fin:
+                        break
+                    if self.error is None:
+                        logging.warning("Música: %s; sigo con las demás y la reintento.", error)
+                    self.error = str(error)
+                    self._marcar(False)
+                    with self._condicion:
+                        self._condicion.wait_for(lambda: self._fin, REINTENTO_FOCO_S)
+                    continue
+                self.error, ultimo, fallos, vaciar = None, None, 0, time.monotonic() + 5
+                self._marcar(True)
+            with self._condicion:
+                self._condicion.wait_for(lambda: self._fin or self._encargos or self._valor not in (None, ultimo), 1)
+                encargos, self._encargos, valor = self._encargos, [], self._valor
+            if self._fin:
+                break
+            if time.monotonic() > vaciar:  # lo que el foco haya mandado y nadie leyó (con nowait no se lee nada)
+                vaciar = time.monotonic() + 5
+                _vaciar(dispositivo)
+            bien = True
+            for valores in encargos:
+                bien = self._enviar(lambda: dispositivo.set_multiple_values(valores, nowait=True)) and bien
+            if valor is not None and valor != ultimo:
+                ultimo = valor
+                bien = self._enviar(lambda: dispositivo.set_value(focos_mod._dp(dispositivo, "music", "28"), valor,
+                                                                  nowait=True)) and bien
+            fallos = 0 if bien else fallos + 1
+            if fallos >= FALLOS_PARA_RECONECTAR:
+                logging.info("Música: se cortó la conexión con «%s»; la vuelvo a abrir.", self.foco.nombre)
+                _cerrar(dispositivo)
+                dispositivo = None
+        if dispositivo is not None:
+            _cerrar(dispositivo)
+
+    def _enviar(self, trabajo) -> bool:
+        try:
+            return not focos_mod._error(trabajo())
+        except Exception:
+            logging.debug("Un envío a «%s» falló.", self.foco.nombre, exc_info=True)
+            return False
+
+
 class SincroMusica:
     def __init__(self) -> None:
         self._hilo: threading.Thread | None = None
@@ -200,6 +327,7 @@ class SincroMusica:
         self._encargos: queue.Queue = queue.Queue()
         self._cambio = False
         self._inicio = 0.0
+        self._sin_respuesta: set[str] = set()  # elegidos que ahora no contestan: no están siguiendo la música
         self._extras: dict[str, dict] = {}  # lo encargado durante la música (temporizador, «no molestar»)
         self._color: tuple[int, int, int] = (0, 170, 255)
         self.al_cambiar = None  # lo pone la vista de Luces: se llama (desde el hilo) al empezar o terminar
@@ -209,7 +337,11 @@ class SincroMusica:
         return self._hilo is not None and self._hilo.is_alive()
 
     def activa_en(self, foco_id: str) -> bool:
-        return self.activa and any(f.id == foco_id for f in self.focos)
+        return self.activa and foco_id not in self._sin_respuesta and any(f.id == foco_id for f in self.focos)
+
+    def espera_a(self, foco_id: str) -> bool:
+        """Elegido para la música, pero ahora no contesta (se lo reintenta cada ``REINTENTO_FOCO_S``)."""
+        return self.activa and foco_id in self._sin_respuesta
 
     def iniciar(self, focos: list[focos_mod.Foco], *, estilo: str | None = None, sensibilidad: int | None = None,
                 color: tuple[int, int, int] | None = None) -> str:
@@ -283,49 +415,41 @@ class SincroMusica:
     def _correr(self) -> None:
         import jarvis_audio_movil
 
-        dispositivos = {}
         self._anteriores = {}
+        self._sin_respuesta = set()
+        self._encargos = queue.Queue()
+        emisores = {foco.id: _Emisor(self, foco) for foco in self.focos}
         try:
-            self._encargos = queue.Queue()
-            for foco in self.focos:
-                with focos_mod.candado(foco.id):
-                    dispositivo = focos_mod._dispositivo(foco)
-                    estado = _con_paciencia(dispositivo.status, f"La luz «{foco.nombre}» no responde")
-                    if "dps" not in (estado or {}):
-                        raise RuntimeError(f"La luz «{foco.nombre}» no responde.")
-                    self._anteriores[foco.id] = dict(estado["dps"])
-                    dispositivo.set_socketPersistent(True)  # desde acá, una sola conexión hasta el final
-                    _con_paciencia(lambda: dispositivo.set_multiple_values(
-                        {focos_mod._dp(dispositivo, "switch", "20"): True,
-                         focos_mod._dp(dispositivo, "mode", "21"): "colour"}), f"La luz «{foco.nombre}» no responde")
-                    dispositivos[foco.id] = dispositivo
             self._inicio = time.monotonic()
+            for emisor in emisores.values():
+                emisor.start()
+            # Se empieza con el primero que conteste; los demás se suman apenas se conectan.
+            while not any(e.conectado for e in emisores.values()):
+                if self._detener.wait(0.03):
+                    return
+                if all(e.probado for e in emisores.values()) and not any(e.conectado for e in emisores.values()):
+                    raise RuntimeError(next(e.error for e in emisores.values() if e.error))
             logging.info("Luces con la música: %s (estilo %s).", ", ".join(f.nombre for f in self.focos), self.estilo)
-            self._avisar()
-            self._bucle(jarvis_audio_movil.capturar(self._detener), dispositivos)
+            self._bucle(jarvis_audio_movil.capturar(self._detener), emisores)
         except Exception as error:
             self.error = str(error)
             logging.warning("Las luces dejaron de seguir la música: %s", error)
         finally:
-            for foco_id, dispositivo in dispositivos.items():
-                try:
-                    dispositivo.set_socketPersistent(False)
-                    dispositivo.close()
-                except Exception:
-                    pass
+            for emisor in emisores.values():
+                emisor.cerrar()
+            for emisor in emisores.values():
+                emisor.join(timeout=focos_mod.ESPERA_SEGUNDOS + 1)
             if self._restaurar:
                 self._volver_como_estaban()
             self._avisar()
 
-    def _bucle(self, bloques, dispositivos: dict) -> None:
+    def _bucle(self, bloques, emisores: dict) -> None:
         cabecera = next(bloques)
         frecuencia, canales = int.from_bytes(cabecera[:4], "big"), int.from_bytes(cabecera[4:6], "big")
         analizador = Analizador(frecuencia, self.estilo, self.sensibilidad, self._color)
         necesarias = int(frecuencia * VENTANA_S)
         acumulado = np.zeros(0, dtype=np.float32)
         proximo = ultimo_envio = 0.0
-        vaciar = time.monotonic() + 5
-        ultimo = None
         for bloque in bloques:
             if self._detener.is_set():
                 return
@@ -334,12 +458,8 @@ class SincroMusica:
                 analizador = Analizador(frecuencia, self.estilo, self.sensibilidad, self._color)
             while not self._encargos.empty():
                 foco_id, valores = self._encargos.get_nowait()
-                dispositivo = dispositivos.get(foco_id)
-                if dispositivo is not None:
-                    try:
-                        dispositivo.set_multiple_values(valores, nowait=True)
-                    except Exception:
-                        logging.debug("No se pudo mandar un encargo al foco.", exc_info=True)
+                if foco_id in emisores:
+                    emisores[foco_id].encargar(valores)
             muestras = np.frombuffer(bloque, dtype=np.int16).astype(np.float32) / 32768
             if canales > 1:
                 muestras = muestras[: len(muestras) // canales * canales].reshape(-1, canales).mean(axis=1)
@@ -353,37 +473,30 @@ class SincroMusica:
                 continue
             proximo = ahora + 1 / ENVIOS_POR_SEGUNDO
             ultimo_envio = ahora
-            if ahora > vaciar:  # lo que el foco haya mandado y nadie leyó (con nowait no se lee nada)
-                vaciar = ahora + 5
-                for dispositivo in dispositivos.values():
-                    _vaciar(dispositivo)
             h, s, v, transicion = analizador.color(ahora)
             self.ultimo = (h, s, v)
             valor = valor_control(h, s, v, transicion)
-            if valor == ultimo:
-                continue
-            ultimo = valor
-            for foco in self.focos:
-                dispositivo = dispositivos.get(foco.id)
-                try:
-                    dispositivo.set_value(focos_mod._dp(dispositivo, "music", "28"), valor, nowait=True)
-                except Exception:
-                    logging.debug("Un envío a «%s» falló.", foco.nombre, exc_info=True)
+            for emisor in emisores.values():  # el mismo valor a todos a la vez: cada uno lo manda en su hilo
+                emisor.mandar(valor)
 
     def _volver_como_estaban(self) -> None:
-        for foco in self.focos:
-            anterior = self._anteriores.get(foco.id)
-            if not anterior:
-                continue
+        def volver(foco: focos_mod.Foco, anterior: dict) -> None:
             try:
                 with focos_mod.candado(foco.id):
                     dispositivo = focos_mod._dispositivo(foco)
-                    valores = {k: v for k, v in anterior.items() if k in ("21", "22", "23", "24", "25")}
+                    valores = valores_de_antes(anterior)
                     valores[focos_mod._dp(dispositivo, "switch", "20")] = bool(anterior.get("20", True))
                     _con_paciencia(lambda: dispositivo.set_multiple_values(valores),
                                    f"No pude devolver «{foco.nombre}» a como estaba")
             except Exception:
                 logging.warning("No se pudo devolver «%s» a como estaba.", foco.nombre, exc_info=True)
+
+        hilos = [threading.Thread(target=volver, args=(f, self._anteriores[f.id]), daemon=True)
+                 for f in self.focos if self._anteriores.get(f.id)]
+        for hilo in hilos:
+            hilo.start()
+        for hilo in hilos:
+            hilo.join()
 
 
 SINCRO = SincroMusica()
