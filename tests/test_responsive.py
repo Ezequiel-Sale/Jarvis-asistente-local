@@ -32,6 +32,7 @@ class ConVentana(unittest.TestCase):
         except tk.TclError as error:
             self.skipTest(f"Sin Tk: {error}")
         self.root.withdraw()
+        self.root.maxsize(4000, 4000)  # la pantalla de GitHub es de 1024×768 y Windows no dejaba pasar de ahí
         self.addCleanup(self.root.destroy)
 
     def esperar(self, segundos):
