@@ -49,6 +49,10 @@ INTENTOS_CONEXION = 4
 ESPERA_REINTENTO_S = 0.8
 REINTENTO_FOCO_S = 10  # un foco que no contesta se prueba de nuevo mientras sigue la música
 FALLOS_PARA_RECONECTAR = 3
+# El foco cierra la conexión a los ~30 s sin recibir nada (medido 2026-12-18) y el envío siguiente se perdía sin
+# error: con un juego, que manda poco, las luces dejaban de responder. Con la conexión quieta se le manda un aviso.
+AVISO_DE_VIDA_S = 8
+REPASO_S = 2  # y cada tanto se repite el último color, por si uno se perdió
 
 
 def _con_paciencia(trabajo, descripcion: str, cancelado=lambda: False):
@@ -181,16 +185,20 @@ def _cerrar(dispositivo) -> None:
         pass
 
 
-def _vaciar(dispositivo) -> None:
+def _vaciar(dispositivo) -> bool:
+    """Lee y tira lo que mandó el foco. Devuelve False si el foco cerró la conexión."""
     conexion = getattr(dispositivo, "socket", None)
     if conexion is None:
-        return
+        return True
     try:
         conexion.setblocking(False)
         while conexion.recv(4096):
             pass
-    except (BlockingIOError, OSError):
-        pass
+        return False  # recv vacío: la cerró el foco
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
     finally:
         try:
             conexion.setblocking(True)
@@ -214,6 +222,7 @@ class _Emisor(threading.Thread):
     def __init__(self, sincro: "SincroMusica", foco: focos_mod.Foco) -> None:
         super().__init__(name="JarvisLucesMusicaFoco", daemon=True)
         self.sincro, self.foco = sincro, foco
+        self._destello: list[tuple[float, str | None]] = []  # (cuándo, qué color; None = se terminó)
         self.conectado = self.probado = False
         self.error: str | None = None
         self._condicion = threading.Condition()
@@ -230,6 +239,21 @@ class _Emisor(threading.Thread):
         with self._condicion:
             self._encargos.append(valores)
             self._condicion.notify()
+
+    def destellar(self, pasos: list[tuple[float, str]], duracion: float) -> None:
+        """Una seguidilla de colores (segundos, valor del DP 28) y después vuelve a lo último que se mandó. Una nueva
+        reemplaza a la que esté en curso; si el foco no está conectado, se pierde (no se guarda para después)."""
+        if not self.conectado:
+            return
+        ahora = time.monotonic()
+        with self._condicion:
+            self._destello = [*((ahora + cuando, valor) for cuando, valor in pasos), (ahora + duracion, None)]
+            self._condicion.notify()
+
+    def _pendiente(self, ultimo: str | None) -> bool:
+        if self._fin or self._encargos or self._destello and self._destello[0][0] <= time.monotonic():
+            return True
+        return not self._destello and self._valor not in (None, ultimo)
 
     def cerrar(self) -> None:
         with self._condicion:
@@ -265,7 +289,7 @@ class _Emisor(threading.Thread):
         self.sincro._avisar()
 
     def run(self) -> None:
-        dispositivo, ultimo, fallos, vaciar = None, None, 0, 0.0
+        dispositivo, ultimo, fallos, revisar, enviado = None, None, 0, 0.0, 0.0
         while not self._fin:
             if dispositivo is None:
                 try:
@@ -280,17 +304,36 @@ class _Emisor(threading.Thread):
                     with self._condicion:
                         self._condicion.wait_for(lambda: self._fin, REINTENTO_FOCO_S)
                     continue
-                self.error, ultimo, fallos, vaciar = None, None, 0, time.monotonic() + 5
+                self.error, ultimo, fallos, revisar, enviado = None, None, 0, time.monotonic() + 1, time.monotonic()
                 self._marcar(True)
             with self._condicion:
-                self._condicion.wait_for(lambda: self._fin or self._encargos or self._valor not in (None, ultimo), 1)
-                encargos, self._encargos, valor = self._encargos, [], self._valor
+                espera = max(0.0, self._destello[0][0] - time.monotonic()) if self._destello else 1
+                self._condicion.wait_for(lambda: self._pendiente(ultimo), min(1, espera))
+                encargos, self._encargos = self._encargos, []
+                valor = None if self._destello else self._valor
+                while self._destello and self._destello[0][0] <= time.monotonic():
+                    valor = self._destello.pop(0)[1] or self._valor  # atrasado, los pasos viejos se saltean
             if self._fin:
                 break
-            if time.monotonic() > vaciar:  # lo que el foco haya mandado y nadie leyó (con nowait no se lee nada)
-                vaciar = time.monotonic() + 5
-                _vaciar(dispositivo)
+            ahora = time.monotonic()
+            if ahora > revisar:  # lo que el foco haya mandado y nadie leyó (con nowait no se lee nada)
+                revisar = ahora + 1
+                if not _vaciar(dispositivo):
+                    logging.info("Luces: «%s» cerró la conexión; la vuelvo a abrir.", self.foco.nombre)
+                    _cerrar(dispositivo)
+                    dispositivo = None
+                    with self._condicion:
+                        self._encargos = encargos + self._encargos
+                    continue
+            if not encargos and valor == ultimo and not self._destello:
+                if ahora - enviado > REPASO_S and valor is not None:
+                    ultimo = None
+                elif ahora - enviado > AVISO_DE_VIDA_S:
+                    enviado = ahora
+                    self._enviar(lambda: dispositivo.heartbeat(nowait=True))
             bien = True
+            if encargos or valor is not None and valor != ultimo:
+                enviado = ahora
             for valores in encargos:
                 bien = self._enviar(lambda: dispositivo.set_multiple_values(valores, nowait=True)) and bien
             if valor is not None and valor != ultimo:
@@ -324,12 +367,14 @@ class SincroMusica:
         self._anteriores: dict[str, dict] = {}
         self.error: str | None = None
         self.ultimo: tuple[int, int, int] | None = None  # el último (H, S, V) mandado: las barras de la vista
+        self.ultimos: dict[str, tuple[int, int, int]] = {}  # con un juego, cada foco tiene su color
         self._encargos: queue.Queue = queue.Queue()
         self._cambio = False
         self._inicio = 0.0
         self._sin_respuesta: set[str] = set()  # elegidos que ahora no contestan: no están siguiendo la música
         self._extras: dict[str, dict] = {}  # lo encargado durante la música (temporizador, «no molestar»)
         self._color: tuple[int, int, int] = (0, 170, 255)
+        self.guion = None  # quién decide los colores si no es la música (un juego: ``jarvis_focos_juego``)
         self.al_cambiar = None  # lo pone la vista de Luces: se llama (desde el hilo) al empezar o terminar
 
     @property
@@ -345,37 +390,55 @@ class SincroMusica:
 
     def iniciar(self, focos: list[focos_mod.Foco], *, estilo: str | None = None, sensibilidad: int | None = None,
                 color: tuple[int, int, int] | None = None) -> str:
-        if self.activa and {f.id for f in focos} == {f.id for f in self.focos}:
+        if self.activa and self.guion is None and {f.id for f in focos} == {f.id for f in self.focos}:
             # Mismos focos: solo cambia cómo se analiza, sin cortar la conexión.
             self.estilo = estilo if estilo in ESTILOS else self.estilo
             self.sensibilidad = int(sensibilidad) if sensibilidad else self.sensibilidad
             self._color = color or self._color
             self._cambio = True
             return f"Ahora la música usa el estilo {NOMBRES_ESTILO[self.estilo].lower()} (sensibilidad {self.sensibilidad})."
-        self.detener(restaurar=False)
+        self.detener(restaurar=self.guion is not None)
+        self.guion = None
         self.focos = list(focos)
         self.estilo = estilo if estilo in ESTILOS else self.estilo
         self.sensibilidad = int(sensibilidad) if sensibilidad else self.sensibilidad
         self._color = color or (0, 170, 255)
+        self._arrancar()
+        cuales = focos_mod._cuales(self.focos)
+        return f"{cuales[0].upper()}{cuales[1:]} sigue{'n' if len(self.focos) > 1 else ''} la música (estilo {NOMBRES_ESTILO[self.estilo].lower()})."
+
+    def iniciar_guion(self, focos: list[focos_mod.Foco], guion) -> None:
+        """Los focos siguen a ``guion`` (``nombre`` y ``correr(sincro, detener, emisores)``)."""
+        self.detener()
+        self.guion, self.focos = guion, list(focos)
+        self._arrancar()
+
+    def _arrancar(self) -> None:
         self._restaurar = True
         self.error = None
+        self.ultimo, self.ultimos = None, {}
         self._extras = {}
         self._detener = threading.Event()
         self._hilo = threading.Thread(target=self._correr, name="JarvisLucesMusica", daemon=True)
         self._hilo.start()
-        cuales = focos_mod._cuales(self.focos)
-        return f"{cuales[0].upper()}{cuales[1:]} sigue{'n' if len(self.focos) > 1 else ''} la música (estilo {NOMBRES_ESTILO[self.estilo].lower()})."
+
+    @property
+    def que_sigue(self) -> str:
+        """«la música» o el nombre del juego, para los textos."""
+        return self.guion.nombre if self.guion is not None else "la música"
 
     def detener(self, restaurar: bool = True) -> str:
         hilo = self._hilo
         if hilo is None or not hilo.is_alive():
-            self._hilo = None
+            self._hilo = self.guion = None
             return "Las luces no estaban siguiendo la música."
         self._restaurar = restaurar
         self._detener.set()
         hilo.join(timeout=5)
-        self._hilo = None
-        return "Las luces dejaron de seguir la música."
+        texto = f"Las luces dejaron de seguir {self.que_sigue}."
+        self._hilo = self.guion = None
+        self.ultimos = {}
+        return texto
 
     def encargar(self, foco_id: str, valores: dict) -> None:
         """DP que hay que mandarle a un foco con la música andando: van por la misma conexión."""
@@ -387,7 +450,7 @@ class SincroMusica:
 
     def estado_de(self, foco_id: str) -> dict:
         """El estado de un foco que sigue la música, sin preguntarle (no acepta otra conexión)."""
-        h, _s, v = self.ultimo or (200, 1000, 500)
+        h, _s, v = self.ultimos.get(foco_id) or self.ultimo or (200, 1000, 500)
         anterior = self._anteriores.get(foco_id, {})
         extras = self._extras.get(foco_id, {})
         if "_fin_temporizador" in extras:
@@ -401,9 +464,10 @@ class SincroMusica:
                 "no_molestar": no_molestar if isinstance(no_molestar, bool) else None}
 
     def soltar(self, focos: list[focos_mod.Foco]) -> None:
-        """Una orden a mano a alguno de estos focos: se corta la música (sin restaurar, la orden manda)."""
+        """Una orden a mano a alguno de estos focos: se corta la música (sin restaurar, la orden manda). Con un juego,
+        los dos vuelven a como estaban y la orden va después: si no, el del techo quedaba con el color de la vida."""
         if self.activa and any(self.activa_en(f.id) for f in focos):
-            self.detener(restaurar=False)
+            self.detener(restaurar=self.guion is not None)
 
     def _avisar(self) -> None:
         if callable(self.al_cambiar):
@@ -415,6 +479,7 @@ class SincroMusica:
     def _correr(self) -> None:
         import jarvis_audio_movil
 
+        guion = self.guion
         self._anteriores = {}
         self._sin_respuesta = set()
         self._encargos = queue.Queue()
@@ -429,11 +494,16 @@ class SincroMusica:
                     return
                 if all(e.probado for e in emisores.values()) and not any(e.conectado for e in emisores.values()):
                     raise RuntimeError(next(e.error for e in emisores.values() if e.error))
+            if guion is not None:
+                guion.correr(self, self._detener, emisores)
+                return
             logging.info("Luces con la música: %s (estilo %s).", ", ".join(f.nombre for f in self.focos), self.estilo)
             self._bucle(jarvis_audio_movil.capturar(self._detener), emisores)
         except Exception as error:
             self.error = str(error)
-            logging.warning("Las luces dejaron de seguir la música: %s", error)
+            if guion is not None:
+                guion.fallo = True
+            logging.warning("Las luces dejaron de seguir %s: %s", self.que_sigue, error)
         finally:
             for emisor in emisores.values():
                 emisor.cerrar()

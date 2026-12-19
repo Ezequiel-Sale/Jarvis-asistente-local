@@ -367,3 +367,195 @@ class Rejilla(tk.Frame):
             self.grid_columnconfigure(columna, weight=1, uniform="rejilla")
         for indice, widget in enumerate(self._hijos):
             self._ubicar(widget, indice)
+
+
+# --- Filas que no se cortan (2026-12-18, pedido del usuario: al sumar AURA al encabezado, los botones de la derecha
+# quedaron fuera de la ventana) -------------------------------------------------------------------------------
+def pista(widget: tk.Misc, texto) -> None:
+    """Un cartelito al dejar el mouse encima. ``texto()`` devuelve qué dice ("" = nada)."""
+    estado: dict = {"tarea": None, "globo": None}
+
+    def cerrar(_e=None) -> None:
+        if estado["tarea"] is not None:
+            widget.after_cancel(estado["tarea"])
+            estado["tarea"] = None
+        if estado["globo"] is not None:
+            estado["globo"].destroy()
+            estado["globo"] = None
+
+    def abrir() -> None:
+        estado["tarea"] = None
+        dice = texto()
+        if not dice or not widget.winfo_exists():
+            return
+        globo = estado["globo"] = tk.Toplevel(widget)
+        globo.overrideredirect(True)
+        globo.attributes("-topmost", True)
+        tk.Label(globo, text=dice, bg=color("PANEL_LIGHT"), fg=color("TEXT"), font=("Segoe UI", 9), padx=8, pady=4,
+                 highlightthickness=1, highlightbackground=color("BORDER_STRONG")).pack()
+        globo.geometry(f"+{widget.winfo_rootx()}+{widget.winfo_rooty() + widget.winfo_height() + 4}")
+
+    def entrar(_e) -> None:
+        cerrar()
+        estado["tarea"] = widget.after(450, abrir)
+
+    widget.bind("<Enter>", entrar, add="+")
+    for evento in ("<Leave>", "<ButtonPress>", "<Destroy>"):
+        widget.bind(evento, cerrar, add="+")
+
+
+class FilaFluida(tk.Frame):
+    """Una fila de botones (o lo que sea) que nunca se corta: si no entran, primero se abrevian los textos y, si aun
+    así no alcanza, siguen en la línea de abajo. Lo que se agregue más adelante se acomoda igual.
+
+    ``agregar(widget, textos=("＋  NUEVA CONVERSACIÓN", "＋  NUEVA", "＋"))``: del más largo al más corto. Los widgets son
+    hijos de la fila. ``sola=False``: no mira su propio ancho, la acomoda quien la usa (``acomodar(ancho)``)."""
+
+    def __init__(self, padre: tk.Misc, *, separacion: int = 8, fondo: str = "BG", alineada: str = "w",
+                 sola: bool = True) -> None:
+        super().__init__(padre, bg=color(fondo))
+        self.separacion, self.alineada, self.sola = round(separacion * escala(padre)), alineada, sola
+        self.al_cambiar = None  # lo llama cuando cambia el tamaño de algo de adentro (con ``sola=False``)
+        self._fondo = color(fondo)
+        self._items: list[dict] = []
+        self._lineas: list[tk.Frame] = []
+        self._plan = None
+        self._medidas: dict[tuple, int] = {}
+        if sola:
+            self.bind("<Configure>", lambda _e: self._luego(), add="+")
+
+    def agregar(self, widget: tk.Widget, textos: tuple[str, ...] = (), *, visible: bool = True) -> tk.Widget:
+        self._items.append({"widget": widget, "textos": tuple(textos), "visible": visible})
+        widget.bind("<Configure>", lambda _e: self._luego(), add="+")
+        if len(textos) > 1:
+            pista(widget, lambda: "" if str(widget.cget("text")) == textos[0] else textos[0].split("  ", 1)[-1].capitalize())
+        self._luego()
+        return widget
+
+    def mostrar(self, widget: tk.Widget, visible: bool) -> None:
+        for item in self._items:
+            if item["widget"] is widget and item["visible"] != visible:
+                item["visible"] = visible
+                self._luego(0)
+
+    def _luego(self, ms: int = 15) -> None:
+        postergar(self, self._ahora, ms, clave="fila")
+
+    def _ahora(self) -> None:
+        if self.al_cambiar is not None:
+            self.al_cambiar()
+        elif self.sola and self.winfo_width() > 1:
+            self.acomodar(self.winfo_width())
+
+    def _medir(self, item: dict, cual: int) -> int:
+        widget = item["widget"]
+        if not item["textos"]:
+            return widget.winfo_reqwidth()
+        texto = item["textos"][cual]
+        clave = (str(widget), texto, str(widget.cget("font")), widget.winfo_fpixels("1i"))
+        if clave not in self._medidas:
+            actual = widget.cget("text")
+            widget.configure(text=texto)
+            self._medidas[clave] = widget.winfo_reqwidth()
+            widget.configure(text=actual)
+        return self._medidas[clave]
+
+    def _niveles(self, visibles: list[dict]):
+        """Cada vuelta abrevia un texto más: primero todos pasan al segundo, después al tercero…"""
+        cuales = [0] * len(visibles)
+        yield list(cuales)
+        for corte in range(1, max((len(i["textos"]) for i in visibles), default=1)):
+            for n, item in enumerate(visibles):
+                if len(item["textos"]) > corte:
+                    cuales[n] = corte
+                    yield list(cuales)
+
+    def _ancho(self, visibles: list[dict], cuales: list[int]) -> int:
+        return sum(self._medir(i, c) for i, c in zip(visibles, cuales)) + self.separacion * max(0, len(visibles) - 1)
+
+    def ancho_completo(self) -> int:
+        visibles = [i for i in self._items if i["visible"]]
+        return self._ancho(visibles, [0] * len(visibles))
+
+    def ancho_minimo(self) -> int:
+        """En una sola línea, con todo abreviado."""
+        visibles = [i for i in self._items if i["visible"]]
+        return self._ancho(visibles, [max(0, len(i["textos"]) - 1) for i in visibles])
+
+    def acomodar(self, ancho: int) -> None:
+        visibles = [i for i in self._items if i["visible"]]
+        cuales = next((c for c in self._niveles(visibles) if self._ancho(visibles, c) <= ancho), None)
+        if cuales is not None:
+            lineas = [list(range(len(visibles)))]
+        else:
+            cuales, lineas, usado = [0] * len(visibles), [[]], 0
+            for n, item in enumerate(visibles):
+                opciones = range(max(1, len(item["textos"])))
+                cuales[n] = next((c for c in opciones if self._medir(item, c) <= ancho), opciones[-1])
+                mide = self._medir(item, cuales[n])
+                if lineas[-1] and usado + self.separacion + mide > ancho:
+                    lineas.append([])
+                    usado = 0
+                usado += mide + (self.separacion if lineas[-1] else 0)
+                lineas[-1].append(n)
+        plan = ([[str(visibles[n]["widget"]) for n in linea] for linea in lineas], cuales)
+        if plan == self._plan:
+            return
+        self._plan = plan
+        for item in self._items:
+            item["widget"].pack_forget()
+        while len(self._lineas) < len(lineas):
+            marco = tk.Frame(self, bg=self._fondo)
+            marco.lower()
+            self._lineas.append(marco)
+        for indice, marco in enumerate(self._lineas):
+            if indice >= len(lineas) or not lineas[indice]:
+                marco.pack_forget()
+                continue
+            marco.pack(anchor=self.alineada, pady=(self.separacion if indice else 0, 0))
+            for posicion, n in enumerate(lineas[indice]):
+                item = visibles[n]
+                if item["textos"]:
+                    item["widget"].configure(text=item["textos"][cuales[n]])
+                item["widget"].pack(in_=marco, side="left", padx=(self.separacion if posicion else 0, 0))
+
+
+def lado_a_lado(marco: tk.Frame, izquierda: tk.Widget, derecha: tk.Widget, *, minimo: int = 320, separacion: int = 16) -> None:
+    """``izquierda`` ocupa lo que sobra y ``derecha`` su tamaño; si a la izquierda le quedan menos de ``minimo`` px,
+    la derecha pasa abajo. Los dos son hijos de ``marco``, que no tiene otros."""
+    e = escala(marco)
+    estado = {"abajo": None}
+    marco.grid_columnconfigure(0, weight=1)
+
+    def acomodar() -> None:
+        ancho = marco.winfo_width() - 2 * int(float(str(marco.cget("padx")))) - 2 * int(str(marco.cget("highlightthickness")))
+        if ancho <= 1:
+            return
+        fluida = isinstance(derecha, FilaFluida)
+        necesita = derecha.ancho_completo() if fluida else derecha.winfo_reqwidth()
+        abajo = ancho < round(minimo * e) + round(separacion * e) + necesita
+        if fluida:
+            derecha.acomodar(ancho if abajo else 10 ** 6)
+        if abajo != estado["abajo"]:
+            estado["abajo"] = abajo
+            izquierda.grid(row=0, column=0, sticky="ew")
+            if abajo:
+                derecha.grid(row=1, column=0, sticky="w", padx=0, pady=(round(10 * e), 0))
+            else:
+                derecha.grid(row=0, column=1, sticky="e", padx=(round(separacion * e), 0), pady=0)
+
+    izquierda.grid(row=0, column=0, sticky="ew")
+    derecha.grid(row=0, column=1, sticky="e", padx=(round(separacion * e), 0))
+    marco.bind("<Configure>", lambda _e: postergar(marco, acomodar, 15, clave="lados"), add="+")
+    if isinstance(derecha, FilaFluida):
+        derecha.al_cambiar = lambda: postergar(marco, acomodar, 15, clave="lados")
+    else:
+        derecha.bind("<Configure>", lambda _e: postergar(marco, acomodar, 15, clave="lados"), add="+")
+
+
+def ajustar_renglones(etiqueta: tk.Label) -> tk.Label:
+    """El texto sigue en otro renglón en vez de cortarse a la derecha."""
+    etiqueta.configure(justify="left")
+    etiqueta.bind("<Configure>", lambda e: e.width > 30 and postergar(
+        etiqueta, lambda: etiqueta.configure(wraplength=e.width - 8), clave="ancho"), add="+")
+    return etiqueta

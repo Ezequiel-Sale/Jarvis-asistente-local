@@ -130,8 +130,8 @@ class VistaEnchufes:
         icono.jarvis_colores_propios = True
         icono.pack(side="right")
         self._dibujar_enchufe(icono, lado, bool(encendido))
-        tk.Label(fila, text=item["nombre"], bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 15, "bold"), anchor="w"
-                 ).pack(side="left", fill="x", expand=True)
+        kit.TextoDeslizante(fila, text=item["nombre"], bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 15, "bold")
+                            ).pack(side="left", fill="x", expand=True)
         grande, chica = textos_consumo(item.get("estado"), item.get("error"))
         tk.Label(caja, text=grande, bg=t.PANEL, fg=t.CYAN if encendido else t.MUTED,
                  font=("Segoe UI", 20, "bold"), anchor="w").pack(fill="x")

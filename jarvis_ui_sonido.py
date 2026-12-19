@@ -401,11 +401,11 @@ class VistaSonido:
         marco.pack(fill="both", expand=True)
         cabecera = tk.Frame(marco, bg=t.BG)
         cabecera.pack(fill="x")
-        kit.nota(cabecera, "Arrastrá las perillas: el cambio se oye al instante en Equalizer APO. Por voz: «subí los "
+        nota = kit.nota(cabecera, "Arrastrá las perillas: el cambio se oye al instante en Equalizer APO. Por voz: «subí los "
                  "graves de los auriculares», «subí la ganancia del micrófono a 10», «poné el ecualizador de los "
-                 "parlantes en plano».", fondo="BG").pack(side="left", fill="x", expand=True)
-        app._ui_button(cabecera, "↗  EDITOR DE EQUALIZER APO", self._abrir_editor, fg=t.MUTED).pack(
-            side="right", padx=(16, 0))
+                        "parlantes en plano».", fondo="BG")
+        kit.lado_a_lado(cabecera, nota, app._ui_button(cabecera, "↗  EDITOR DE EQUALIZER APO", self._abrir_editor,
+                                                       fg=t.MUTED))
 
         # Dispositivos (2026-12-14, pedido del usuario): las salidas y los micrófonos en dos filas; la que usa
         # Windows lleva «✓» y tocar una salida también saca el sonido por ella. Si no entran en una línea, siguen

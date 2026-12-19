@@ -295,10 +295,11 @@ class LightsActivity : JarvisActivity() {
 
     private fun musicCard(music: JSONObject?): View {
         val active = music?.optBoolean("active") == true
+        val game = if (active && music?.isNull("game") == false) music.optString("game") else ""
         return card(active).apply {
-            addView(monoLabel("MÚSICA", getColor(R.color.violet), 10f))
+            addView(monoLabel(if (game.isEmpty()) "MÚSICA" else "JUEGO", getColor(R.color.violet), 10f))
             addView(TextView(this@LightsActivity).apply {
-                text = if (active) "La luz sigue lo que suena en la PC." else
+                text = if (game.isNotEmpty()) "Las luces siguen $game: la vida y los golpes." else if (active) "La luz sigue lo que suena en la PC." else
                     "La luz sigue lo que suena en la PC (Spotify, YouTube, juegos)."
                 textSize = 13f
                 setTextColor(getColor(R.color.muted))
@@ -312,7 +313,7 @@ class LightsActivity : JarvisActivity() {
                 val key = option.optString("key")
                 styles.addView(chip(option.optString("name"), key == style) {
                     style = key
-                    if (active) send(musicBody(true)) else { renderedKey = ""; data?.let { render(it) } }
+                    if (active && game.isEmpty()) send(musicBody(true)) else { renderedKey = ""; data?.let { render(it) } }
                 }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { if (i < options.length() - 1) marginEnd = dp(6) })
             }
             addView(styles)

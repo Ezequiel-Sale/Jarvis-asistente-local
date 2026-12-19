@@ -93,6 +93,16 @@ class JuegoMixin:
 
         threading.Thread(target=cerrar, name="JarvisModoJuego", daemon=True).start()
 
+    def _vigilar_luces_de_juegos(self) -> None:
+        """Desde que arranca Jarvis: con un juego conocido (GTA VI) entre los programas abiertos, los focos lo siguen."""
+        import jarvis_focos_juego
+
+        try:
+            jarvis_focos_juego.VIGIA.querido = core.obtener_preferencia(jarvis_focos_juego.PREF_LUCES) != "0"
+        except Exception:
+            logging.debug("No se pudo leer si las luces siguen los juegos.", exc_info=True)
+        jarvis_focos_juego.VIGIA.vigilar()
+
     def _on_game_stopped(self) -> None:
         """Hilo de Tk. Recarga la GPU, reabre lo cerrado y cuenta lo que pasó mientras jugabas."""
         self._restore_gpu_after_game()

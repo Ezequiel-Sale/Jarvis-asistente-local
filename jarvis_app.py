@@ -434,6 +434,7 @@ class JarvisApp(
             self.metricas = None
         self.games_watcher = jarvis_games_watch.VigilanteJuegos(self.events)
         self.games_watcher.start()
+        self.root.after(5_000, self._vigilar_luces_de_juegos)
         threading.Thread(target=self._iniciar_alarmas_camaras, name="JarvisAlarmasInicio", daemon=True).start()
         reiniciar_docker = lambda: core.iniciar_servicios_docker(espera=120)  # noqa: E731
         self.services_watcher = jarvis_servicios.VigilanteServicios(self.events, [
@@ -1670,8 +1671,10 @@ class JarvisApp(
         if vigilante_mic is not None:
             vigilante_mic.stop()
         self.tv.detener()
+        import jarvis_focos_juego
         import jarvis_focos_musica
 
+        jarvis_focos_juego.VIGIA.apagar()
         jarvis_focos_musica.SINCRO.detener()  # los focos vuelven a como estaban antes de la música
         self.gpu_watcher.stop()
         vigilante_vram = self.__dict__.get("vram_watcher")

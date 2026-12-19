@@ -24,15 +24,17 @@ def boton_de(pagina: str) -> str:
     return "aura" if pagina in PAGINAS else pagina
 
 
-class Barra(tk.Frame):
+class Barra(kit.FilaFluida):
+    """Las pestañas de AURA; si no entran, siguen en otra línea."""
+
     def __init__(self, padre: tk.Misc, app) -> None:
-        super().__init__(padre, bg=t.BG)
+        super().__init__(padre, separacion=4)
         self.app = app
         self.botones: dict[str, tk.Label] = {}
         self.rayas: dict[str, tk.Frame] = {}
         for clave, texto in PESTANAS:
             celda = tk.Frame(self, bg=t.BG)
-            celda.pack(side="left", padx=(0, 4))
+            self.agregar(celda)
             boton = tk.Label(celda, text=texto, bg=t.BG, fg=t.MUTED, font=("Consolas", 10, "bold"), padx=14, pady=7,
                              cursor="hand2")
             boton.pack()

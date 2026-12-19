@@ -10,7 +10,9 @@ habla con los focos corre en otro hilo; los resultados vuelven como eventos ``lu
 import logging
 import threading
 
+import jarvis_core as core
 import jarvis_focos
+import jarvis_focos_juego
 import jarvis_focos_musica
 import jarvis_focos_nube
 
@@ -27,6 +29,8 @@ class FocosMixin:
                                            estilo=style)
         except (jarvis_focos.FocosNoConfigurados, jarvis_focos.FocoNoEncontrado) as error:
             raise RuntimeError(str(error)) from error
+        if action == "game" and enabled is not False:  # pedirlo también lo deja activado para las próximas veces
+            core.guardar_preferencia(jarvis_focos_juego.PREF_LUCES, "1")
         self._luces_refrescar_vista()
         return texto
 
@@ -85,7 +89,8 @@ class FocosMixin:
             resultado.append(item)
         return {"focos": resultado, "nube": jarvis_focos_nube.configurada(),
                 "musica": {"activa": sincro.activa, "focos": [f.id for f in sincro.focos] if sincro.activa else [],
-                           "estilo": sincro.estilo, "error": sincro.error}}
+                           "estilo": sincro.estilo, "error": sincro.error,
+                           "juego": sincro.guion.nombre if sincro.activa and sincro.guion is not None else None}}
 
     def _luces_cargar(self) -> None:
         self._luces_en_hilo(lambda: None, "JarvisLucesLeer")
@@ -131,7 +136,7 @@ class FocosMixin:
             "lights": [{"id": f["id"], "name": f["nombre"], "place": f["lugar"], "state": f["estado"],
                         "error": f["error"]} for f in datos["focos"]],
             "music": {"active": datos["musica"]["activa"], "lights": datos["musica"]["focos"],
-                      "style": datos["musica"]["estilo"], "styles": [
+                      "game": datos["musica"].get("juego"), "style": datos["musica"]["estilo"], "styles": [
                           {"key": k, "name": jarvis_focos_musica.NOMBRES_ESTILO[k]} for k in jarvis_focos_musica.ESTILOS]},
             "scenes": [{"key": n, "name": jarvis_focos.NOMBRES_ESCENA[n], "effect": n in jarvis_focos.EFECTOS,
                         "colors": jarvis_focos.colores_escena(n)} for n in jarvis_focos.TODAS_LAS_ESCENAS],

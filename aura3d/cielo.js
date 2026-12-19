@@ -143,6 +143,8 @@ export function crearCielo(scene, { centro, evitar, suelo, luz }) {
   const geoNieve = new THREE.BufferGeometry(); geoNieve.setAttribute('position', new THREE.BufferAttribute(caer, 3));
   const nieve = new THREE.Points(geoNieve, new THREE.PointsMaterial({ color: '#f4f8ff', size: 0.06, transparent: true, opacity: 0.9, toneMapped: false }));
   nieve.frustumCulled = false; scene.add(nieve);
+  // La lluvia y la nieve no se tocan: para el rayo del clic cada gota «ocupa» un metro y tapaba los aparatos.
+  lluvia.raycast = nieve.raycast = () => {};
 
   const niebla = scene.fog;
   let datos = null, gotas = 0, velocidad = 0, inclinacion = 0, relampago = 0, proximo = 0, luzBase = null;

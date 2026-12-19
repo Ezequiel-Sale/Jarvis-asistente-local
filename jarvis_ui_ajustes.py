@@ -94,7 +94,7 @@ def construir(app, cuerpo: tk.Frame) -> dict[str, tk.Frame]:
         titulo = tk.Label(textos, text=nombre, bg=t.BG, fg=t.TEXT, font=("Segoe UI", 10, "bold"), anchor="w")
         titulo.pack(fill="x")
         detalle = tk.Label(textos, text=resumen, bg=t.BG, fg=t.MUTED, font=("Segoe UI", 8), anchor="w")
-        detalle.pack(fill="x")
+        kit.ajustar_renglones(detalle).pack(fill="x")
         for widget in (boton, icono, textos, titulo, detalle):
             widget.bind("<Button-1>", lambda _e, g=ident: mostrar(app, g))
         boton.jarvis_visible = True

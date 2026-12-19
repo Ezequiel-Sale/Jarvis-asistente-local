@@ -14,13 +14,16 @@ class EcoPistaTests(unittest.TestCase):
                 "Muéstrame la cámara del frente",
             "abre Claude Code. Nombres:": "abre Claude Code",
             "Órdenes para Jarvis: pausa el video": "pausa el video",
+            "Claude Code: acomodar Jarvis": "acomodar Jarvis",  # 2026-12-18
+            "Claude Code. ¿Qué hora es?": "¿Qué hora es?",
         }
         for texto, esperado in casos.items():
             with self.subTest(texto=texto):
                 self.assertEqual(core.quitar_eco_pista(texto), esperado)
 
     def test_lo_que_dice_el_usuario_queda(self):
-        for texto in ("abre Claude Code", "cambia los nombres de las rutinas", "pon el monitor 2", ""):
+        for texto in ("abre Claude Code", "Claude Code", "Claude Code.", "Claude, arregla el widget", "Claude: arregla el widget",
+                      "Claude Code, arregla el widget", "Jarvis a la izquierda y Claude Code a la derecha", "cambia los nombres de las rutinas", "pon el monitor 2", ""):
             with self.subTest(texto=texto):
                 self.assertEqual(core.quitar_eco_pista(texto), texto)
 

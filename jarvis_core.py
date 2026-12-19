@@ -665,7 +665,10 @@ def prompt_stt() -> str:
 # 2026-12-13: Whisper a veces copia la pista alrededor de lo dicho («Claude Code. Nombres: Muéstrame la cámara
 # del frente. Claude Code. Nombres:»). Los rótulos con dos puntos de la pista nunca los dice el usuario; «Claude
 # Code.» se quita solo pegado a «Nombres:» y al principio o tras un punto («abre Claude Code» queda).
+# 2026-12-18: también suelto al principio, con «:» o «.» y algo detrás («Claude Code: acomodar Jarvis»: la IA acomodó
+# también la ventana de Claude). Para hablarle a Claude se dice «Claude, …» (``jarvis_claude.detectar``): eso queda.
 _ECO_PISTA = re.compile(
+    r"^Claude\s+Code\s*[.:]\s*(?=\w|¿|¡)(?!Nombres\s*:)|"
     r"(?:(?:^|(?<=[.!?]\s))Claude\s+Code\s*[.,]\s*)?\bNombres\s*:|\bÓrdenes\s+para\s+Jarvis\s*:",
     re.IGNORECASE,
 )

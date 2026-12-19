@@ -25,6 +25,8 @@ import tkinter as tk
 from tkinter import ttk
 
 import jarvis_focos as focos
+import jarvis_core as core
+import jarvis_focos_juego as luces_juego
 import jarvis_focos_musica as musica
 import jarvis_theme as t
 import jarvis_ui_kit as kit
@@ -192,7 +194,7 @@ def colores_escena(nombre: str, color: str | None = None) -> list[str]:
     return focos.colores_escena(nombre, color) or [t.BORDER_STRONG]
 
 
-def detalle_foco(estado: dict | None, error: str | None, con_musica: bool) -> str:
+def detalle_foco(estado: dict | None, error: str | None, con_musica: bool, juego: str | None = None) -> str:
     """«Blanco cálido · 70 % · se apaga en 25 min»."""
     if error:
         return "No responde: ¿está prendido de la pared?"
@@ -201,7 +203,7 @@ def detalle_foco(estado: dict | None, error: str | None, con_musica: bool) -> st
     if not estado["encendida"]:
         partes = ["Apagada"]
     elif con_musica:
-        partes = ["Siguiendo la música"]
+        partes = [f"Siguiendo {juego or 'la música'}"]
     elif estado["modo"] == "escena":
         partes = ["Escena " + focos.NOMBRES_ESCENA.get(estado.get("escena") or "", "")]
     elif estado["modo"] == "color":
@@ -375,10 +377,11 @@ class VistaLuces:
 
     def _armar_barra(self, barra: tk.Frame) -> None:
         e = self.e
-        self.nombre_barra = tk.Label(barra, text="", bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 11, "bold"),
+        izquierda = tk.Frame(barra, bg=t.PANEL)
+        self.nombre_barra = tk.Label(izquierda, text="", bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 11, "bold"),
                                      width=14, anchor="w")
         self.nombre_barra.pack(side="left")
-        self.caja_velocidad = tk.Frame(barra, bg=t.PANEL)
+        self.caja_velocidad = tk.Frame(izquierda, bg=t.PANEL)
         self.caja_velocidad.pack(side="left", fill="x", expand=True, padx=(10, 20))
         tk.Label(self.caja_velocidad, text="VELOCIDAD", bg=t.PANEL, fg=t.MUTED, font=("Consolas", 8, "bold")).pack(
             side="left")
@@ -386,17 +389,15 @@ class VistaLuces:
         self.velocidad.poner(50)
         self.velocidad.lienzo.configure(height=round(28 * e))
         self.velocidad.lienzo.pack(side="left", fill="x", expand=True)
-        derecha = tk.Frame(barra, bg=t.PANEL)
-        derecha.pack(side="right")
-        tk.Label(derecha, text="APAGAR EN", bg=t.PANEL, fg=t.MUTED, font=("Consolas", 8, "bold")).pack(
-            side="left", padx=(0, 6))
+        derecha = kit.FilaFluida(barra, separacion=4, fondo="PANEL", sola=False)
+        derecha.agregar(tk.Label(derecha, text="APAGAR EN", bg=t.PANEL, fg=t.MUTED, font=("Consolas", 8, "bold")))
         self.chips_minutos: dict[int, tk.Button] = {}
         for minutos in (*MINUTOS_RAPIDOS, 0):
             texto = "✕" if not minutos else (f"{minutos}′" if minutos < 60 else f"{minutos // 60} h")
             chip = kit.boton(derecha, texto, lambda m=minutos: self._ejecutar({"action": "timer", "minutes": m}),
                              fg="ERROR" if not minutos else None, padx=round(10 * e), pady=round(4 * e))
-            chip.pack(side="left", padx=2)
-            self.chips_minutos[minutos] = chip
+            self.chips_minutos[minutos] = derecha.agregar(chip)
+        kit.lado_a_lado(barra, izquierda, derecha, minimo=360)
 
     def _mostrar_pestana(self, clave: str) -> None:
         self._escribir_pendiente()
@@ -430,7 +431,7 @@ class VistaLuces:
             estado = item.get("estado")
             encendida = (estado or {}).get("encendida") if not item.get("error") else None
             self._tarjeta(item["id"], (item.get("lugar") or "Sin lugar").upper(), item["nombre"],
-                          detalle_foco(estado, item.get("error"), item["id"] in activos), color_de_estado(estado),
+                          detalle_foco(estado, item.get("error"), item["id"] in activos, musica_datos.get("juego")), color_de_estado(estado),
                           encendida, (estado or {}).get("brillo") or 0)
         self._tarjeta_nuevo()
         self._tarjeta_musica(bool(musica_datos.get("activa")))
@@ -475,7 +476,7 @@ class VistaLuces:
             r = lado * 0.22
             bombita.create_oval(lado / 2 - r, lado / 2 - r, lado / 2 + r, lado / 2 + r, outline=t.BORDER_STRONG,
                                 width=2)
-        titulo = tk.Label(fila, text=nombre, bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 17, "bold"), anchor="w")
+        titulo = kit.TextoDeslizante(fila, text=nombre, bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 17, "bold"))
         titulo.pack(side="left", fill="x", expand=True)
         texto = tk.Label(caja, text=detalle, bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 9), anchor="w", justify="left",
                          wraplength=round((ANCHO_TARJETA - 40) * e))
@@ -498,7 +499,8 @@ class VistaLuces:
     def _tarjeta_musica(self, activa: bool) -> None:
         e = self.e
         caja = self._caja(elegida=activa)
-        tk.Label(caja, text=f"MÚSICA · {self._nombre_musica(activa)}", bg=t.PANEL, fg=t.VIOLET, font=("Consolas", 8, "bold"), anchor="w").pack(fill="x")
+        juego = (self.datos.get("musica") or {}).get("juego") if activa else None
+        tk.Label(caja, text=f"JUEGO · {juego}" if juego else f"MÚSICA · {self._nombre_musica(activa)}", bg=t.PANEL, fg=t.VIOLET, font=("Consolas", 8, "bold"), anchor="w").pack(fill="x")
         self.barras = tk.Canvas(caja, height=round(52 * e), bg=t.PANEL, highlightthickness=0, bd=0)
         self.barras.jarvis_colores_propios = True  # con la música, el color que se manda al foco
         self.barras.pack(fill="x", pady=(round(8 * e), 0))
@@ -511,7 +513,7 @@ class VistaLuces:
                                    fg=t.ORB_BRIGHT, activebackground=t.HOVER, activeforeground=t.TEXT, relief="flat",
                                    font=("Segoe UI", 9, "bold"), padx=10, pady=round(5 * e), cursor="hand2")
         menu = tk.Menu(menu_boton, tearoff=False, bg=t.PANEL, fg=t.TEXT, activebackground=t.HOVER,
-                       activeforeground=t.CYAN)
+                       activeforeground=t.CYAN, selectcolor=t.CYAN)
         for estilo in musica.ESTILOS:
             menu.add_radiobutton(label=musica.NOMBRES_ESTILO[estilo], value=estilo,
                                  variable=self._variable_estilo(), command=lambda s=estilo: self._elegir_estilo(s))
@@ -519,6 +521,12 @@ class VistaLuces:
         for nombre, valor in SENSIBILIDADES:
             menu.add_radiobutton(label=f"Sensibilidad {nombre}", value=valor, variable=self._variable_sensibilidad(),
                                  command=lambda v=valor: self._elegir_sensibilidad(v))
+        menu.add_separator()
+        # Con palabras: la tilde del menú, negra sobre el fondo oscuro, no se veía y el usuario lo apagó creyendo que
+        # lo prendía (2026-12-18).
+        sigue = luces_juego.VIGIA.querido
+        menu.add_command(label="Al jugar GTA VI: " + ("ACTIVADO  (tocá para apagarlo)" if sigue else "APAGADO  (tocá para activarlo)"),
+                         foreground=t.CYAN if sigue else t.ERROR, command=self._alternar_juego)
         menu_boton.configure(menu=menu)
         menu_boton.pack(side="left", padx=(8, 0))
         self._animando = activa
@@ -540,6 +548,18 @@ class VistaLuces:
         if not hasattr(self, "_var_estilo"):
             self._var_estilo = tk.StringVar(master=self.page, value=self.estilo)
         return self._var_estilo
+
+    def _alternar_juego(self) -> None:
+        """Que los focos sigan GTA VI al abrirlo (2026-12-18). Se guarda y rige ya."""
+        querido = not luces_juego.VIGIA.querido
+        luces_juego.VIGIA.querido = querido
+        core.guardar_preferencia(luces_juego.PREF_LUCES, "1" if querido else "0")
+        self._ejecutar({"action": "game", "enabled": querido})
+        self._repintar_tras_el_menu()
+
+    def _repintar_tras_el_menu(self) -> None:
+        """Redibujar las tarjetas destruye el menú: hacerlo desde su propio clic cerraba el programa (2026-12-18)."""
+        self.page.after(50, lambda: self.page.winfo_exists() and self._pintar_tarjetas())
 
     def _variable_sensibilidad(self) -> tk.IntVar:
         if not hasattr(self, "_var_sensibilidad"):
@@ -681,17 +701,21 @@ class VistaLuces:
                 argumentos["color"] = self.rueda.rgb()
             self._luego(argumentos)
 
+    def _musica_andando(self) -> bool:
+        datos = self.datos.get("musica") or {}
+        return bool(datos.get("activa")) and not datos.get("juego")
+
     def _elegir_estilo(self, estilo: str) -> None:
         self.estilo = estilo
-        if (self.datos.get("musica") or {}).get("activa"):
+        if self._musica_andando():
             self._alternar_musica(reiniciar=True)
         else:
-            self._pintar_tarjetas()
+            self._repintar_tras_el_menu()
 
     def _elegir_sensibilidad(self, valor: int) -> None:
         """Como el estilo: con la música andando se aplica ya (2026-12-17: antes recién al volver a sincronizar)."""
         self.sensibilidad = valor
-        if (self.datos.get("musica") or {}).get("activa"):
+        if self._musica_andando():
             self._alternar_musica(reiniciar=True)
 
     def _alternar_musica(self, reiniciar: bool = False) -> None:

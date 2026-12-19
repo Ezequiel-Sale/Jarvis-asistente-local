@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import time
 import tkinter as tk
+from tkinter import font as tkfont, ttk
 from datetime import datetime
 
 import jarvis_fuentes as fu
@@ -307,6 +308,8 @@ class Inicio:
 
         lienzo = tk.Canvas(page, bg=t.BG, highlightthickness=0, bd=0)
         lienzo.pack(fill="both", expand=True)
+        barra = ttk.Scrollbar(page, orient="vertical", command=lienzo.yview, style="Jarvis.Vertical.TScrollbar")
+        lienzo.configure(yscrollcommand=barra.set)
         cuerpo = tk.Frame(lienzo, bg=t.BG, padx=round(40 * e), pady=round(28 * e))
         item = lienzo.create_window((0, 0), window=cuerpo, anchor="nw")
         cuerpo.jarvis_scroll = lienzo
@@ -316,6 +319,12 @@ class Inicio:
             alto = max(lienzo.winfo_height(), cuerpo.winfo_reqheight())
             lienzo.itemconfigure(item, width=lienzo.winfo_width(), height=alto)
             lienzo.configure(scrollregion=(0, 0, lienzo.winfo_width(), alto))
+            # La barra va encima del margen derecho (no le saca ancho) y solo si hay algo más abajo.
+            if cuerpo.winfo_reqheight() > lienzo.winfo_height() + 1:
+                barra.place(relx=1.0, rely=0, relheight=1.0, anchor="ne")
+            else:
+                barra.place_forget()
+                lienzo.yview_moveto(0)
 
         self._ajustar_alto = ajustar
         lienzo.bind("<Configure>", ajustar, add="+")
@@ -395,9 +404,14 @@ class Inicio:
         jarvis_ui_aura.Insignia(fila, app, fuente=F("titulo", 16, "bold")).pack(side="left")
         import jarvis_ui_notificaciones
 
-        self.campana = jarvis_ui_notificaciones.Campana(fila, app, escala=self.e).pack(side="right", padx=(8, 0))
-        app._ui_button(fila, "▣  COMPACTO", app._enter_compact_mode).pack(side="right", padx=(8, 0))
-        app._ui_button(fila, "?  COMANDOS", app._show_commands_help, fg=t.MUTED).pack(side="right", padx=(8, 0))
+        # Los botones se abrevian, o siguen en otra línea, si no entran (2026-12-18).
+        acciones = kit.FilaFluida(fila, alineada="e", sola=False)
+        acciones.pack(side="right", padx=(8, 0))
+        acciones.agregar(app._ui_button(acciones, "?  COMANDOS", app._show_commands_help, fg=t.MUTED),
+                         ("?  COMANDOS", "?"))
+        acciones.agregar(app._ui_button(acciones, "▣  COMPACTO", app._enter_compact_mode), ("▣  COMPACTO", "▣"))
+        self.campana = jarvis_ui_notificaciones.Campana(acciones, app, escala=self.e)
+        acciones.agregar(self.campana.marco)
         # El estado se desliza si no entra, como el título de «Sonando ahora» (2026-12-15, pedido del usuario:
         # «Detecté una persona en la cámara del frente» se cortaba).
         marco = tk.Frame(fila, bg=t.BG, padx=round(14 * self.e), pady=round(6 * self.e), highlightthickness=1,
@@ -406,6 +420,17 @@ class Inicio:
         self.estado = _Pastilla(marco, fila, text="●  LISTO", bg=t.BG, fg=t.CYAN, font=F("mono", 9, "bold"))
         self.estado.pack()
         app.home_status = self.estado
+
+        def ajustar_acciones() -> None:
+            if fila.winfo_width() <= 1:
+                return
+            fijos = sum(hijo.winfo_reqwidth() + round(16 * self.e) for hijo in fila.winfo_children()
+                        if hijo not in (acciones, marco))
+            acciones.acomodar(fila.winfo_width() - fijos - round((_Pastilla.MINIMO + 60) * self.e))
+            self.estado.ajustar_ancho()
+
+        acciones.al_cambiar = ajustar_acciones
+        fila.bind("<Configure>", lambda _e: kit.postergar(fila, ajustar_acciones, 30, clave="acciones"), add="+")
 
     def _saludo(self, cuerpo: tk.Frame) -> None:
         app, e = self.app, self.e
@@ -689,16 +714,28 @@ class Inicio:
         dock = tk.Frame(cuerpo, bg=t.PANEL, padx=round(6 * self.e), pady=round(6 * self.e), highlightthickness=1,
                         highlightbackground=t.BORDER)
         dock.grid(row=3, column=0)
+        # Con una sección nueva (o la ventana angosta) sigue en otra línea en vez de salirse por los costados.
+        marco, dock = dock, kit.FilaFluida(dock, separacion=4, fondo="PANEL", alineada="center", sola=False)
+        dock.pack()
+        dock.al_cambiar = lambda: dock.acomodar(
+            max(200, cuerpo.winfo_width() - 2 * int(str(cuerpo.cget("padx"))) - 2 * int(str(marco.cget("padx"))) - 4))
+        cuerpo.bind("<Configure>", lambda _e: kit.postergar(dock, dock.al_cambiar, 40, clave="fila"), add="+")
         self.dock = []
         for clave, texto in DOCK:
             boton = tk.Button(dock, text=texto, compound="top", command=lambda c=clave: self.app._show_page(c),
                               bg=t.PANEL, fg=t.MUTED, activebackground=t.HOVER, activeforeground=t.TEXT,
                               relief="flat", bd=0, cursor="hand2", font=F("mono", 8, "bold"),
                               width=round(70 * self.e), height=round(58 * self.e), padx=0, pady=round(4 * self.e))
-            boton.pack(side="left", padx=round(2 * self.e))
+            dock.agregar(boton)
             boton.bind("<Enter>", lambda _e, b=boton: b.configure(bg=t.HOVER), add="+")
             boton.bind("<Leave>", lambda _e, b=boton: b.configure(bg=t.PANEL), add="+")
             self.dock.append((clave, boton))
+
+    def _ancho_dock(self) -> None:
+        """Con ícono, el ancho del botón no mira su texto: «PROGRAMAS» perdía la última letra."""
+        for _clave, boton in self.dock:
+            texto = tkfont.Font(root=boton, font=boton.cget("font")).measure(boton.cget("text"))
+            boton.configure(width=max(round((60 if self._angosto else 76) * self.e), texto + round(6 * self.e)))
 
     def _iconos_dock(self) -> None:
         if self._icono_color == t.CYAN:
@@ -740,6 +777,7 @@ class Inicio:
             return
         saludo = getattr(self.app, "home_greet", None)
         kit.escalar_letras(self.cuerpo, self._factor_letra, excluir=(saludo,) if saludo is not None else ())
+        self._ancho_dock()
         self._ajustar_saludo()
 
 
@@ -790,8 +828,7 @@ class Inicio:
         self.prox_principal.pack_configure(pady=(round((6 if angosto else 12) * e), 0))
         self.prox_resto.pack_configure(pady=(round((4 if angosto else 8) * e), 0))
         # Dock: botones más angostos.
-        for _clave, boton in self.dock:
-            boton.configure(width=round((60 if angosto else 76) * e))
+        self._ancho_dock()
         # Sonando ahora: sin la portada y con botones más chicos.
         if angosto:
             self.portada.pack_forget()

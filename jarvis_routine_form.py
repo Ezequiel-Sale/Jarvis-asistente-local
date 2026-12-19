@@ -65,7 +65,7 @@ ETIQUETAS_POR_HERRAMIENTA = {
         "on": "Prender", "off": "Apagar", "toggle": "Prender / apagar", "brightness": "Brillo (1-100)",
         "brighter": "Subir el brillo", "dimmer": "Bajar el brillo", "color": "Color", "white": "Blanco",
         "scene": "Escena o efecto", "timer": "Apagar en N minutos", "do_not_disturb": "No molestar",
-        "music": "Seguir la música",
+        "music": "Seguir la música", "game": "Seguir el juego (GTA VI)",
     },
     "plugs_control": {"on": "Prender", "off": "Apagar", "toggle": "Prender / apagar", "timer": "Apagar en N minutos"},
     "move_window": {

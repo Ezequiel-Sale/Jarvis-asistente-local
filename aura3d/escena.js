@@ -200,20 +200,35 @@ function marcar(objeto, id) {
 function focoDePared(a) {
   const g = grupo(a.x, a.y ?? 1.2, a.z, GIRO_PARED[a.pared]);
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.02, 32), BLANCO);
-  base.rotation.z = Math.PI / 2; base.position.x = 0.01; base.castShadow = true; g.add(base);
+  base.rotation.z = Math.PI / 2; base.position.x = 0.01; g.add(base); // sin sombra: se dibujaba sobre la pared
   const bulbo = new THREE.Mesh(new THREE.SphereGeometry(0.04, 32, 32), mat({ color: '#fff', emissive: '#ffe2b0', emissiveIntensity: 4 }));
   bulbo.position.x = 0.055; g.add(bulbo);
   // La luz sale de entre lo que tenga adelante (los monitores) y la pared, y apunta a la pared: un halo amplio
   // alrededor, con la silueta recortada, sin iluminar el cuarto.
   const luz = new THREE.SpotLight('#ffd9a6', 8, 3, 1.25, 1, 1.2);
-  luz.position.x = 0.22; luz.target.position.set(-1, 0, 0); g.add(luz, luz.target);
+  luz.position.set(0.22, 0, 0); // las tres: una SpotLight nace en y = 1 y la luz salía un metro arriba del foco
+  luz.target.position.set(-1, 0, 0); g.add(luz, luz.target);
   luz.castShadow = true; luz.shadow.mapSize.set(1024, 1024); luz.shadow.bias = -0.002; luz.shadow.normalBias = 0.02;
   return { objeto: marcar(g, a.id), dePared: true, mostrar(e) {
     const on = !!e.encendida, brillo = (e.brillo ?? 100) / 100, color = new THREE.Color(e.color || '#ffd9a6');
-    luz.intensity = on ? 4 + 14 * brillo : 0; luz.color.copy(color);
+    // Con lugar adelante, la luz se separa y baña la pared. Pegada (detrás de los monitores) se abre casi 180° y
+    // cae más despacio, para que el halo asome por todos lados; ahí no hace falta sombra: no hay nada en el medio.
+    const lugar = luz.position.x = lugarParaLaLuz(g, a.id), pegada = lugar < 0.45;
+    luz.angle = pegada ? 1.54 : 1.25; luz.penumbra = pegada ? 0.25 : 1; luz.decay = pegada ? 0.3 : 1.2; luz.castShadow = !pegada; luz.distance = pegada ? 1.8 : 3;
+    luz.intensity = on ? (pegada ? 2 + 8 * brillo : (2 + 7 * brillo) * Math.pow(lugar, 1.2)) : 0; luz.color.copy(color);
     bulbo.material.emissive.copy(color); bulbo.material.emissiveIntensity = on ? 2 + 3 * brillo : 0.04;
     return on ? `Prendida · ${Math.round(brillo * 100)} %` : 'Apagada';
   } };
+}
+// Cuánto se puede separar la luz de la pared sin pasar lo que el foco tenga adelante (los monitores).
+const HALO_MAXIMO = 0.75, HALO_MINIMO = 0.15;
+const rayoLuz = new THREE.Raycaster(), origenLuz = new THREE.Vector3(), frenteLuz = new THREE.Vector3();
+function lugarParaLaLuz(g, id) {
+  g.updateWorldMatrix(true, false);
+  frenteLuz.set(1, 0, 0).transformDirection(g.matrixWorld); origenLuz.setFromMatrixPosition(g.matrixWorld).addScaledVector(frenteLuz, 0.02);
+  rayoLuz.set(origenLuz, frenteLuz); rayoLuz.far = HALO_MAXIMO + 0.2;
+  const tapa = rayoLuz.intersectObjects(scene.children, true).find(h => h.object.isMesh && h.object.userData.id !== id);
+  return tapa ? Math.max(HALO_MINIMO, Math.min(HALO_MAXIMO, tapa.distance * 0.8)) : HALO_MAXIMO;
 }
 
 // La luz general del cuarto depende solo de los focos del techo (una luz de pared ilumina su pared).

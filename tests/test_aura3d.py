@@ -358,3 +358,18 @@ class CieloTests(unittest.TestCase):
         escena = (CARPETA / "escena.js").read_text(encoding="utf-8")
         self.assertIn("from './cielo.js'", escena)
         self.assertTrue((CARPETA / "cielo.js").is_file())
+
+    def test_la_luz_de_pared_sale_del_foco(self):
+        """2026-12-18: una SpotLight de three.js nace en (0, 1, 0); con solo la x puesta, la luz salía un metro más
+        arriba que el foco. Se fijan las tres coordenadas."""
+        escena = (CARPETA / "escena.js").read_text(encoding="utf-8")
+        for nombre in re.findall(r"const (\w+) = new THREE\.(?:SpotLight|DirectionalLight)", escena):
+            self.assertRegex(escena, rf"\b{nombre}\.position\.set\(")
+
+    def test_la_lluvia_no_tapa_los_clics(self):
+        """2026-12-18: con tormenta no se podía tocar ningún aparato. Lo que cae va en la escena de la habitación y
+        no puede frenar el rayo del clic (el resto del cielo está en su propia escena)."""
+        cielo = (CARPETA / "cielo.js").read_text(encoding="utf-8")
+        en_la_habitacion = set(re.findall(r"scene\.add\((\w+)\)", cielo))
+        self.assertEqual(en_la_habitacion, {"lluvia", "nieve"})
+        self.assertIn("lluvia.raycast = nieve.raycast = () => {};", cielo)

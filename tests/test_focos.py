@@ -15,6 +15,7 @@ import numpy as np
 
 import jarvis_enchufes as enchufes
 import jarvis_focos as focos
+import jarvis_focos_juego as juego
 import jarvis_focos_musica as musica
 import jarvis_focos_nube as nube
 from jarvis_tools import crear_registro_herramientas
@@ -493,6 +494,331 @@ class MusicaVariosFocosTests(Base):
                                  ("lights_control", {"light": "todas", "action": "music", "enabled": True}))
 
 
+class JuegoTests(Base):
+    """2026-12-18 (pedido del usuario): la vida de GTA VI en el foco del techo y los golpes en el de la PC."""
+
+    @staticmethod
+    def _pantalla(vida, *, fondo=(255, 255, 255), rojo=0.0, fila=37, largo=311):
+        """La esquina de la ventana con la barra como la dibuja el juego (medida en la grabación del 2026-12-18)."""
+        imagen = np.zeros((130, 480, 3), dtype=np.uint8)
+        imagen[:] = fondo
+        if vida is None:
+            return imagen
+        imagen[fila:fila + 20, 84:86 + largo + 2] = (57, 55, 76)
+        imagen[fila + 2:fila + 18, 86:86 + largo] = (241, 197, 212)
+        lleno, golpe = round(largo * vida), round(largo * rojo)
+        imagen[fila + 2:fila + 18, 86:86 + lleno] = 255
+        if golpe:
+            imagen[fila + 2:fila + 18, 86 + lleno:88 + lleno] = (57, 55, 76)
+            imagen[fila + 2:fila + 18, 88 + lleno:88 + lleno + golpe] = (255, 92, 113)
+        for y in range(fila + 2, fila + 18, 6):  # la marca punteada
+            imagen[y:y + 3, 326:328] = (57, 55, 76)
+        return imagen
+
+    def test_lee_la_vida(self):
+        lector = juego.LectorVida(juego.GTA6)
+        for vida in (1.0, 0.94, 0.77, 0.5, 0.2, 0.05, 0.0):
+            for fondo in ((255, 255, 255), (20, 18, 25), (90, 140, 200)):
+                with self.subTest(vida=vida, fondo=fondo):
+                    self.assertAlmostEqual(lector.leer(self._pantalla(vida, fondo=fondo)), vida, delta=0.015)
+        self.assertAlmostEqual(lector.leer(self._pantalla(0.4, rojo=0.12)), 0.4, delta=0.015)
+
+    def test_sin_barra_no_inventa(self):
+        lector = juego.LectorVida(juego.GTA6)
+        for fondo in ((255, 255, 255), (0, 0, 0), (241, 197, 212), (90, 140, 200)):
+            self.assertIsNone(lector.leer(self._pantalla(None, fondo=fondo)))
+        lila = self._pantalla(None, fondo=(120, 170, 230))  # la de concentración, sola
+        lila[49:69, 84:243], lila[51:67, 86:241] = (57, 55, 76), (253, 236, 254)
+        for _ in range(11):
+            self.assertIsNone(lector.leer(lila))
+
+    def test_la_barra_puede_correrse_o_alargarse(self):
+        lector = juego.LectorVida(juego.GTA6)
+        leidas = [lector.leer(self._pantalla(0.6, fila=61)) for _ in range(11)]
+        self.assertAlmostEqual(leidas[-1], 0.6, delta=0.015)
+        lector = juego.LectorVida(juego.GTA6)
+        for _ in range(5):
+            lector.leer(self._pantalla(1.0, largo=370))
+        self.assertAlmostEqual(lector.leer(self._pantalla(0.5, largo=370)), 0.5, delta=0.02)
+
+    def test_colores_de_la_vida(self):
+        self.assertEqual([juego.color_vida(v)[0] for v in (1.0, 0.75, 0.5, 0.1, 0.0)], [120, 82, 45, 0, 0])
+        self.assertEqual(juego.color_vida(0.3, muerto=True), (0, 1000, juego.BRILLO_MINIMO))
+
+    def test_el_latido_es_un_pulso_que_se_apaga(self):
+        brillos = [b for _t, b in juego.pasos_latido(0.2)]
+        self.assertEqual(brillos[0], 1000)
+        self.assertEqual(brillos, sorted(set(brillos), reverse=True))  # solo baja: un pulso por golpe
+        self.assertLess(brillos[-1], 60)
+        self.assertLess(juego.pasos_latido(0.2)[-1][0], juego.DURACION_LATIDO_S)
+
+    def test_reconoce_la_barra_de_concentracion(self):
+        lector = juego.LectorVida(juego.GTA6)
+        for fondo in ((255, 255, 255), (20, 18, 25), (120, 170, 230)):
+            for fila in (49, 75):  # sola, o debajo de la de vida
+                with self.subTest(fondo=fondo, fila=fila):
+                    imagen = self._pantalla(0.8 if fila == 75 else None, fondo=fondo)
+                    self.assertFalse(lector.concentracion(imagen))
+                    imagen[fila:fila + 20, 84:243], imagen[fila + 2:fila + 18, 86:241] = (57, 55, 76), (253, 236, 254)
+                    self.assertTrue(lector.concentracion(imagen))
+
+    def test_la_vida_es_sobre_la_barra_entera_y_sigue_debajo_de_la_division(self):
+        """2026-12-18 (lo notó el usuario): la barra tiene dos partes y el total son las dos. Con la parte vacía sin
+        reconocer, lo blanco que quedaba pasaba por una barra llena y debajo de la división no había golpes."""
+        for vacio in ((241, 197, 212), (90, 80, 95), (150, 130, 140), (30, 28, 35), (200, 225, 240)):
+            for fondo in ((255, 255, 255), (20, 18, 25), (120, 170, 230)):
+                lector, marcador = juego.LectorVida(juego.GTA6), juego.Marcador()
+                golpes, ahora = [], 0.0
+                for vida in (1.0, 239 / 311, 0.7, 0.55, 0.4, 0.25, 0.1, 0.04):
+                    imagen = self._pantalla(vida, fondo=fondo)
+                    lleno = round(311 * vida)
+                    imagen[39:55, 86 + lleno:397] = vacio
+                    if lleno < 239:
+                        imagen[39:55, 326:328] = 255  # sobre la parte vacía, la división se ve blanca
+                    for _ in range(20):
+                        leida = lector.leer(imagen)
+                        with self.subTest(vacio=vacio, fondo=fondo, vida=round(vida, 2)):
+                            self.assertAlmostEqual(leida, vida, delta=0.01)
+                        golpes.append(marcador.anotar(leida, ahora) > 0)
+                        ahora += 0.05
+                self.assertEqual(sum(golpes), 7)
+
+    def test_justo_debajo_de_la_division(self):
+        lector = juego.LectorVida(juego.GTA6)
+        for px in range(225, 239):
+            imagen = self._pantalla(px / 311)
+            imagen[39:55, 326:328] = 255
+            self.assertAlmostEqual(lector.leer(imagen) * 311, px, delta=3)
+
+    def test_golpes(self):
+        marcador = juego.Marcador()
+        golpes = [marcador.anotar(v, i * 0.05) for i, v in enumerate((1.0, 1.0, 0.9, 0.9, 0.9, 1.0, None, None, 0.8, 0.8))]
+        self.assertEqual([round(g, 2) for g in golpes], [0, 0, 0, 0.1, 0, 0, 0, 0, 0, 0.2])
+        marcador = juego.Marcador()  # una lectura suelta equivocada no es un golpe
+        self.assertEqual(sum(marcador.anotar(v, i * 0.05) for i, v in enumerate((1.0, 0.4, 1.0, 1.0))), 0)
+        self.assertEqual(marcador.vida, 1.0)
+
+    def test_un_pulso_por_golpe_aunque_la_barra_se_deslice(self):
+        """2026-12-18 (pedido del usuario): un disparo contaba dos o tres veces mientras bajaba la barra."""
+        def golpes(*tiros, segundos=2.0):
+            marcador, vida, cantidad = juego.Marcador(), 1.0, 0
+            for i in range(int(segundos / 0.05)):
+                ahora = i * 0.05
+                objetivo = 1.0 - sum(saca for cuando, saca in tiros if ahora >= cuando)
+                vida = objetivo + (vida - objetivo) * 0.6  # se desliza cada vez más lento
+                cantidad += marcador.anotar(round(vida * 239) / 239, ahora) > 0
+            self.assertAlmostEqual(marcador.vida, objetivo, delta=0.02)
+            return cantidad
+
+        for saca in (0.05, 0.1, 0.3, 0.6):
+            with self.subTest(saca=saca):
+                self.assertEqual(golpes((0.5, saca)), 1)
+        self.assertEqual(golpes((0.5, 0.1), (1.1, 0.1)), 2)
+        self.assertEqual(golpes((0.5, 0.1), (0.75, 0.15)), 2)  # otro tiro antes de que termine de bajar
+        self.assertEqual(golpes((0.5, 0.06), (0.9, 0.06), (1.3, 0.06), (1.7, 0.06), segundos=3), 4)
+
+    def test_al_morir_vuelve_a_verde(self):
+        marcador = juego.Marcador()
+        for i in range(3):
+            marcador.anotar(0.0, i * 0.05)
+        self.assertTrue(marcador.muerto)
+        marcador.anotar(None, 1.0)
+        self.assertTrue(marcador.muerto)
+        marcador.anotar(None, 1.0 + juego.ESPERA_TRAS_MORIR_S + 0.1)
+        self.assertEqual((marcador.vida, marcador.muerto), (1.0, False))
+        self.assertEqual(marcador.anotar(0.6, 20) + marcador.anotar(0.6, 20.05), 0)  # era una suposición, no un golpe
+        self.assertEqual(marcador.vida, 0.6)
+
+    def test_muere_si_la_barra_desaparece_tras_un_golpe_con_poca_vida(self):
+        def jugar(vida, espera):
+            marcador = juego.Marcador()
+            for i, v in enumerate((1.0, 1.0, vida, vida)):
+                marcador.anotar(v, i * 0.05)
+            for i in range(20):
+                marcador.anotar(vida, 0.2 + i * espera / 20)
+            for i in range(20):
+                marcador.anotar(None, 0.2 + espera + i * 0.05)
+            return marcador.muerto
+
+        self.assertTrue(jugar(0.2, 0.5))
+        self.assertFalse(jugar(0.2, 5))  # se escondió sola, no por un golpe
+        self.assertFalse(jugar(0.8, 0.5))
+
+    def test_combate(self):
+        marcador = juego.Marcador()
+        marcador.anotar(None, 0.0)
+        self.assertFalse(marcador.en_combate(0.0))
+        marcador.anotar(None, 0.05, concentracion=True)
+        self.assertFalse(marcador.en_combate(0.05))  # una lectura suelta no alcanza
+        marcador.anotar(None, 0.1, concentracion=True)
+        self.assertTrue(marcador.en_combate(0.1))
+        marcador.anotar(None, 0.15)
+        self.assertTrue(marcador.en_combate(4))
+        self.assertFalse(marcador.en_combate(0.1 + juego.COMBATE_S + 0.1))
+
+    def test_reparto(self):
+        techo, pc = focos.Foco("Cuarto", "a", "", "k", 3.5, "techo"), focos.Foco("PC", "b", "", "k", 3.5, "pc")
+        self.assertEqual(juego.repartir([pc, techo]), {"a": "vida", "b": "golpe"})
+        self.assertEqual(juego.repartir([techo]), {"a": "vida"})
+        self.assertEqual(juego.repartir([]), {})
+
+    def test_solo_gta_vi(self):
+        for texto in ("Grand Theft Auto VI", "GRAND THEFT AUTO 6 - ventana", "GTA 6"):
+            self.assertIs(juego.perfil_de(texto), juego.GTA6)
+        for texto in ("Grand Theft Auto V", "7dsgb", "", None):
+            self.assertIsNone(juego.perfil_de(texto))
+
+    def test_frases(self):
+        self.escribir("Cuarto", "PC")
+        for frase, si in (("sincroniza las luces con el juego", True), ("que las luces sigan el gta 6", True),
+                          ("para las luces del juego", False)):
+            with self.subTest(frase=frase):
+                self.assertEqual(focos.detectar(frase), ("lights_control", {"action": "game", "enabled": si}))
+
+    def _con_focos(self):
+        """Los dos focos, un «juego» que se abre y se cierra y lo que se ve en su pantalla."""
+        focos.guardar([focos.Foco("Cuarto", "id0", "", "k", 3.5, "techo"), focos.Foco("PC", "id1", "", "k", 3.5, "pc")])
+        falsos = {"id0": FocoDeMusica(), "id1": FocoDeMusica()}
+        falsos["id1"].dps.update({"20": True, "21": "scene"})
+        mundo = {"abierto": False, "vista": juego.Mirada()}
+        for objetivo, atributo, valor in (
+                (focos, "_dispositivo", lambda f: falsos[f.id]), (juego, "REVISAR_PROGRAMAS_S", 0.05),
+                (juego, "COMBATE_S", 0.3), (juego, "juego_abierto", lambda _p: mundo["abierto"]),
+                (juego.Ojo, "mirar", lambda _ojo: mundo["vista"]), (juego, "VIGIA", juego.Vigia())):
+            parche = patch.object(objetivo, atributo, valor)
+            parche.start()
+            self.addCleanup(parche.stop)
+        self.addCleanup(juego.VIGIA.apagar)
+        return falsos, mundo
+
+    @staticmethod
+    def _color(foco):
+        return foco.dps.get("28", "")[:5]
+
+    def test_de_punta_a_punta(self):
+        falsos, mundo = self._con_focos()
+        escena = falsos["id1"].dps["25"]
+        juego.VIGIA.vigilar()
+        time.sleep(0.3)
+        self.assertFalse(musica.SINCRO.activa)
+        mundo["abierto"] = True  # apenas se abre, sin esperar la barra de vida: los dos en verde
+        self._hasta(lambda: self._color(falsos["id0"]) == self._color(falsos["id1"]) == "10078")
+        self.assertEqual(int(falsos["id0"].dps["28"][9:13], 16), 400)  # la vida, al 40 % de brillo
+        self.assertIn("siguiendo GTA VI", focos.describir_estado("cuarto"))
+        mundo["vista"] = juego.Mirada(True, 1.0)
+        self._hasta(lambda: self._color(falsos["id1"]) == "1002d")  # combate: amarillo en la PC
+        mundo["vista"] = juego.Mirada(True)
+        self._hasta(lambda: self._color(falsos["id1"]) == "10078")  # sin peligro: verde
+        mundo["vista"] = juego.Mirada(True, 0.5, True)
+        self._hasta(lambda: self._color(falsos["id1"]) == "00000")  # latido rojo
+        self._hasta(lambda: self._color(falsos["id0"]) == "1002d")  # amarillo (45°) en el techo
+        self._hasta(lambda: self._color(falsos["id1"]) == "1002d")  # y vuelve al amarillo del combate
+        rojos = [int(o[2][9:13], 16) for o in falsos["id1"].ordenes if o[:2] == ("dp", "28") and o[2].startswith("00000")]
+        self.assertGreaterEqual(rojos[0], 990)
+        self.assertLess(rojos[-1], 60)  # se desvaneció
+        mundo["vista"] = juego.Mirada(True, 0.0)
+        self._hasta(lambda: falsos["id0"].dps["28"] == musica.valor_control(0, 1000, juego.BRILLO_MINIMO, 1))
+        mundo["abierto"] = False
+        self._hasta(lambda: not musica.SINCRO.activa)
+        self.assertEqual((falsos["id0"].dps["20"], falsos["id0"].dps["21"]), (False, "white"))
+        self.assertEqual((falsos["id1"].dps["20"], falsos["id1"].dps["21"], falsos["id1"].dps["25"]), (True, "scene", escena))
+
+    def test_una_orden_a_mano_lo_corta_hasta_que_se_abre_de_nuevo(self):
+        falsos, mundo = self._con_focos()
+        mundo["abierto"] = True
+        juego.VIGIA.vigilar()
+        self._hasta(lambda: self._color(falsos["id1"]) == "10078")
+        focos.controlar("off", "pc")
+        time.sleep(0.3)
+        self.assertFalse(musica.SINCRO.activa)
+        self.assertEqual((falsos["id0"].dps["20"], falsos["id1"].dps["20"]), (False, False))
+        mundo["abierto"] = False
+        time.sleep(0.2)
+        mundo["abierto"] = True
+        self._hasta(lambda: musica.SINCRO.activa and falsos["id1"].dps["20"])
+        focos.controlar("game", activado=False)
+        time.sleep(0.3)
+        self.assertFalse(musica.SINCRO.activa)
+        self.assertIn("siguen GTA VI", focos.controlar("game", activado=True))
+        self._hasta(lambda: musica.SINCRO.activa)
+
+    def test_apagar_mientras_arranca_no_lo_deja_andando(self):
+        """2026-12-18: el hilo ya había decidido empezar cuando se lo apagaba."""
+        for _ in range(8):
+            _falsos, mundo = self._con_focos()
+            mundo["abierto"] = True
+            vigia = juego.VIGIA
+            original = juego.repartir
+            with patch.object(juego, "repartir", side_effect=lambda f: (time.sleep(0.03), original(f))[1]):
+                vigia.vigilar()
+                time.sleep(0.015)  # en medio del arranque
+                vigia.apagar()
+                vigia._hilo.join(2)
+            self.assertFalse(musica.SINCRO.activa)
+
+    def test_con_la_casilla_apagada_no_toca_los_focos(self):
+        falsos, mundo = self._con_focos()
+        mundo["abierto"], juego.VIGIA.querido = True, False
+        juego.VIGIA.vigilar()
+        time.sleep(0.3)
+        self.assertFalse(musica.SINCRO.activa)
+        self.assertEqual(falsos["id1"].ordenes, [])
+
+    def test_si_el_foco_cierra_la_conexion_se_vuelve_a_abrir(self):
+        """2026-12-18: callado ~30 s el foco cierra la conexión y lo siguiente se perdía: las luces quedaban quietas."""
+        falsos, mundo = self._con_focos()
+        conexiones = []
+        with patch.object(focos, "_dispositivo", lambda f: conexiones.append(f.id) or falsos[f.id]):
+            mundo["abierto"] = True
+            juego.VIGIA.vigilar()
+            self._hasta(lambda: self._color(falsos["id0"]) == "10078")
+            antes = conexiones.count("id0")
+            falsos["id0"].socket = Mock(recv=Mock(return_value=b""))
+            self._hasta(lambda: conexiones.count("id0") > antes)
+            falsos["id0"].socket = None
+            falsos["id0"].dps["28"] = ""
+            self._hasta(lambda: self._color(falsos["id0"]) == "10078")  # y recibe de nuevo su color
+
+    def test_repite_el_ultimo_color_y_avisa_que_sigue_ahi(self):
+        falsos, mundo = self._con_focos()
+        mundo["abierto"] = True
+        with patch.object(musica, "REPASO_S", 0.1):
+            juego.VIGIA.vigilar()
+            self._hasta(lambda: self._color(falsos["id0"]) == "10078")
+            falsos["id0"].dps["28"] = ""  # se perdió en el camino
+            self._hasta(lambda: self._color(falsos["id0"]) == "10078")
+
+    def test_dano_de_cualquier_tipo(self):
+        marcador = juego.Marcador()
+        for i in range(4):
+            marcador.anotar(0.5, i * 0.05)
+        marcador.anotar(None, 1.0)  # se curó con la barra escondida y después se cayó: queda mejor que lo último visto
+        self.assertGreater(marcador.anotar(0.8, 30.0, rojo=True), 0)
+        self.assertEqual(marcador.anotar(0.79, 30.05, rojo=True), 0)  # el mismo golpe
+        self.assertEqual(marcador.anotar(0.79, 30.5), 0)
+        self.assertGreater(marcador.anotar(0.785, 31.0, rojo=True), 0)  # uno chiquito también
+        self.assertTrue(marcador.en_combate(31.1))
+
+    def test_ve_el_tramo_rojo(self):
+        lector = juego.LectorVida(juego.GTA6)
+        lector.leer(self._pantalla(0.6, rojo=0.1))
+        self.assertTrue(lector.rojo)
+        lector.leer(self._pantalla(0.6))
+        self.assertFalse(lector.rojo)
+
+    def test_reconoce_el_programa_y_no_el_lanzador(self):
+        for nombre in ("victory-amd.exe", "victory.exe", "GTA6.exe", "GTAVI_Enhanced.exe"):
+            self.assertTrue(juego.GTA6.programa.match(nombre), nombre)
+        for nombre in ("LanzadorDelJuego.exe", "GTA5.exe", "Jarvis.exe", "brave.exe"):
+            self.assertFalse(juego.GTA6.programa.match(nombre), nombre)
+
+    def _hasta(self, condicion, segundos=4):
+        limite = time.monotonic() + segundos
+        while not condicion():
+            self.assertLess(time.monotonic(), limite)
+            time.sleep(0.005)
+
+
 class FocoDeMusica(FocoFalso):
     demora = 0.0
 
@@ -503,8 +829,13 @@ class FocoDeMusica(FocoFalso):
     def set_multiple_values(self, valores, nowait=False):
         return super().set_multiple_values(valores)
 
+    socket = None
+
     def set_socketPersistent(self, _persistente):
         pass
+
+    def heartbeat(self, nowait=True):
+        self.ordenes.append(("aviso",))
 
     def close(self):
         pass
@@ -636,6 +967,48 @@ class VistaTests(Base):
             vista._mostrar_pestana(modo)
             self.root.update()
         self.assertEqual(jarvis_ui_luces.colores_escena("policia"), ["#ff0000", "#0000ff"])
+
+    def test_el_menu_dice_si_las_luces_siguen_el_juego(self):
+        """2026-12-18: la tilde no se veía sobre el fondo oscuro y el usuario lo apagó creyendo que lo prendía."""
+        import jarvis_ui_luces
+
+        def menu(raiz):
+            for w in raiz.winfo_children():
+                if isinstance(w, tk.Menu):
+                    return w
+                if (encontrado := menu(w)) is not None:
+                    return encontrado
+            return None
+
+        app = Mock()
+        app._ui_button = lambda padre, texto, comando, fg=None: tk.Button(padre, text=texto, command=comando)
+        pagina = tk.Frame(self.root)
+        pagina.pack(fill="both", expand=True)
+        guardadas = {}
+        with patch.object(juego, "VIGIA", juego.Vigia()), \
+                patch.object(jarvis_ui_luces.core, "guardar_preferencia", guardadas.__setitem__):
+            jarvis_ui_luces.construir(app, pagina)
+            vista = app._vista_luces
+            vista.pintar({"focos": [{"id": "a", "nombre": "PC", "lugar": "", "estado": None, "error": None}],
+                          "nube": True, "musica": {"activa": False, "focos": []}})
+            self.assertIn("ACTIVADO", menu(vista.tarjetas).entrycget("end", "label"))
+            menu(vista.tarjetas).invoke("end")
+            self._repintada()
+            self.assertIn("APAGADO", menu(vista.tarjetas).entrycget("end", "label"))
+            self.assertEqual((guardadas, juego.VIGIA.querido), ({"juego_luces": "0"}, False))
+            app._luces_ejecutar.assert_called_with({"action": "game", "enabled": False, "light": "a"})
+            menu(vista.tarjetas).invoke("end")
+            self._repintada()
+            self.assertEqual((guardadas, juego.VIGIA.querido), ({"juego_luces": "1"}, True))
+            menu(vista.tarjetas).invoke(1)  # otro estilo: también redibuja la tarjeta
+            self._repintada()
+            self.assertEqual(vista.estilo, musica.ESTILOS[1])
+
+    def _repintada(self):
+        limite = time.monotonic() + 0.2
+        while time.monotonic() < limite:
+            self.root.update()
+            time.sleep(0.01)
 
 
 class InsigniaTests(unittest.TestCase):

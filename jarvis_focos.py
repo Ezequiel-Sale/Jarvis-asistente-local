@@ -34,7 +34,7 @@ from pathlib import Path
 import jarvis_core
 
 ACCIONES = ("on", "off", "toggle", "brightness", "brighter", "dimmer", "color", "white", "scene", "timer",
-            "do_not_disturb", "music")
+            "do_not_disturb", "music", "game")
 PASO_BRILLO = 25  # «subí / bajá la luz»
 ESPERA_SEGUNDOS = 4
 ESPERA_REINTENTO_S = 0.8
@@ -598,6 +598,12 @@ def controlar(accion: str, luz: str | None = None, *, nivel: int | None = None, 
     if accion == "brightness" and not nivel:
         accion = "off"
     focos = cargar(archivo)
+    if accion == "game":
+        import jarvis_focos_juego
+
+        if activado is False:
+            return jarvis_focos_juego.VIGIA.detener()
+        return jarvis_focos_juego.VIGIA.iniciar()
     # La música sin decir qué luz es para todas (y para cortarla no hace falta decirlo).
     elegidos = elegir(luz or ("todas" if accion == "music" else None), focos)
     import jarvis_focos_musica
@@ -668,7 +674,7 @@ def describir_estado(luz: str | None = None, *, archivo: Path | None = None) -> 
         if not datos["encendida"]:
             texto = f"«{foco.nombre}» está apagada."
         elif jarvis_focos_musica.SINCRO.activa_en(foco.id):
-            texto = f"«{foco.nombre}» está siguiendo la música."
+            texto = f"«{foco.nombre}» está siguiendo {jarvis_focos_musica.SINCRO.que_sigue}."
         elif datos["modo"] == "escena" and datos["escena"]:
             texto = f"«{foco.nombre}» está prendida en la escena {NOMBRES_ESCENA[datos['escena']]}."
         elif datos["modo"] == "color":
@@ -684,7 +690,7 @@ def describir_estado(luz: str | None = None, *, archivo: Path | None = None) -> 
 def comprobar(argumentos: dict, *, archivo: Path | None = None) -> tuple[bool, str]:
     """Relee los focos tras ``lights_control`` y dice si quedaron como se pidió (para el verificador)."""
     accion = argumentos.get("action")
-    if accion in ("toggle", "brighter", "dimmer", "music", "do_not_disturb"):
+    if accion in ("toggle", "brighter", "dimmer", "music", "game", "do_not_disturb"):
         return True, "No hay un estado fijo que comprobar."
     focos = cargar(archivo)
     for foco in elegir(argumentos.get("light"), focos):
@@ -720,7 +726,12 @@ _ESCENA = (r"(?P<escena>" + "|".join(sorted({"arco iris", "arcoiris", "oceano", 
                                               *NOMBRES_ESCENA}, key=len, reverse=True)) + r")")
 _FIN = r"(?: por favor)?"
 _PONER = r"(?:pone|pon|poneme|cambia|deja|activa|activame)\w* "
+_JUEGO = r"(?:(?:el |este )?juego|(?:el )?gta(?: ?(?:vi|6|seis))?)"
 _ORDENES = (
+    ("game_off", re.compile(r"(?:para|frena|deten|apaga|desactiva|corta|saca)\w* (?:la )?(?:sincronizacion|sincro|" + _LUZ
+                            + r") (?:de|del|con|en) " + _JUEGO + _FIN)),
+    ("game", re.compile(r"(?:sincroniza|sincronizame|conecta|pone|pon|activa|que|hace)\w* (?:que )?" + _LUZ
+                        + r" (?:con|a|siga|sigan)(?: (?:con|a))? " + _JUEGO + _FIN)),
     ("music_off", re.compile(r"(?:para|frena|deten|apaga|desactiva|corta|saca)\w* (?:la )?(?:sincronizacion|sincro|musica)"
                              r"(?: (?:de|en|con) " + _LUZ + _LUGAR + r")?" + _FIN)),
     ("music", re.compile(r"(?:sincroniza|sincronizame|conecta|pone|pon|activa|que|hace)\w* (?:que )?" + _LUZ + _LUGAR
@@ -775,6 +786,8 @@ def detectar(texto: str, *, archivo: Path | None = None) -> tuple[str, dict] | N
         if accion == "music_off":
             argumentos.update(action="music", enabled=False)
             return "lights_control", argumentos
+        if accion in ("game", "game_off"):
+            return "lights_control", {"action": "game", "enabled": accion == "game"}
         argumentos["action"] = accion
         if accion == "music":
             argumentos["enabled"] = True

@@ -67,10 +67,11 @@ class JarvisUIMixin(OrbeMixin):
             header.grid(row=0, column=0, sticky="ew")
             self._cabecera_pagina = header
             header.grid_columnconfigure(2, weight=1)
+            import jarvis_ui_kit
             # AURA siempre a la vista, a la izquierda del título (2026-12-15, pedido del usuario).
             import jarvis_ui_aura
 
-            marca = tk.Frame(header, bg=BG)
+            marca = self._cabecera_marca = tk.Frame(header, bg=BG)
             marca.grid(row=0, column=0, sticky="w", padx=(0, 16))
             jarvis_ui_aura.Insignia(marca, self).pack(side="left")
             tk.Frame(marca, bg=BORDER_STRONG, width=1, height=30).pack(side="left", padx=(16, 0), fill="y")
@@ -80,28 +81,36 @@ class JarvisUIMixin(OrbeMixin):
             self.page_title.grid(row=0, column=1, sticky="w")
             # El estado («● PROCESANDO SOLICITUD…») va en la barra lateral, debajo de los gestos (2026-11-26:
             # con la ventana angosta los botones de la cabecera lo tapaban). Se crea en _build_sidebar.
-            self.header_actions = tk.Frame(header, bg=BG)
+            # 2026-12-18: con la insignia de AURA los botones se salían por la derecha. Ahora se abrevian o bajan a
+            # otra línea (``_acomodar_cabecera``); lo que se sume acá con ``agregar`` también.
+            self.header_actions = jarvis_ui_kit.FilaFluida(header, alineada="e", sola=False)
             self.header_actions.grid(row=0, column=3, sticky="e")
-            self.new_chat_button = self._ui_button(
-                self.header_actions, "＋  NUEVA CONVERSACIÓN", self._new_conversation
-            )
+            self.header_actions.al_cambiar = self._acomodar_cabecera
+            for pieza in (header, marca, self.page_title):
+                pieza.bind("<Configure>", lambda _e: jarvis_ui_kit.postergar(
+                    header, self._acomodar_cabecera, 15, clave="cabecera"), add="+")
             import jarvis_ui_conversaciones
 
             # Bandeja con las conversaciones guardadas (2026-11-25).
             self.conversations_button = self._ui_button(
                 self.header_actions, "☰  CONVERSACIONES", lambda: jarvis_ui_conversaciones.alternar(self)
             )
+            self.header_actions.agregar(self.conversations_button, ("☰  CONVERSACIONES", "☰  CHATS", "☰"), visible=False)
+            self.new_chat_button = self._ui_button(
+                self.header_actions, "＋  NUEVA CONVERSACIÓN", self._new_conversation
+            )
+            self.header_actions.agregar(self.new_chat_button, ("＋  NUEVA CONVERSACIÓN", "＋  NUEVA", "＋"), visible=False)
             import jarvis_ui_notificaciones
 
             # Campana de notificaciones (2026-12-07): arriba a la derecha en todas las vistas.
-            self.campana = jarvis_ui_notificaciones.Campana(self.header_actions, self).pack(side="right",
-                                                                                              padx=(8, 0))
+            self.campana = jarvis_ui_notificaciones.Campana(self.header_actions, self)
             self.compact_button = self._ui_button(self.header_actions, "▣  COMPACTO", self._enter_compact_mode)
-            self.compact_button.pack(side="right", padx=(8, 0))
             # Guía de comandos de voz: visible en todas las secciones.
             self.commands_button = self._ui_button(self.header_actions, "?  COMANDOS", self._show_commands_help,
                                                    fg=MUTED)
-            self.commands_button.pack(side="right", padx=(8, 0))
+            self.header_actions.agregar(self.commands_button, ("?  COMANDOS", "?"))
+            self.header_actions.agregar(self.compact_button, ("▣  COMPACTO", "▣"))
+            self.header_actions.agregar(self.campana.marco)
             self._linea_cabecera = tk.Frame(content, bg=BORDER, height=1)
             self._linea_cabecera.grid(row=1, column=0, sticky="ew", padx=28)
 
@@ -393,6 +402,10 @@ class JarvisUIMixin(OrbeMixin):
             # se ve el resultado terminado en vez de la ventana armándose por partes (al 300 % eran ~5 s).
             tapa = self._tapar_ventana() if cambio else None
             escala = dpi / 96
+            # El mínimo crece con la escala: con 940×640 px fijos, al 150 % o en la tele al 300 % se podía achicar
+            # hasta que las cosas no entraban (2026-12-18). Sin pasar del tamaño del monitor.
+            self.root.minsize(min(round(940 * escala), round(self.root.winfo_screenwidth() * 0.95)),
+                              min(round(640 * escala), round(self.root.winfo_screenheight() * 0.85)))
             cambia_escala = abs(float(self.root.winfo_fpixels("1i")) - dpi) > 1
             if cambia_escala:
                 self.root.tk.call("tk", "scaling", dpi / 72)
@@ -806,6 +819,20 @@ class JarvisUIMixin(OrbeMixin):
                 elif not visible:
                     widget.grid_remove()
 
+        def _acomodar_cabecera(self) -> None:
+            """AURA y el título a la izquierda; los botones a la derecha o, si no entran ni abreviados, abajo."""
+            cabecera, acciones = self._cabecera_pagina, self.header_actions
+            ancho = cabecera.winfo_width() - 2 * int(str(cabecera.cget("padx")))
+            if ancho < 100:
+                return
+            libre = ancho - self._cabecera_marca.winfo_reqwidth() - self.page_title.winfo_reqwidth() - 40
+            if acciones.ancho_minimo() <= libre:
+                acciones.acomodar(libre)
+                acciones.grid(row=0, column=3, columnspan=1, sticky="e", pady=0)
+            else:
+                acciones.acomodar(ancho)
+                acciones.grid(row=1, column=0, columnspan=4, sticky="e", pady=(10, 0))
+
         ANCHO_DISENO_PAGINAS = 1300  # px a escala 1 de una sección (sin la barra): con menos, letras más chicas
 
         def _letras_pagina_luego(self, nombre: str) -> None:
@@ -858,12 +885,9 @@ class JarvisUIMixin(OrbeMixin):
             if nombre != "inicio":
                 self._letras_pagina_luego(nombre)
             if nombre == "chat":
-                self.new_chat_button.pack(side="right")
-                self.conversations_button.pack(side="right", padx=(0, 8))
                 self.input.focus_set()
-            else:
-                self.new_chat_button.pack_forget()
-                self.conversations_button.pack_forget()
+            for boton in (self.new_chat_button, self.conversations_button):
+                self.header_actions.mostrar(boton, nombre == "chat")
             if nombre == "rutinas":
                 self._load_routines_page()
             if nombre == "ajustes":

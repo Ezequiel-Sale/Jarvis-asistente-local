@@ -803,14 +803,14 @@ class VistaCamaras:
         marco.pack(fill="both", expand=True)
         cabecera = tk.Frame(marco, bg=t.BG)
         cabecera.pack(fill="x")
-        kit.nota(cabecera, "Tus cámaras en vivo. Doble clic en un video para ampliarlo y moverlo. "
-                 "Por voz: «mostrame la cámara 91», «prendé la luz de la cámara 77», «sacale una foto a la "
-                 "cámara».", fondo="BG").pack(side="left", fill="x", expand=True)
-        self.b_modo = app._ui_button(cabecera, "🎞  GRABACIONES", self.alternar_grabaciones)
-        self.b_modo.pack(side="right", padx=(16, 0))
-        self.b_avisos = app._ui_button(cabecera, "🔔  AVISOS", app._alternar_avisos_camaras)
-        self.b_avisos.pack(side="right", padx=(16, 0))
-        app._ui_button(cabecera, "🛡  FRIGATE", app._abrir_frigate).pack(side="right", padx=(16, 0))
+        nota = kit.nota(cabecera, "Tus cámaras en vivo. Doble clic en un video para ampliarlo y moverlo. "
+                        "Por voz: «mostrame la cámara 91», «prendé la luz de la cámara 77», «sacale una foto a la "
+                        "cámara».", fondo="BG")
+        botones = kit.FilaFluida(cabecera, separacion=12, sola=False)
+        botones.agregar(app._ui_button(botones, "🛡  FRIGATE", app._abrir_frigate))
+        self.b_avisos = botones.agregar(app._ui_button(botones, "🔔  AVISOS", app._alternar_avisos_camaras))
+        self.b_modo = botones.agregar(app._ui_button(botones, "🎞  GRABACIONES", self.alternar_grabaciones))
+        kit.lado_a_lado(cabecera, nota, botones)
         self.pintar_avisos(app._avisos_camaras_activos())
         self.cuerpo = tk.Frame(marco, bg=t.BG)
         self.cuerpo.pack(fill="both", expand=True, pady=(12, 0))
