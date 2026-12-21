@@ -1220,6 +1220,36 @@ class RegistroTests(unittest.TestCase):
             self.assertTrue(herramienta.timeout_seconds)
 
 
+class EspectroTests(unittest.TestCase):
+    @staticmethod
+    def _oir(muestras, frecuencia=48_000):
+        espectro, bloque = musica.Espectro(frecuencia), frecuencia // 50
+        for i in range(0, len(muestras), bloque):
+            niveles = espectro.escuchar(muestras[i:i + bloque], 0.02)
+        return niveles
+
+    def test_cada_tono_mueve_su_barra(self):
+        cls = musica.Espectro
+        bordes = np.geomspace(cls.DESDE_HZ, cls.HASTA_HZ, cls.BANDAS + 1)
+        for frecuencia in (44_100, 48_000, 192_000):
+            t = np.arange(frecuencia // 2) / frecuencia
+            for i, tono in enumerate(np.sqrt(bordes[:-1] * bordes[1:])):
+                for volumen in (0.5, 0.02):  # se ve igual con el volumen bajo
+                    niveles = self._oir((volumen * np.sin(2 * np.pi * tono * t)).astype(np.float32), frecuencia)
+                    self.assertEqual(niveles[i], 1.0)
+                    self.assertLess(max(n for j, n in enumerate(niveles) if j != i), 0.6)
+
+    def test_en_silencio_todas_en_cero(self):
+        self.assertEqual(self._oir(np.zeros(48_000, dtype=np.float32)), (0.0,) * 12)
+        sincro = musica.SincroMusica()
+        sincro.bandas = ((1.0,) * 12, time.monotonic())
+        with patch.object(musica.SincroMusica, "activa", True):
+            self.assertEqual(sincro.niveles(), (1.0,) * 12)
+            sincro.bandas = ((1.0,) * 12, time.monotonic() - 1)  # sin sonido la captura no entrega nada
+            self.assertEqual(sincro.niveles(), (0.0,) * 12)
+        self.assertEqual(sincro.niveles(), (0.0,) * 12)
+
+
 class VistaTests(Base):
     def setUp(self):
         super().setUp()
@@ -1259,6 +1289,51 @@ class VistaTests(Base):
             vista._mostrar_pestana(modo)
             self.root.update()
         self.assertEqual(jarvis_ui_luces.colores_escena("policia"), ["#ff0000", "#0000ff"])
+
+    def test_las_barras_de_la_musica(self):
+        """2026-12-21: salían de a dos o de a tres: eran el historial del brillo, con una animación más por cada vez que
+        se redibujaba la tarjeta. Ahora cada una es un rango del sonido."""
+        import jarvis_ui_luces
+
+        app = Mock()
+        app._ui_button = lambda padre, texto, comando, fg=None: tk.Button(padre, text=texto, command=comando)
+        pagina = tk.Frame(self.root)
+        pagina.pack(fill="both", expand=True)
+        jarvis_ui_luces.construir(app, pagina)
+        vista = app._vista_luces
+
+        def pintar(activa):
+            vista.pintar({"focos": [{"id": "a", "nombre": "PC", "lugar": "", "estado": None, "error": None}], "nube": True,
+                          "musica": {"activa": activa, "focos": ["a"] if activa else []}})
+
+        def alturas():
+            c = vista.barras
+            return [round(y1 - y0) for _x0, y0, _x1, y1 in (c.coords(p) for p in c.find_withtag("barra"))]
+
+        pintar(False)
+        self._repintada()
+        self.assertEqual(alturas(), [jarvis_ui_luces.ALTO_REPOSO] * 12)  # sin sincronizar no inventa un dibujo
+        suena = tuple(i / 11 for i in range(12))
+        pasos = []
+        with patch.object(musica.SincroMusica, "niveles", lambda _s: pasos.append(1) or suena):
+            for _ in range(8):
+                pintar(True)
+            pasos.clear()
+            inicio = time.monotonic()
+            self._repintada()
+            self.assertLessEqual(len(pasos), (time.monotonic() - inicio) / 0.033 + 2)  # una sola animación
+            vista._animar()
+            vista._dibujar_barras()
+            self.assertEqual(vista._niveles, list(suena))
+            self.assertEqual(alturas(), sorted(alturas()))
+            self.assertGreaterEqual(len(set(alturas())), 11)  # cada una con su altura
+        limite = time.monotonic() + 3
+        while max(vista._niveles) > 0 and time.monotonic() < limite:  # dejó de sonar: bajan todas
+            self.root.update()
+            time.sleep(0.01)
+        self.assertEqual(vista._niveles, [0.0] * 12)
+        pintar(False)
+        self.assertIsNone(vista._cuadro)
 
     def test_el_menu_dice_si_las_luces_siguen_el_juego(self):
         """2026-12-18: la tilde no se veía sobre el fondo oscuro y el usuario lo apagó creyendo que lo prendía."""

@@ -79,6 +79,53 @@ def _suavizar(dt: float, tau: float) -> float:
     return 1.0 - math.exp(-max(0.0, dt) / tau)
 
 
+class Espectro:
+    """Lo que suena, en ``BANDAS`` barras de grave a agudo (0 a 1), para la tarjeta de música. [2026-12-21] Antes las barras
+    eran el historial del brillo que se le mandaba al foco: el mismo valor se repetía y salían de a dos o de a tres.
+
+    Cada barra es la energía de su propio rango (40 Hz a 14 kHz, todos igual de anchos al oído) en decibeles, con el máximo
+    reciente como tope: se ve igual con el volumen alto o bajo. Los graves necesitan una ventana larga para separarse; los
+    demás van con una corta, que responde antes."""
+
+    BANDAS = 12
+    DESDE_HZ, HASTA_HZ, CORTE_HZ = 40.0, 14_000.0, 400.0
+    LARGA_S, CORTA_S = 0.11, 0.03
+    RANGO_DB = 36.0
+    PENDIENTE_DB = 1.5  # por octava: la música trae cada vez menos energía hacia los agudos
+    PISO_DB = -80.0  # por debajo de esto no hay música que mostrar (un programa con el volumen al 5 % todavía entra)
+    BAJA_TOPE_DB_S = 2.0
+
+    def __init__(self, frecuencia: int) -> None:
+        bordes = np.geomspace(self.DESDE_HZ, self.HASTA_HZ, self.BANDAS + 1)
+        self._largos = [int(frecuencia * s) for s in (self.LARGA_S, self.CORTA_S)]
+        self._audio = np.zeros(self._largos[0], dtype=np.float32)
+        self._ventanas = [np.hanning(n).astype(np.float32) for n in self._largos]
+        self._pesos = []  # por ventana: qué parte de cada frecuencia va a cada barra
+        for n, largo in enumerate(self._largos):
+            ancho = frecuencia / largo
+            centros = np.fft.rfftfreq(largo, 1 / frecuencia)
+            pesos = np.zeros((self.BANDAS, len(centros)), dtype=np.float32)
+            for i, (abajo, arriba) in enumerate(zip(bordes, bordes[1:])):
+                if (abajo < self.CORTE_HZ) == (n == 0):
+                    comun = np.minimum(arriba, centros + ancho / 2) - np.maximum(abajo, centros - ancho / 2)
+                    pesos[i] = np.clip(comun / ancho, 0, 1)
+            self._pesos.append(pesos * (2 / float(np.sum(self._ventanas[n]))) ** 2 / 2)
+        octavas = np.log2(np.sqrt(bordes[:-1] * bordes[1:]) / 1000)
+        self._realce = self.PENDIENTE_DB * octavas
+        self._tope = self.PISO_DB + self.RANGO_DB
+
+    def escuchar(self, muestras: np.ndarray, dt: float) -> tuple[float, ...]:
+        """``muestras``: las nuevas (mono, -1 a 1)."""
+        nuevas = muestras[-len(self._audio):]
+        self._audio = np.concatenate((self._audio[len(nuevas):], nuevas)).astype(np.float32)
+        potencia = np.zeros(self.BANDAS)
+        for largo, ventana, pesos in zip(self._largos, self._ventanas, self._pesos):
+            potencia += pesos @ (np.abs(np.fft.rfft(self._audio[-largo:] * ventana)) ** 2)
+        db = 10 * np.log10(potencia + 1e-12) + self._realce
+        self._tope = max(float(db.max()), self._tope - self.BAJA_TOPE_DB_S * dt, self.PISO_DB + self.RANGO_DB)
+        return tuple(float(x) for x in np.clip((db - self._tope) / self.RANGO_DB + 1, 0, 1))
+
+
 class Analizador:
     """Muestras mono (float, -1..1) → (H 0-360, S 0-1000, V 0-1000, transición 0 salto / 1 degradé).
 
@@ -455,6 +502,7 @@ class SincroMusica:
         self.error: str | None = None
         self.ultimo: tuple[int, int, int] | None = None  # el último (H, S, V) mandado: las barras de la vista
         self.ultimos: dict[str, tuple[int, int, int]] = {}  # con un juego, cada foco tiene su color
+        self.bandas: tuple[tuple[float, ...], float] | None = None  # lo que suena (``Espectro``) y cuándo se oyó
         self._encargos: queue.Queue = queue.Queue()
         self._cambio = False
         self._inicio = 0.0
@@ -503,11 +551,18 @@ class SincroMusica:
     def _arrancar(self) -> None:
         self._restaurar = True
         self.error = None
-        self.ultimo, self.ultimos = None, {}
+        self.ultimo, self.ultimos, self.bandas = None, {}, None
         self._extras = {}
         self._detener = threading.Event()
         self._hilo = threading.Thread(target=self._correr, name="JarvisLucesMusica", daemon=True)
         self._hilo.start()
+
+    def niveles(self) -> tuple[float, ...]:
+        """Las barras de ahora. Sin nada sonando la captura no entrega audio: pasado un momento, todas en cero."""
+        bandas = self.bandas
+        if bandas is None or time.monotonic() - bandas[1] > 0.12 or not self.activa:
+            return (0.0,) * Espectro.BANDAS
+        return bandas[0]
 
     @property
     def que_sigue(self) -> str:
@@ -604,6 +659,7 @@ class SincroMusica:
         cabecera = next(bloques)
         frecuencia, canales = int.from_bytes(cabecera[:4], "big"), int.from_bytes(cabecera[4:6], "big")
         analizador = Analizador(frecuencia, self.estilo, self.sensibilidad, self._color)
+        espectro, oido = Espectro(frecuencia), time.monotonic()
         necesarias = int(frecuencia * VENTANA_S)
         acumulado = np.zeros(0, dtype=np.float32)
         proximo = ultimo_envio = 0.0
@@ -622,6 +678,7 @@ class SincroMusica:
                 muestras = muestras[: len(muestras) // canales * canales].reshape(-1, canales).mean(axis=1)
             acumulado = np.concatenate((acumulado, muestras))[-necesarias:]
             ahora = time.monotonic()
+            self.bandas, oido = (espectro.escuchar(muestras, ahora - oido), ahora), ahora
             if len(acumulado) < necesarias:
                 continue
             # Se escucha cada bloque (20 ms); se manda ~10 veces por segundo, o enseguida si hubo un golpe.

@@ -3,8 +3,8 @@
 Diseño «B · Habitaciones», elegido por el usuario entre tres del lienzo de diseño. Arriba, una tarjeta por foco
 (su lugar, nombre, estado, interruptor, el resplandor de su color y una barra con el brillo; ⚙ abre nombre,
 lugar, «no molestar» y quitar), más «Todas las luces» si hay varios, «＋ Nuevo foco» y la tarjeta MÚSICA
-(sincronizar con lo que suena en la PC: estilo y sensibilidad en su menú; las barras siguen lo que se manda al
-foco). Debajo, un selector Blanco · Color · Escenas: la galería de las 8 escenas de fábrica y los efectos de
+(sincronizar con lo que suena en la PC: estilo y sensibilidad en su menú; las barras son un ecualizador de lo
+que suena, del color que se manda al foco). Debajo, un selector Blanco · Color · Escenas: la galería de las 8 escenas de fábrica y los efectos de
 Jarvis, cada una con una tira de sus colores; la rueda de color con su brillo y colores rápidos; o el brillo y la
 temperatura del blanco. Abajo, una barra fija con el foco elegido, la velocidad de los efectos y «apagar en».
 
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import colorsys
 import math
+import time
 import tkinter as tk
 from tkinter import ttk
 
@@ -220,7 +221,10 @@ MODOS = (("blanco", "Blanco"), ("color", "Color"), ("escenas", "Escenas"))
 SENSIBILIDADES = (("baja", 35), ("media", 60), ("alta", 90))
 ANCHO_TARJETA = 300
 ALTO_TARJETA = 178
-BARRAS_MUSICA = 12
+BARRAS_MUSICA = musica.Espectro.BANDAS
+CUADRO_MS = 33
+CAIDA_POR_SEGUNDO = 2.4  # las barras tardan ~0,4 s en bajar del todo
+ALTO_REPOSO = 3  # px: sin sonido, una línea
 
 
 class VistaLuces:
@@ -235,8 +239,10 @@ class VistaLuces:
         self.estilo, self.sensibilidad = "ritmo", 60
         self._pendiente = None
         self._ultimo: dict = {}
-        self._niveles = [0.15] * BARRAS_MUSICA
+        self._niveles = [0.0] * BARRAS_MUSICA
         self._animando = False
+        self._cuadro: str | None = None  # el próximo paso de la animación
+        self._cuadro_antes = 0.0
 
         # La barra de abajo queda fija; lo demás se desplaza con la rueda si no entra (17 escenas en 3 filas).
         self.barra = tk.Frame(page, bg=t.PANEL, highlightthickness=1, highlightbackground=t.BORDER,
@@ -529,9 +535,7 @@ class VistaLuces:
                          foreground=t.CYAN if sigue else t.ERROR, command=self._alternar_juego)
         menu_boton.configure(menu=menu)
         menu_boton.pack(side="left", padx=(8, 0))
-        self._animando = activa
-        if activa:
-            self._animar()
+        self._arrancar_barras(activa)
 
     def _luz_musica(self) -> str:
         """Con la música andando, cambiar el estilo o la sensibilidad es para los focos que ya la siguen (no para la
@@ -567,28 +571,47 @@ class VistaLuces:
         return self._var_sensibilidad
 
     def _dibujar_barras(self) -> None:
+        """Las barras se crean una vez y después solo se mueven: borrarlas y dibujarlas de nuevo parpadeaba."""
         c = self.barras
         if not c.winfo_exists():
             return
-        c.delete("all")
         ancho, alto = c.winfo_width(), c.winfo_height()
-        paso = ancho / BARRAS_MUSICA
-        tono = (musica.SINCRO.ultimo or (200, 1000, 1000))[0]
-        for i, nivel in enumerate(self._niveles):
-            x0 = i * paso + 2
-            color = _hex(tono + i * 8, 0.8, 1.0) if self._animando else (t.CYAN if i % 3 else t.VIOLET)
-            if not self._animando:
-                nivel = (0.35, 0.7, 1.0, 0.55, 0.85, 0.3)[i % 6]
-            c.create_rectangle(x0, alto * (1 - nivel), x0 + paso - 4, alto, outline="", fill=color)
+        piezas = c.find_withtag("barra")
+        if len(piezas) != len(self._niveles):
+            c.delete("all")
+            piezas = [c.create_rectangle(0, 0, 0, 0, outline="", tags="barra") for _ in self._niveles]
+        paso, tono = ancho / len(piezas), (musica.SINCRO.ultimo or (200, 1000, 1000))[0]
+        for i, (pieza, nivel) in enumerate(zip(piezas, self._niveles)):
+            x0 = round(i * paso) + 2
+            c.coords(pieza, x0, alto - max(ALTO_REPOSO, (alto - 1) * nivel), round((i + 1) * paso) - 2, alto)
+            c.itemconfigure(pieza, fill=_hex(tono + i * 8, 0.8, 1.0) if self._animando else (t.CYAN if i % 3 else t.VIOLET))
 
     def _animar(self) -> None:
-        """Mientras la música está activa: las barras siguen el brillo que se manda al foco."""
+        """Con la música activa, cada barra es un rango de lo que suena, de grave a agudo: sube de golpe y baja parejo.
+        Va por tiempo transcurrido, así se mueve igual aunque la ventana se atrase."""
+        self._cuadro = None
         if not self._animando or not self.page.winfo_exists() or not self.barras.winfo_exists():
             return
-        _h, _s, v = musica.SINCRO.ultimo or (0, 0, 150)
-        self._niveles = self._niveles[1:] + [max(0.08, v / 1000)]
-        self._dibujar_barras()
-        self.page.after(100, self._animar)
+        ahora = time.monotonic()
+        baja, self._cuadro_antes = CAIDA_POR_SEGUNDO * min(0.25, ahora - self._cuadro_antes), ahora
+        self._niveles = [max(suena, nivel - baja) for suena, nivel in zip(musica.SINCRO.niveles(), self._niveles)]
+        a_la_vista = self.barras.winfo_viewable()
+        if a_la_vista:
+            self._dibujar_barras()
+        self._cuadro = self.page.after(CUADRO_MS if a_la_vista else 250, self._animar)
+
+    def _arrancar_barras(self, activa: bool) -> None:
+        """Una sola animación a la vez: la tarjeta se rearma seguido y cada vez quedaba otra andando."""
+        if self._cuadro is not None:
+            self.page.after_cancel(self._cuadro)
+            self._cuadro = None
+        self._animando = activa
+        if activa:
+            self._cuadro_antes = time.monotonic()
+            self._animar()
+        else:
+            self._niveles = [0.0] * BARRAS_MUSICA
+            self._dibujar_barras()
 
     # --- Datos -----------------------------------------------------------------------------------------
     def entrar(self) -> None:
