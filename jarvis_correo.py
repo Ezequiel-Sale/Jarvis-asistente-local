@@ -21,6 +21,8 @@ import json
 import logging
 import re
 import threading
+
+import jarvis_respaldo
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -89,7 +91,7 @@ def _google_credenciales(interactivo: bool = False):
         return credenciales
     if credenciales and credenciales.expired and credenciales.refresh_token:
         credenciales.refresh(Request())
-        token.write_text(credenciales.to_json(), encoding="utf-8")
+        jarvis_respaldo.escribir_seguro(token, credenciales.to_json())
         return credenciales
     if not interactivo:
         raise ErrorCorreo("Tu cuenta de Google no está conectada: decí «conectá mi cuenta de Google».")
@@ -105,7 +107,7 @@ def _google_credenciales(interactivo: bool = False):
                                           authorization_prompt_message="",
                                           success_message="Listo: Jarvis ya puede usar tu Gmail y tu calendario. "
                                                           "Podés cerrar esta pestaña.")
-    token.write_text(credenciales.to_json(), encoding="utf-8")
+    jarvis_respaldo.escribir_seguro(token, credenciales.to_json())
     return credenciales
 
 
@@ -208,7 +210,7 @@ def _outlook_app():
 
 def _guardar_cache(cache, archivo: Path) -> None:
     if cache.has_state_changed:
-        archivo.write_text(cache.serialize(), encoding="utf-8")
+        jarvis_respaldo.escribir_seguro(archivo, cache.serialize())
 
 
 def _outlook_token() -> str:

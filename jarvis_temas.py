@@ -25,6 +25,7 @@ SISTEMA = "sistema"
 CAMARAS = "camaras"
 SONIDO = "sonido"
 LUCES = "luces"
+PC = "pc"
 
 # Medido 2026-11-19 (bonsai-2:27b): ocultar las de tele, GPU, monitores y rutinas empeoró casos ajenos
 # («Abrí una pestaña nueva y andá a github.com»: 3/3 bien con todas, 0/3 sin ellas). Por eso solo se
@@ -105,6 +106,12 @@ TEMAS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
         frozenset({"lights_control", "lights_status", "lights_discover", "plugs_control", "plugs_status"}),
         re.compile(r"\b(?:luz|luces|focos?|lamparas?|brillo|ilumin\w*|oscur\w*|cuarto|habitacion|pieza|escena|efecto|"
                    r"sincroniz\w*|aura|enchufes?|tomacorrientes?|consum\w*)\b"),
+    ),
+    # 2026-12-20: consultas cortas de la PC, adelantar un video, mover el mouse y reiniciar Jarvis.
+    PC: (
+        frozenset({"pc_details", "media_seek", "move_pointer", "restart_jarvis"}),
+        re.compile(r"\b(?:volumen|monitores?|pantallas?|resolucion|escala\w*|ip|adelant\w*|atras\w*|retroced\w*|rebobin\w*|segundos|"
+                   r"mouse|raton|puntero|cursor|reinici\w*)\b"),
     ),
     CORREO: (
         frozenset({"email_unread", "email_read", "email_send", "calendar_events", "calendar_create", "connect_account"}),

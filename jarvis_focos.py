@@ -725,7 +725,7 @@ _TONO = r"(?P<tono>calida|calido|neutra|neutro|natural|fria|frio)"
 _ESCENA = (r"(?P<escena>" + "|".join(sorted({"arco iris", "arcoiris", "oceano", "policia", "velas", "respiracion",
                                               *NOMBRES_ESCENA}, key=len, reverse=True)) + r")")
 _FIN = r"(?: por favor)?"
-_PONER = r"(?:pone|pon|poneme|cambia|deja|activa|activame)\w* "
+_PONER = r"(?:pone|pon|poneme|coloca|cambia|deja|activa|activame)\w* "
 _JUEGO = r"(?:(?:el |este )?juego|(?:el )?gta(?: ?(?:vi|6|seis))?)"
 _ORDENES = (
     ("game_off", re.compile(r"(?:para|frena|deten|apaga|desactiva|corta|saca)\w* (?:la )?(?:sincronizacion|sincro|" + _LUZ
@@ -737,10 +737,17 @@ _ORDENES = (
     ("music", re.compile(r"(?:sincroniza|sincronizame|conecta|pone|pon|activa|que|hace)\w* (?:que )?" + _LUZ + _LUGAR
                          + r" (?:con|a|al ritmo de|siga|sigan|baile|bailen)(?: (?:con|a|al ritmo de))? (?:la )?musica" + _FIN)),
     ("timer", re.compile(r"(?:apaga|apagame)\w* " + _LUZ + _LUGAR + r" (?:en|dentro de) (?P<minutos>\d{1,4}) (?P<unidad>minutos?|min|horas?)" + _FIN)),
+    # «Prendé la luz del cuarto en azul» (2026-12-20): prenderla en un color es ponerla de ese color.
+    ("color", re.compile(r"(?:prende|enciende|encende)\w* " + _LUZ + _LUGAR + r" (?:en |de |a |al )(?:color )?" + _COLOR + _FIN)),
     ("on", re.compile(r"(?:prende|prendeme|enciende|encende|encendeme|activa|activame)\w* " + _LUZ + _LUGAR + _FIN)),
     ("off", re.compile(r"(?:apaga|apagame|desactiva|desactivame)\w* " + _LUZ + _LUGAR + _FIN)),
     ("brightness", re.compile(r"(?:pone|pon|poneme|deja|dejame|baja|sube|ajusta)\w* " + _LUZ + _LUGAR
                               + r" (?:al|a|en) (?P<nivel>\d{1,3})(?: ?%| por ?ciento)?" + _FIN)),
+    ("brightness", re.compile(_LUZ + _LUGAR + r" (?:al|a) (?P<nivel>\d{1,3})(?: ?%| por ?ciento)?" + _FIN)),
+    ("maximo", re.compile(r"(?:(?:pone|pon|deja|sube)\w* )?" + _LUZ + _LUGAR + r" (?:al|a) (?:maximo|tope|full)" + _FIN)),
+    ("minimo", re.compile(r"(?:(?:pone|pon|deja|baja)\w* )?" + _LUZ + _LUGAR + r" (?:al|a) minimo" + _FIN)),
+    ("brighter", re.compile(r"(?:(?:pone|pon)\w* )?" + _LUZ + _LUGAR + r" mas (?:fuerte|alta|brillante)" + _FIN)),
+    ("dimmer", re.compile(r"(?:(?:pone|pon)\w* )?" + _LUZ + _LUGAR + r" mas (?:baja|tenue|suave|bajita)" + _FIN)),
     ("dimmer", re.compile(r"(?:baja|bajale)\w* (?:el brillo (?:de |a )?)?" + _LUZ + _LUGAR + _FIN)),
     ("brighter", re.compile(r"(?:sube|subile|subi)\w* (?:el brillo (?:de |a )?)?" + _LUZ + _LUGAR + _FIN)),
     ("scene", re.compile(r"(?:" + _PONER + r")?" + _LUZ + _LUGAR + r" (?:en |a |al )?(?:(?:la )?escena |(?:el )?efecto |modo )?"
@@ -748,6 +755,8 @@ _ORDENES = (
     ("scene", re.compile(r"(?:" + _PONER + r")?(?:la )?(?:escena|efecto|modo) " + _ESCENA
                          + r"(?: (?:en|a) " + _LUZ + _LUGAR + r")?" + _FIN)),
     ("color", re.compile(r"(?:" + _PONER + r")?" + _LUZ + _LUGAR + r" (?:en |de |a |al )?(?:color )?" + _COLOR + _FIN)),
+    # «Coloca un color azul en la luz de la PC» (2026-12-18, fue a la IA: 14 s): el color antes de la luz.
+    ("color", re.compile(_PONER + r"(?:(?:un |el )?color )?" + _COLOR + r" (?:en|a) " + _LUZ + _LUGAR + _FIN)),
     ("white", re.compile(r"(?:" + _PONER + r")?" + _LUZ + _LUGAR + r" (?:en |a |al )?(?:blanc[oa] |color )?" + _TONO + _FIN)),
     ("white", re.compile(r"(?:" + _PONER + r")?" + _LUZ + _LUGAR + r" (?:en |a |al )?(?:color )?(?P<blanco>blanc[oa])" + _FIN)),
 )
@@ -788,6 +797,9 @@ def detectar(texto: str, *, archivo: Path | None = None) -> tuple[str, dict] | N
             return "lights_control", argumentos
         if accion in ("game", "game_off"):
             return "lights_control", {"action": "game", "enabled": accion == "game"}
+        if accion in ("maximo", "minimo"):
+            argumentos.update(action="brightness", level=100 if accion == "maximo" else 5)
+            return "lights_control", argumentos
         argumentos["action"] = accion
         if accion == "music":
             argumentos["enabled"] = True
@@ -806,8 +818,32 @@ def detectar(texto: str, *, archivo: Path | None = None) -> tuple[str, dict] | N
     return None
 
 
+_EQUIPO = re.compile(r"(?:(?:el|la|mi) )?(?:pc|equipo|quipo|computadora|compu|ordenador)")
+
+
+def _solo_focos(lugar: str, focos: list[Foco]) -> bool:
+    """¿Todo lo que se nombra son focos? «cuarto y de la pc» sí; «pc y el equipo» no: con un foco llamado «PC», la
+    orden «apaga la luz de pc y el equipo dentro de 15 minutos» apagó solo el foco (2026-12-18). Tampoco con palabras de
+    más: «apaga la luz del cuarto a las 23:30» la apagaba en el momento."""
+    conocidas = {"mi", "ahora", "ya", "smart", "inteligente"}
+    for foco in focos:
+        conocidas |= _palabras(foco.nombre) | _palabras(foco.lugar)
+    for n, parte in enumerate(re.split(r"\s+(?:y|e)\s+", lugar)):
+        if n and _EQUIPO.fullmatch(parte):
+            return False  # «… y la pc», sin «de»: es la computadora
+        try:
+            elegir(parte, focos)
+        except (FocoNoEncontrado, FocosNoConfigurados):
+            return False
+        if _palabras(parte) - conocidas:
+            return False
+    return True
+
+
 def _lugar(coincidencia: re.Match, consulta: str, focos: list[Foco]) -> dict | None:
     lugar = (coincidencia.groupdict().get("lugar") or "").strip()
+    if lugar and not _solo_focos(lugar, focos):
+        return None  # nombra algo más: que lo resuelva quien entienda la frase entera
     if re.search(r"\b(?:todas|todos)\b", consulta):
         return {"light": "todas"}
     if not lugar:

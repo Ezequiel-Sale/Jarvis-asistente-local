@@ -13,7 +13,7 @@ VOLUME_COMMAND_PATTERN = re.compile(
     r"ajusta|ajuste|ajustar|establece|establecer|configura|configurar|pon|"
     r"coloca|colocar)\s+"
     r"(?:el\s+)?volumen(?:\s+(?:de\s+windows|del\s+sistema|del\s+equipo))?\s+"
-    r"(?:a|al|en)\s+(\d{1,3})\s*(?:%|por\s+ciento|porciento)\s*[.!?]*\s*$",
+    r"(?:a|al|en)\s+(\d{1,3})\s*(?:%|por\s+ciento|porciento)?\s*[.!?]*\s*$",
     re.IGNORECASE,
 )
 
@@ -125,19 +125,19 @@ YOUTUBE_ORDINAL_PATTERN = (
 )
 
 YOUTUBE_PLAY_RESULT_SUFFIX = re.compile(
-    r"\s+(?:y\s+)?(?:reproduce|reproduzca|reproducir|reproduceme|"
-    r"pon|ponga|poner|dale\s+play(?:\s+a|\s+al)?)\s+"
-    r"(?:(?:el|la)\s+)?(?P<ordinal>" + YOUTUBE_ORDINAL_PATTERN + r")\s+"
-    r"(?:canci[oó]n|tema|resultado|video|v[ií]deo)"
+    r"\s+(?:y\s+)?(?:reproduc[eií]|reproduzca|reproducir|reproduc[eií]me|"
+    r"pon|pon[eé]|ponga|poner|abr[eií]|dale\s+play(?:\s+a|\s+al)?)\s+"
+    r"(?:(?:el|la)\s+)?(?P<ordinal>" + YOUTUBE_ORDINAL_PATTERN + r")"
+    r"(?:\s+(?:canci[oó]n|tema|resultado|video|v[ií]deo))?"
     r"(?:\s+por favor)?\s*[.!?]*$",
     re.IGNORECASE,
 )
 
 YOUTUBE_PLAY_RESULT_COMMAND = re.compile(
     r"^\s*(?:(?:jarvis|por favor|puedes|podr[ií]as|quiero)[,\s]+)*"
-    r"(?:reproduce|reproduzca|reproducir|reproduceme|pon|ponga|poner)\s+"
-    r"(?:(?:el|la)\s+)?(?P<ordinal>" + YOUTUBE_ORDINAL_PATTERN + r")\s+"
-    r"(?:canci[oó]n|tema|resultado|video|v[ií]deo)"
+    r"(?:reproduc[eií]|reproduzca|reproducir|reproduc[eií]me|pon|pon[eé]|ponga|poner)\s+"
+    r"(?:(?:el|la)\s+)?(?P<ordinal>" + YOUTUBE_ORDINAL_PATTERN + r")"
+    r"(?:\s+(?:canci[oó]n|tema|resultado|video|v[ií]deo))?"
     r"(?:\s+(?:de\s+)?youtube)?(?:\s+por favor)?\s*[.!?]*$",
     re.IGNORECASE,
 )
@@ -324,6 +324,8 @@ def detectar_accion_ventana(texto: str) -> str | None:
     normalizado = normalizado.encode("ascii", "ignore").decode("ascii").lower()
     normalizado = re.sub(r"[¿?¡!,.;:]", " ", normalizado)
     normalizado = " ".join(normalizado.split())
+    if re.search(r"\b(?:esta|esa)\s+ventana\b|\bla\s+ventana\s+activa\b", normalizado):
+        return None  # «maximizá esta ventana»: la que estás usando, no la de Jarvis (2026-12-20)
     for accion, patron in WINDOW_ACTION_PATTERNS.items():
         if patron.fullmatch(normalizado):
             return accion
@@ -367,6 +369,12 @@ SITIOS_CONOCIDOS = {
     "primevideo": "primevideo.com", "chatgpt": "chatgpt.com", "claude": "claude.ai",
 }
 _NUM_PALABRA = {"uno": 1, "dos": 2, "tres": 3, "cuatro": 4}
+
+
+def _sitio(destino: str) -> bool:
+    """¿«Mercado Libre», «prime video»… es un sitio conocido?"""
+    clave = unicodedata.normalize("NFKD", destino.casefold())
+    return re.sub(r"[^a-z0-9]", "", "".join(c for c in clave if not unicodedata.combining(c))) in SITIOS_CONOCIDOS
 
 
 def direccion_de_sitio(destino: str) -> str:
@@ -415,8 +423,10 @@ def detectar_navegacion_web(texto: str) -> tuple[str, dict[str, object]] | None:
     if n is None:
         return None
     destino = n.group("destino").strip(" \t,;!?¿¡")
-    if not destino:
-        return None
+    if not destino or (len(destino.split()) > 1 and "." not in destino and not _sitio(destino)):
+        return None  # «¿va a llover mañana?» abría llovermanana.com (2026-12-20)
+    if "." not in destino and not re.search(r"\bnaveg", frase, re.IGNORECASE) and not _sitio(destino):
+        return None  # «andá a dormir» no es dormir.com
     return "navigate_browser", {"url": direccion_de_sitio(destino), **argumentos}
 
 def normalizar_url_web(destino: str) -> str:
@@ -611,6 +621,56 @@ def detectar_comando_volumen(texto: str) -> int | None:
         return None
     return porcentaje
 
+# «Subí el volumen», «bajalo un poco», «volumen al máximo» (2026-12-20: las más comunes iban a la IA, porque solo
+# se entendía «al 30 por ciento»).
+VOLUMEN_PASO = 10
+_DECENAS = {"cero": 0, "cinco": 5, "diez": 10, "quince": 15, "veinte": 20, "veinticinco": 25, "treinta": 30,
+            "cuarenta": 40, "cincuenta": 50, "sesenta": 60, "setenta": 70, "ochenta": 80, "noventa": 90, "cien": 100}
+_NUMERO_VOLUMEN = r"(?P<{0}>\d{{1,3}}|" + "|".join(_DECENAS) + r")(?:\s*%|\s+por\s+ciento|\s+porciento|\s+puntos)?"
+_EL_VOLUMEN = (r"(?:(?:el|al)\s+)?volumen(?:\s+(?:de\s+windows|general|del?\s+(?:la\s+)?(?:sistema|equipo|pc|computadora|compu)))?")
+_VOLUMEN_FIJO = re.compile(
+    rf"^(?:(?:pon|pone|ponle|ponele|deja|ajusta|establece|configura|coloca|sube|subi|baja|lleva|cambia)\s+)?{_EL_VOLUMEN}\s+"
+    rf"(?:a|al|en)?\s*(?:(?:el|la)\s+)?(?:{_NUMERO_VOLUMEN.format('n')}|(?P<max>maximo|tope|palo|mango)|(?P<min>minimo)|(?P<mitad>mitad))$")
+_VOLUMEN_RELATIVO = re.compile(
+    rf"^(?P<verbo>sube|subi|subile|subele|aumenta|aumentale|baja|bajale|bajele|reduce|disminuye)\s+"
+    rf"(?:(?:un\s+(?P<poco>poco|poquito|toque)|(?P<mucho>mucho|bastante)|{_NUMERO_VOLUMEN.format('antes')})\s+(?:mas\s+)?)?"
+    rf"{_EL_VOLUMEN}(?:\s+(?:a\s+la\s+(?:pc|compu|computadora)))?"
+    rf"(?:\s+(?:(?:en\s+)?{_NUMERO_VOLUMEN.format('n')}|un\s+(?P<poco2>poco|poquito|toque)(?:\s+mas)?|(?P<mucho2>mucho|bastante)|mas))?$")
+_VOLUMEN_PALABRA = re.compile(r"^(?:(?:mas|un\s+poco\s+mas)\s+(?P<sube>fuerte|alto|volumen)|(?:mas|un\s+poco\s+mas)\s+(?P<baja>bajo|bajito|despacio)"
+                              r"|menos\s+(?P<menos>volumen))$")
+_SILENCIO_EQUIPO = re.compile(
+    r"^(?P<verbo>silencia|mutea|calla|desmutea|desilencia|quita\s+(?:el\s+)?(?:silencio|mute)(?:\s+(?:a|de))?"
+    r"|(?:activa|devuelve(?:le)?)\s+(?:el\s+)?(?:sonido|audio)\s+(?:a|de))"
+    r"(?:\s*(?:el\s+|la\s+|al\s+|del?\s+(?:la\s+)?)?(?P<que>volumen|pc|equipo|computadora|compu|sistema|windows|todo))?$")
+
+
+def detectar_volumen_equipo(texto: str) -> tuple[str, dict[str, object]] | None:
+    """El volumen de la PC sin número exacto, sin «por ciento» o en palabras → ``set_system_volume``."""
+    consulta = _normalizar_consulta(texto)
+
+    def numero(valor: str) -> int:
+        return int(valor) if valor.isdigit() else _DECENAS[valor]
+
+    if (m := _VOLUMEN_RELATIVO.fullmatch(consulta)) is not None:
+        dicho = m.group("antes") or m.group("n")
+        cuanto = numero(dicho) if dicho else 5 if (m.group("poco") or m.group("poco2")) else \
+            25 if (m.group("mucho") or m.group("mucho2")) else VOLUMEN_PASO
+        if not 0 < cuanto <= 100:
+            return None
+        return "set_system_volume", {"change": cuanto if m.group("verbo").startswith(("sub", "aum")) else -cuanto}
+    if (m := _VOLUMEN_FIJO.fullmatch(consulta)) is not None:
+        nivel = 100 if m.group("max") else 0 if m.group("min") else 50 if m.group("mitad") else numero(m.group("n"))
+        return ("set_system_volume", {"percentage": nivel}) if nivel <= 100 else None
+    if (m := _VOLUMEN_PALABRA.fullmatch(consulta)) is not None:
+        return "set_system_volume", {"change": VOLUMEN_PASO if m.group("sube") else -VOLUMEN_PASO}
+    if (m := _SILENCIO_EQUIPO.fullmatch(consulta)) is not None:
+        callar = m.group("verbo").startswith(("silencia", "mutea", "calla"))
+        if not m.group("que") and (callar or not m.group("verbo").startswith("quita")):
+            return None  # «silenciá» a secas es el video; «activá el sonido», la voz de Jarvis
+        return "set_system_volume", {"mute": callar}
+    return None
+
+
 def detectar_comando_audio(texto: str) -> bool | None:
     normalizado = unicodedata.normalize("NFKD", texto.strip())
     normalizado = normalizado.encode("ascii", "ignore").decode("ascii").lower()
@@ -645,6 +705,7 @@ _CORRECCIONES_VOZ = (
     (r"\bmutia\b", "mutea"),
     (r"\bspot(?:icia|ifai|ifay|ifi)\b", "Spotify"),
     (r"\b(?:jarbis|yarvis|harvis|yarbis)\b", "Jarvis"),
+    (r"\bhable\s+el\s+navegador\b", "abre el navegador"),  # «… y luego hable el navegador» (2026-12-18)
     (r"^(?:initial|inicial|inissia)\b", "inicia"),  # «Inicia WhatsApp» → «Initial WhatsApp» (2026-11-11)
     (r"\bpesta[nñ]a\s+de\s+you\s+tube\b", "pestaña de YouTube"),
     (r"\byou\s+tube\b", "YouTube"),
@@ -753,11 +814,12 @@ _PROCESS_CONSUME = re.compile(
 )
 _STATUS_PATTERNS = (
     re.compile(
-        r"^(?:como|que tal)\s+(?:esta|va|anda)\s+(?:el|mi)\s+"
-        r"(?:equipo|pc|ordenador|computador|computadora|sistema)$"
+        r"^(?:como|que tal)\s+(?:esta|va|anda)\s+(?:el|la|mi)\s+"
+        r"(?:equipo|compu|pc|ordenador|computador|computadora|sistema)$"
     ),
     re.compile(r"\bestado\s+del?\s+(?:equipo|pc|ordenador|sistema|computador|computadora)\b"),
     re.compile(r"\b(?:cuanta|cuanto)\s+(?:ram|memoria)\b"),
+    re.compile(r"^cuanto\s+(?:espacio|lugar)\s+(?:tengo|queda|me\s+queda|hay)(?:\s+libre)?$"),
     re.compile(r"\buso\s+de\s+(?:la\s+)?(?:cpu|ram|memoria|disco|procesador)\b"),
     re.compile(r"\b(?:cuanto|que)\s+espacio\b.*\bdisco\b"),
     re.compile(r"\bespacio\s+libre\b"),
@@ -949,7 +1011,7 @@ _DISABLE_MONITOR = re.compile(
 _EXTEND_MONITOR = re.compile(
     # «extiendo»/«extienda»: así lo transcribe Whisper (2026-11-27: fue a la IA, que tardó 20 s y no hizo nada).
     # «Extienden monitor 2» (2026-12-13, fue a la IA: 19 s sin hacer nada). «Exquiende» (2026-12-15).
-    r"^(?:extiende|exquiende|extienden|extender|extiendo|extienda|activa|activar|enciende|encender|habilita|habilitar|reactiva|reactivar)"
+    r"^(?:extiende|exquiende|extienden|extender|extiendo|extienda|activa|activar|enciende|encender|prende|conecta|habilita|habilitar|reactiva|reactivar)"
     r"(?:\s+(?:el\s+escritorio|la\s+pantalla))?\s+(?:a\s+|al\s+|en\s+)?"
     + r"(?:el\s+|la\s+)?(?:monitor|pantalla)\s+(?:numero\s+)?" + _NUM_MONITOR + r"$"
 )
@@ -1056,7 +1118,7 @@ _ACOMODAR = re.compile(
 )
 _DIVIDIR = re.compile(
     r"^(?:divide|dividi|parte|reparte|comparte)\s+(?:el\s+|la\s+)?(?:(?P<tv>" + _PANTALLA_TV
-    + r")|(?:monitor|pantalla)\s+(?:numero\s+)?(?P<num>" + _NUM_MONITOR.strip("()") + r"))\s+entre\s+"
+    + r")|(?:monitor|pantalla)(?:\s+(?:numero\s+)?(?P<num>" + _NUM_MONITOR.strip("()") + r"))?)\s+entre\s+"
     r"(?P<a>.+?)\s+y\s+(?P<b>.+)$"
 )
 
@@ -1094,7 +1156,7 @@ def detectar_acomodar_ventanas(texto: str) -> tuple[str, dict[str, object]] | No
         app = re.sub(r"^a\s+", "", item.group("app").strip())  # «coloca a Claude…»
         if _ENCADENADA.search(app):
             return None
-        if not app or re.fullmatch(r"(?:el\s+|la\s+)?(?:monitor|pantalla|escritorio|volumen|video)(?:\s+.*)?", app):
+        if not app or re.fullmatch(r"(?:el\s+|la\s+)?(?:monitor|pantalla|escritorio|volumen|video|peli|pelicula|serie|camara)(?:\s+.*)?", app):
             return None
         ventanas.append({"app": app, "position": _POSICION_DICHA[item.group("pos")]})
     donde = monitor(match.group("tv1") or match.group("tv2"),
@@ -1126,6 +1188,9 @@ def detectar_mover_ventana(texto: str) -> tuple[str, dict[str, object]] | None:
     if pestana is not None:
         donde = {"screen_name": "tv"} if match.group("tv") else {"monitor": _numero_monitor(match.group(3))}
         return "browser_tab", {**pestana, **donde}
+    if re.fullmatch(r"(?:el\s+|la\s+)?(?:sonido|audio|musica|volumen|salida(?:\s+de\s+(?:audio|sonido))?"
+                    r"|mouse|raton|puntero|cursor)", app):
+        return None  # «poné el sonido en la tele» es la salida de audio; «el mouse», el puntero: no son ventanas
     if match.group("tv"):
         return "move_window", {"app": app, "screen_name": "tv", **origen}
     return "move_window", {"app": app, "monitor": _numero_monitor(match.group(3)), **origen}
@@ -1143,9 +1208,9 @@ _DONDE_NAVEGADOR = (r"(?:\s+(?:en|de)\s+(?:brave|el\s+navegador))?"
                     r"(?P<n>\d|uno|dos|tres|cuatro))?")
 _HISTORIAL = {
     "back": re.compile(
-        r"^(?:(?:vuelve|vuelven|vuelva|volver|regresa|regresar|ve|ir|anda|vamos)\s+(?:a\s+(?:la\s+)?|una\s+)?"
+        r"^(?:(?:vuelve|vuelven|vuelva|volver|regresa|regresar|ve|ir|anda|vamos)\s+(?:a\s+(?:la\s+)?|para\s+|hacia\s+|una\s+)?"
         r"(?:pagina\s+)?"
-        r"(?:atras|anterior)|(?:pagina|web)\s+anterior|atras)" + _DONDE_NAVEGADOR + r"$"),
+        r"(?:atras|anterior)(?:\s+en\s+la\s+pagina)?|(?:pagina|web)\s+anterior|atras)" + _DONDE_NAVEGADOR + r"$"),
     "forward": re.compile(
         r"^(?:(?:ve|ir|anda|avanza|avanzar|vamos)\s+(?:a\s+la\s+|una\s+)?(?:pagina\s+)?(?:adelante|siguiente)|"
         r"(?:pagina|web)\s+siguiente)" + _DONDE_NAVEGADOR + r"$"),
@@ -1207,7 +1272,8 @@ _VENTANA_EXCLUIDAS = {"letra", "la letra", "las letras", "el texto", "la fuente"
 # «… y luego …», «… y después …», «… y muévelo…»: otra orden pegada, no parte del nombre del programa.
 _ENCADENADA = re.compile(
     r"\b(?:luego|despues|tambien|entonces)\b|\sy\s+(?:mueve\w*|pon\w*|manda\w*|lleva\w*|pasa\w*|"
-    r"minimiza\w*|maximiza\w*|restaura\w*|cierra\w*|abre\w*|trae\w*)"
+    r"minimiza\w*|maximiza\w*|restaura\w*|cierra\w*|abre\w*|trae\w*|muestra\w*|mostra\w*|sube\w*|baja\w*|apaga\w*|prende\w*|"
+    r"activa\w*|desactiva\w*|silencia\w*|pausa\w*|reanuda\w*|busca\w*)"
 )
 _EN_GRANDE = re.compile(r"^(?:pon|pone|ponme|deja|dejame)\s+(?:(?:la|el)\s+)?(?:ventana\s+(?:de\s+)?)?"
                         r"(?P<app>.+?)\s+(?:en\s+grande|grande|maximizad[oa])$")
@@ -1488,8 +1554,8 @@ _GESTOS_VISTA = re.compile(
 
 
 _GESTOS_MONITOR = re.compile(
-    r"^(?:(?:pon|usa|lleva|manda|cambia|pasa)\s+(?:el\s+)?puntero\s+(?:de\s+(?:los\s+)?gestos\s+)?(?:al|en\s+el|a\s+el)"
-    r"|(?:el\s+)?puntero\s+(?:de\s+(?:los\s+)?gestos\s+)?(?:en\s+el|al)"
+    r"^(?:(?:pon|usa|lleva|manda|cambia|pasa)\s+(?:el\s+)?puntero\s+(?:de\s+(?:los\s+)?gestos\s+)?(?:al|en\s+el|a\s+el|de|del)"
+    r"|(?:el\s+)?puntero(?:\s+de\s+(?:los\s+)?gestos)?(?:\s+(?:en\s+el|al|de|del))?"
     r"|(?:usa|pon)\s+(?:los\s+)?gestos\s+en\s+el)\s+(?:monitor|pantalla)\s+" + _NUM_MONITOR + r"$"
 )
 
@@ -1782,6 +1848,7 @@ _CERRAR_PROGRAMA = re.compile(
     r"(?P<nombre>[a-z0-9][a-z0-9 .+-]{1,40})$"
 )
 _NO_ES_PROGRAMA = re.compile(
+    r"^(?:que|el\s+que|lo\s+que)\b|\b(?:en|dentro)\s+(?:de\s+)?(?:\d+|un|una|media)\b|"  # «el programa que más consume», «en 10 min»
     r"\b(?:pestana|pestanas|tab|tabs|ventana|ventanas|esto|eso|esta|esa|este|ese|todo|todas|todos|sesion|"
     r"pantalla|modo|chat|conversacion|jarvis|monitor|tele|televisor|puerta|ojos|boca|aviso|plan|mano|"
     r"menu|dialogo|carpeta|archivo|grabacion|video|juego|"
@@ -1795,9 +1862,18 @@ def detectar_cerrar_programa(texto: str) -> tuple[str, dict[str, object]] | None
     m = _CERRAR_PROGRAMA.fullmatch(_normalizar_consulta(texto))
     if m is None:
         return None
-    nombres = [n.strip() for n in re.split(r"\s+y\s+|,", m.group("nombre")) if n.strip()]
+    # Las comas se miran en la frase original: «cerrá Discord, Spotify y Steam» (la normalización las saca).
+    por_comas = [_normalizar_consulta(t) for t in texto.split(",")]
+    if len(por_comas) > 1 and por_comas[0] and (primera := _CERRAR_PROGRAMA.fullmatch(por_comas[0])) is not None:
+        nombres = [n.strip() for t in (primera.group("nombre"), *por_comas[1:]) for n in re.split(r"(?:^|\s+)y\s+", t) if n.strip()]
+    else:
+        nombres = [n.strip() for n in re.split(r"\s+y\s+", m.group("nombre")) if n.strip()]
     if not nombres or len(nombres) > 4 or any(_NO_ES_PROGRAMA.search(n) or len(n.split()) > 3 for n in nombres):
         return None
+    import jarvis_frases
+
+    if any(jarvis_frases.tiene_otra_orden(n) for n in nombres):
+        return None  # «cerrá Discord abrí Steam»: son dos órdenes
     return "close_program", {"names": ", ".join(nombres)}
 
 
@@ -1805,7 +1881,7 @@ _LIMPIEZA = re.compile(
     r"^(?:libera|liberar|liberame|haz|hace|hacer|haceme|limpia|limpiar|limpiame)\s+"
     r"(?:(?:un\s+poco\s+de\s+|algo\s+de\s+)?espacio(?:\s+(?:en|del)\s+(?:el\s+)?disco)?"
     r"|(?:una\s+)?limpieza(?:\s+(?:del|de)\s+(?:el\s+)?(?:disco|equipo|pc))?"
-    r"|(?:el\s+)?(?:disco|equipo|pc))$"
+    r"|(?:el\s+|la\s+)?(?:disco|equipo|pc|compu|computadora))$"
 )
 _LIMPIEZA_SOLO = (
     (re.compile(r"^(?:vacia|vaciar|vaciame|limpia|limpiar)\s+(?:la\s+)?papelera(?:\s+de\s+reciclaje)?$"), "papelera"),

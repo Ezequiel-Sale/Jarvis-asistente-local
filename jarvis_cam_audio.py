@@ -55,7 +55,7 @@ class CameraAudioPlayer:
 
     def _wait_and_play(self, previous_thread, stop_event, generation):
         if previous_thread is not None and previous_thread.is_alive():
-            previous_thread.join()
+            previous_thread.join(timeout=5)
 
         if stop_event.is_set():
             return

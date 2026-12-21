@@ -21,6 +21,8 @@ import jarvis_deshacer
 import jarvis_disparadores
 import jarvis_gestor_archivos
 import jarvis_servicios
+import jarvis_barra_tareas
+import jarvis_cierre
 import jarvis_displays
 import jarvis_docker
 from jarvis_ui_notificaciones import NotificacionesMixin
@@ -76,7 +78,7 @@ from jarvis_ui_vistas import VistasMixin
 from jarvis_app_claude import ClaudeMixin
 from jarvis_app_camaras import CamarasMixin, CamarasMovil
 from jarvis_app_sonido import SonidoMixin
-from jarvis_app_ordenes import OrdenesMixin
+from jarvis_app_ordenes import RUTAS_DE_ORDENES, OrdenesMixin
 from jarvis_app_voz import VozMixin
 from jarvis_app_confirmaciones import ConfirmacionesMixin
 from jarvis_app_rutinas import RutinasMixin
@@ -107,7 +109,7 @@ def _numeracion_fija_monitores() -> dict[int, int]:
 
 
 # Orígenes cuyas acciones exitosas no dejan tarjeta en el chat (solo los errores).
-ORIGENES_SIN_TARJETA = ("celular", "gestos", "control")
+ORIGENES_SIN_TARJETA = ("celular", "gestos", "control", "vigilante")
 
 
 class JarvisApp(
@@ -473,8 +475,9 @@ class JarvisApp(
         )
         self.vram_watcher.start()
         self._barra_auto = self._barra_auto_preferida()
-        self.taskbar_watcher = jarvis_displays.VigilanteBarras(
-            self.events, lambda: self._barra_auto, monitores=jarvis_displays.numeros_monitores
+        self.taskbar_watcher = jarvis_barra_tareas.VigilanteBarras(
+            self._arreglar_barra, lambda: self._barra_auto, puede=self._puede_arreglar_barra,
+            rendirse=lambda numero, motivo: self.events.put(("taskbar_unfixable", numero, motivo)),
         )
         self.taskbar_watcher.start()
         self._refresh_taskbar_button()
@@ -509,6 +512,7 @@ class JarvisApp(
         self.root.after(30000, self._check_learning)
         self.root.after(20000, self._check_morning_brief)
         self.root.after(60000, self._check_tv_connection)
+        self.root.after(self._TV_ESPERA_SIN_CONEXION_MS, self._tv_sin_conexion)
         self.root.after(8000, self._check_lights)  # la insignia de AURA (jarvis_app_focos)
         try:
             # Un aviso de cierre que quedó de antes (Jarvis ya estaba cerrado) no cuenta.
@@ -790,6 +794,12 @@ class JarvisApp(
         except Exception:
             logging.exception("No se pudieron limpiar las respuestas antiguas.")
         try:
+            import jarvis_respaldo
+
+            jarvis_respaldo.respaldar(Path(core.DB_PATH))
+        except Exception:
+            logging.exception("No se pudo respaldar la memoria de Jarvis.")
+        try:
             mapa = jarvis_displays.cargar_mapa(core.obtener_preferencia)
             _pantallas, mapa = jarvis_displays.listar_pantallas(mapa)
             jarvis_displays.guardar_mapa(core.guardar_preferencia, mapa)
@@ -851,7 +861,8 @@ class JarvisApp(
             self.mcp.detener()
         except Exception:
             logging.exception("No se pudieron detener los servidores MCP.")
-        self._docker_start_finished.wait()
+        if not self._docker_start_finished.wait(timeout=15):
+            logging.warning("Docker todavía estaba arrancando al cerrar: no lo espero.")
         try:
             core.detener_servicios_docker()
         except (OSError, RuntimeError, ValueError) as error:
@@ -936,11 +947,6 @@ class JarvisApp(
                             self._exit_compact_mode()
                         else:
                             self._enter_compact_mode()
-                    elif event[0] == "cleanup_start":
-                        # Como «system_query»: la transcripción ya mostró la frase y dejó
-                        # a Jarvis «ocupado»; se libera antes de empezar la limpieza.
-                        self._set_idle()
-                        self._start_cleanup(event[1], event[2])
                     elif event[0] == "cleanup_preview":
                         self._show_cleanup_preview(*event[1:])
                     elif event[0] == "cleanup_decision":
@@ -995,8 +1001,8 @@ class JarvisApp(
                             self._announce(event[1])
                     elif event[0] in ("health_notice", "service_alert", "service_recovered"):
                         self._announce(event[1])
-                    elif event[0] == "taskbar_misplaced":
-                        self._on_taskbar_misplaced(event[1])
+                    elif event[0] == "taskbar_unfixable":
+                        self._on_taskbar_unfixable(event[1], event[2])
                     elif event[0] == "display_keep":
                         _, descripcion, reply = event
                         if self._closing:
@@ -1005,23 +1011,16 @@ class JarvisApp(
                             self._show_display_keep_dialog(descripcion, reply)
                     elif event[0] == "gesture_monitor":
                         self._set_status(f"✋ PUNTERO EN EL MONITOR {event[1]}", CYAN)
-                    elif event[0] == "pointed":
-                        _, pedido, command = event
-                        self._set_idle()
-                        self._start_pointed(pedido, command)
-                    elif event[0] == "vision_request":
-                        _, numero, pregunta, command = event
-                        self._set_idle()
-                        self._start_vision_capture(numero, pregunta, command)
                     elif event[0] == "vision_cancelled":
                         self._add_message(
                             "assistant", "Descarté la captura; no se envió nada al modelo."
                         )
                         self._set_status("CAPTURA DESCARTADA", MUTED)
                         self._set_idle()
-                    elif event[0] == "clear_history_request":
-                        self._set_idle()
-                        self._confirm_clear_history()
+                    elif event[0] in RUTAS_DE_ORDENES:  # una orden dicha (o de la bandeja)
+                        if event[0] != "autostart_toggle" or event[3]:
+                            self._set_idle()  # la voz dejó a Jarvis «ocupado» transcribiendo
+                        OrdenesMixin._ejecutar_ruta(self, event)
                     elif event[0] == "cancelled":
                         self._clear_live_answer()
                         self._add_message("assistant", event[1])
@@ -1321,11 +1320,8 @@ class JarvisApp(
                         self._finish_close()
                         return
                     elif event[0] == "docker_shutdown_error":
-                        messagebox.showerror(
-                            "Error al cerrar Jarvis",
-                            f"No pude detener los contenedores STT y TTS:\n\n{event[1]}",
-                            parent=self.root,
-                        )
+                        # Antes un cartel: el cierre quedaba esperando a que alguien lo aceptara.
+                        logging.error("No pude detener los contenedores STT y TTS: %s", event[1])
                         self._finish_close()
                         return
                     elif event[0] == "tray_show":
@@ -1338,35 +1334,6 @@ class JarvisApp(
                             self._set_status("BANDEJA NO DISPONIBLE", ERROR)
                     elif event[0] == "global_microphone_hotkey":
                         self._on_orb_click()
-                    elif event[0] == "window_action":
-                        _, action, command = event
-                        self._set_idle()
-                        self._execute_window_action(action, command)
-                    elif event[0] == "volume_action":
-                        _, porcentaje, command = event
-                        self._set_idle()
-                        self._execute_volume_action(porcentaje, command)
-                    elif event[0] == "output_device_action":
-                        _, dispositivo, command = event
-                        self._set_idle()
-                        self._execute_output_device_action(dispositivo, command)
-                    elif event[0] == "audio_toggle":
-                        _, enabled, command = event
-                        self._set_idle()
-                        self._execute_audio_toggle(enabled, command)
-                    elif event[0] == "autostart_toggle":
-                        _, enabled, command, desde_voz = event
-                        if desde_voz:
-                            self._set_idle()
-                        self._execute_autostart_toggle(enabled, command)
-                    elif event[0] == "wakeword_toggle":
-                        _, enabled, command = event
-                        self._set_idle()
-                        self._execute_wakeword_toggle(enabled, command)
-                    elif event[0] == "continuous_toggle":
-                        _, enabled, command = event
-                        self._set_idle()
-                        self._execute_continuous_toggle(enabled, command)
                     elif event[0] == "gesture":
                         self._on_gesture(event[1])
                     elif event[0] == "claude_progress":
@@ -1406,17 +1373,6 @@ class JarvisApp(
                         self._on_gesture_stats(event[1], event[2])
                     elif event[0] == "gestures_error":
                         self._on_gestures_error(event[1])
-                    elif event[0] == "gestures_toggle":
-                        _, valor, command = event
-                        self._set_idle()
-                        if valor == "vista":
-                            self._open_gesture_preview()
-                        elif isinstance(valor, int):
-                            self._set_gesture_monitor(valor, command)
-                        else:
-                            self._execute_gestures_toggle(valor == "on", command)
-                    elif event[0] == "navigate":
-                        self._navigate_by_voice(event[1], event[2])
                     elif event[0] == "speaker_rejected":
                         self._on_speaker_rejected(event[1])
                     elif event[0] == "continuous_utterance":
@@ -1443,6 +1399,8 @@ class JarvisApp(
                         self._free_approval_busy = False
                         if self._pending_plan_reply is not reply:
                             continue  # esa confirmación ya se resolvió
+                        if decision is None and transcript and self._anotar_para_despues(transcript):
+                            continue  # con un cartel abierto dijiste otra orden: se hace después de responderlo
                         if decision is None:
                             # No era «sí» ni «no» (o era ruido): seguir esperando sin avisos.
                             self._set_status(
@@ -1459,14 +1417,6 @@ class JarvisApp(
                             "Puedes seguir usando F9.",
                         )
                         self._set_status("PALABRA DE ACTIVACIÓN NO DISPONIBLE", ERROR)
-                    elif event[0] == "game_action":
-                        _, game_name, command = event
-                        self._set_idle()
-                        self._execute_game_action(game_name, command)
-                    elif event[0] == "screen_action":
-                        _, pedido, command = event
-                        self._set_idle()
-                        self._start_screen_action(pedido, command)
                     elif event[0] == "screen_approval":
                         self._show_screen_approval(*event[1:])
                     elif event[0] == "screen_execute":
@@ -1485,14 +1435,6 @@ class JarvisApp(
                     elif event[0] == "screen_finished":
                         _, mensaje, command, conversation_id = event
                         self._finish_screen_action(mensaje, command, conversation_id)
-                    elif event[0] == "phrase_routine":
-                        _, rutina, command = event
-                        self._set_idle()
-                        self._start_phrase_routine(rutina, command)
-                    elif event[0] == "system_query":
-                        _, tool_name, arguments, command = event
-                        self._set_idle()
-                        self._start_direct_tool_action(tool_name, arguments, command)
                     elif event[0] == "direct_action_done":
                         _, _tool_name, response = event
                         self._show_direct_response(_tool_name, response)
@@ -1524,32 +1466,6 @@ class JarvisApp(
                             self._last_action_cards[event[1].herramienta] = tarjeta
                         except tk.TclError:
                             logging.exception("No se pudo dibujar la tarjeta de la acción.")
-                    elif event[0] == "youtube_search":
-                        _, query, play_index, command = event
-                        self._start_youtube_search(
-                            query,
-                            play_index,
-                            command,
-                            self.conversation_id,
-                        )
-                    elif event[0] == "browser_action":
-                        _, action, value, command = event
-                        self._start_browser_action(action, value, command)
-                    elif event[0] == "youtube_play_result":
-                        _, play_index, command = event
-                        if self._last_youtube_query is None:
-                            self._add_message(
-                                "assistant",
-                                "Primero busca una canción en YouTube y luego dime qué resultado quieres reproducir.",
-                            )
-                            self._set_idle()
-                        else:
-                            self._start_youtube_search(
-                                self._last_youtube_query,
-                                play_index,
-                                command,
-                                self.conversation_id,
-                            )
                     elif event[0] == "answer_delta":
                         self._show_live_answer(event[1])
                     elif event[0] == "answer":
@@ -1641,65 +1557,70 @@ class JarvisApp(
         if self._closing:
             return
         self._closing = True
-        self._resolve_plan_approval(False)
-        self._close_compact_window()
-        aviso = getattr(self, "floating", None)
-        if aviso is not None:
-            aviso.destruir()
-        movil = getattr(self, "mobile", None)
-        if movil is not None:
-            movil.detener()
-        self._cerrar_camaras()
-        dictado = self.__dict__.pop("_claude_grabador", None)
-        if dictado is not None:
-            dictado.cancelar()
-        self._set_status("DETENIENDO SERVICIOS DOCKER…", CYAN)
-        self.global_hotkey_listener.stop()
-        self.global_hotkey_listener.join(timeout=1)
-        self.headphones_watcher.stop()
-        self.disparadores.stop()
-        if self.puente_brave is not None:
-            self.puente_brave.detener()
-        self.battery_watcher.stop()
-        self.reminder_watcher.stop()
-        self.health_watcher.stop()
-        self.fps_meter.detener()
-        self.games_watcher.stop()
-        self.services_watcher.stop()
-        self.docker_watcher.stop()
-        vigilante_mic = self.__dict__.get("mic_watcher")
-        if vigilante_mic is not None:
-            vigilante_mic.stop()
-        self.tv.detener()
-        import jarvis_focos_juego
-        import jarvis_focos_musica
+        self._vigia_cierre = jarvis_cierre.vigilar(core.APP_DIR / "logs" / "cierre_trabado.txt", _terminar_proceso)
 
-        jarvis_focos_juego.VIGIA.apagar()
-        jarvis_focos_musica.SINCRO.detener()  # los focos vuelven a como estaban antes de la música
-        self.gpu_watcher.stop()
-        vigilante_vram = self.__dict__.get("vram_watcher")
-        if vigilante_vram is not None:
-            vigilante_vram.stop()
-        self.taskbar_watcher.stop()
-        self._stop_wakeword()
-        self._stop_gestures()
-        if self._routines_panel is not None:
-            self._routines_panel.close()
-        self._stop_player(wait=True)
-        if self.recorder is not None:
+        def de_la_ventana(nombre: str, accion) -> None:
+            """Lo que toca widgets va en este hilo; si falla, el cierre sigue igual."""
             try:
-                self.recorder.cancelar()
+                accion()
             except Exception:
-                logging.exception("No se pudo cerrar el micrófono.")
+                logging.exception("No se pudo cerrar %s.", nombre)
+
+        de_la_ventana("la confirmación pendiente", lambda: self._resolve_plan_approval(False))
+        de_la_ventana("la ventana compacta", self._close_compact_window)
+        if getattr(self, "floating", None) is not None:
+            de_la_ventana("el aviso flotante", self.floating.destruir)
+        if self._routines_panel is not None:
+            de_la_ventana("el panel de rutinas", self._routines_panel.close)
+        self._set_status("DETENIENDO SERVICIOS DOCKER…", CYAN)
+        de_la_ventana("la escucha", self._stop_wakeword)
+        de_la_ventana("los gestos", self._stop_gestures)
+        de_la_ventana("el reproductor", lambda: self._stop_player(wait=True))
+        jarvis_cierre.detener_en_paralelo(self._servicios_a_detener())
         threading.Thread(
             target=self._docker_shutdown_worker,
             name="JarvisDockerShutdown",
             daemon=True,
         ).start()
 
+    def _servicios_a_detener(self) -> list[tuple[str, object]]:
+        """(nombre, cómo se detiene) de todo lo que no toca la ventana: cada uno en su hilo y con tope."""
+        import jarvis_focos_juego
+        import jarvis_focos_musica
+
+        def luces() -> None:  # en orden: los focos vuelven a como estaban antes del juego o de la música
+            jarvis_focos_juego.VIGIA.apagar()
+            jarvis_focos_musica.SINCRO.detener()
+
+        def atajo() -> None:
+            self.global_hotkey_listener.stop()
+            self.global_hotkey_listener.join(timeout=1)
+
+        servicios = [
+            ("el atajo F9", atajo), ("las cámaras", self._cerrar_camaras), ("las luces", luces),
+            ("la tele", self.tv.detener), ("los auriculares", self.headphones_watcher.stop),
+            ("los disparadores", self.disparadores.stop), ("la batería", self.battery_watcher.stop),
+            ("los recordatorios", self.reminder_watcher.stop), ("el estado del equipo", self.health_watcher.stop),
+            ("los FPS", self.fps_meter.detener), ("los juegos", self.games_watcher.stop),
+            ("los servicios", self.services_watcher.stop), ("los avisos de Docker", self.docker_watcher.stop),
+            ("la GPU", self.gpu_watcher.stop), ("la barra de tareas", self.taskbar_watcher.stop),
+        ]
+        for nombre, atributo, metodo in (
+            ("el servidor del celular", "mobile", "detener"), ("el puente de Brave", "puente_brave", "detener"),
+            ("el dictado a Claude", "_claude_grabador", "cancelar"), ("el micrófono ajeno", "mic_watcher", "stop"),
+            ("la memoria de video", "vram_watcher", "stop"), ("el micrófono", "recorder", "cancelar"),
+        ):
+            objeto = getattr(self, atributo, None)
+            if objeto is not None:
+                servicios.append((nombre, getattr(objeto, metodo)))
+        return servicios
+
     def _finish_close(self) -> None:
         self._closing_finished = True
         logging.info("Servicios detenidos; se cierra la ventana.")
+        vigia = self.__dict__.get("_vigia_cierre")
+        if vigia is not None:
+            vigia.set()  # desde acá vigila _vigia_de_salida
         _vigia_de_salida(core.APP_DIR / "logs" / "salida_trabada.txt")
         self.tray_icon.stop()
         self.root.destroy()

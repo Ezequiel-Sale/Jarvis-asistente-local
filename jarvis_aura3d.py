@@ -101,7 +101,8 @@ def plan_de_aparatos(config: dict, luces: list[dict], enchufes: list[dict], ubic
                     "lugar": (real.get("lugar") or "").upper(), "provisorio": bool(u.get("provisorio"))}
             base = plantillas.get(u.get("plantilla") or "")
             if base is not None:
-                item.update(plantilla=base["id"], lugar=item["lugar"] or base.get("lugar", ""))
+                # Sin lugar puesto por el usuario, el de la plantilla; si lo movió de ahí, ese ya no es cierto.
+                item.update(plantilla=base["id"], lugar=item["lugar"] or ("" if "x" in u else base.get("lugar", "")))
             for eje in ("x", "y", "z", "pared"):
                 if eje in u:
                     item[eje] = u[eje]

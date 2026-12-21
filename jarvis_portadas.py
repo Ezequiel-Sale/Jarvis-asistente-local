@@ -21,6 +21,8 @@ import re
 import threading
 import time
 import unicodedata
+
+import jarvis_respaldo
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -74,7 +76,7 @@ def _anotar(nombre: str, estado: str) -> None:
     with _cerrojo:
         indice = _leer_indice()
         indice[clave(nombre)] = {"estado": estado, "cuando": time.time()}
-        _indice_ruta().write_text(json.dumps(indice, ensure_ascii=False, indent=1), encoding="utf-8")
+        jarvis_respaldo.escribir_seguro(_indice_ruta(), json.dumps(indice, ensure_ascii=False, indent=1))
 
 
 def hay_que_buscar(nombre: str, *, ahora: float | None = None) -> bool:
@@ -216,4 +218,4 @@ def olvidar(nombre: str) -> None:
     with _cerrojo:
         indice = _leer_indice()
         indice.pop(clave(nombre), None)
-        _indice_ruta().write_text(json.dumps(indice, ensure_ascii=False, indent=1), encoding="utf-8")
+        jarvis_respaldo.escribir_seguro(_indice_ruta(), json.dumps(indice, ensure_ascii=False, indent=1))

@@ -51,6 +51,12 @@ class Contenedor:
     salud: str  # healthy, unhealthy, starting o ""
     detalle: str  # «Up 2 hours», «Exited (0) 3 days ago»
 
+    def __post_init__(self) -> None:
+        # Docker sigue mostrando la última salud de un contenedor detenido o en pausa: avisaba en cada arranque que uno
+        # apagado hacía dos días «anda con problemas», y lo mismo con Frigate en pausa por un juego (2026-12-20).
+        if self.estado != "running" and self.salud:
+            object.__setattr__(self, "salud", "")
+
     @property
     def titulo(self) -> str:
         return NOMBRES.get(self.nombre, self.nombre)

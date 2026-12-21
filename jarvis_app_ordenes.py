@@ -1,5 +1,5 @@
 """Órdenes: enrutado de lo escrito (``_send_text``) y lo dicho (``_voice_worker``), respuestas de
-la IA y acciones directas. Un comando nuevo se enruta en los dos métodos.
+la IA y acciones directas. Un comando nuevo se enruta una sola vez, en ``_enrutar``.
 
 Parte de ``JarvisApp`` (jarvis_app.py), que hereda de esta clase. Los métodos usan
 los atributos de la app (``self.root``, ``self.events``, ``self.tool_registry``…).
@@ -18,8 +18,10 @@ import jarvis_homelab
 import jarvis_supresion
 import jarvis_enchufes
 import jarvis_focos
+import jarvis_frases
 import jarvis_idm
 import jarvis_oraculo
+import jarvis_ordenes_comunes
 import jarvis_reiniciar_claude
 import jarvis_pausa_escucha
 import jarvis_sistema_avanzado
@@ -51,6 +53,7 @@ import queue
 import threading
 import time
 import tkinter as tk
+from collections.abc import Callable
 from jarvis_actions import (
     CancellationToken,
     EstadoAccion,
@@ -87,6 +90,7 @@ from jarvis_commands import (
     detectar_cerrar_programa,
     detectar_comando_ventanas,
     detectar_comando_volumen,
+    detectar_volumen_equipo,
     detectar_comando_voz,
     detectar_consulta_bateria,
     detectar_consulta_fecha_hora,
@@ -100,6 +104,15 @@ from jarvis_system import cambiar_estado_ventana_brave, encontrar_brave, localiz
 from jarvis_theme import CYAN, ERROR, MUTED, TEXT
 from jarvis_tool_registry import ToolCancelledError, ToolError
 from jarvis_app_confirmaciones import ConfirmacionesMixin
+from jarvis_app_rutinas import RutinasMixin
+
+# Los eventos que devuelve ``_enrutar`` y hace ``_ejecutar_ruta``.
+RUTAS_DE_ORDENES = frozenset({
+    "system_query", "clear_history_request", "phrase_routine", "navigate", "pointed", "screen_action",
+    "vision_request", "audio_toggle", "gestures_toggle", "continuous_toggle", "wakeword_toggle", "autostart_toggle",
+    "output_device_action", "volume_action", "cleanup_start", "youtube_play_result", "youtube_search",
+    "browser_action", "window_action", "game_action", "callar",
+})
 
 
 class OrdenesMixin:
@@ -109,31 +122,325 @@ class OrdenesMixin:
     # que Jarvis conoce, se hacen de a una y en orden; las de cortesía («gracias») se descartan.
     ESPERA_SIGUIENTE_ORDEN_MS = 400
 
-    def _is_known_order(self, texto: str) -> bool:
-        """¿Jarvis la hace sin la IA? (orden directa, rutina, sección, gestos, escucha, tele, pantalla)."""
-        from jarvis_commands import (detectar_comando_escucha, detectar_comando_gestos, detectar_modo_continuo,
-                                     detectar_navegacion)
+    # --- El enrutador: una sola lista para lo escrito, lo dicho y las frases con varias órdenes [2026-12-20] ---
+    # Antes eran tres listas copiadas a mano, y la de «¿esto es una orden?» conocía muchas menos: «abrí Spotify y
+    # poné el volumen al 20» iba a la IA aunque cada mitad fuera una orden directa.
+    def _enrutar(self, texto: str, *, rutinas: bool = True) -> tuple | None:
+        """El evento que hace esa orden sin la IA («system_query», «phrase_routine»…), o None si es para la IA.
 
+        Primero tal cual; si no es una orden (o está en una conjugación que los detectores no conocen bien), dicha
+        de otras formas equivalentes: «apague la luz», «¿me podés abrir…?» (``jarvis_frases``)."""
+        literal = OrdenesMixin._enrutar_literal(self, texto, rutinas=rutinas)
+        if jarvis_frases.es_pasado(texto) and (literal is None or literal[0] != "phrase_routine"):
+            estado = jarvis_frases.pregunta_de_estado(texto)  # «¿apagaste la luz?» la apagaba
+            return OrdenesMixin._enrutar_literal(self, estado, rutinas=False, frase=texto) if estado else None
+        directa = literal is not None and literal[0] != "game_action"  # «abrí X» acepta cualquier nombre
+        if directa and (literal[0] == "phrase_routine" or jarvis_frases.es_forma_directa(
+                jarvis_frases.primera_palabra(texto))):
+            return literal
+        abrir = None
+        for variante in jarvis_frases.variantes(texto):
+            ruta = OrdenesMixin._enrutar_literal(self, variante, rutinas=False, frase=texto)
+            if ruta is None:
+                continue
+            if ruta[0] != "game_action":
+                return ruta
+            abrir = abrir or ruta
+        reciente = self.__dict__.get("_objeto_reciente")
+        if literal is None and reciente is not None and time.monotonic() - reciente[1] < OrdenesMixin.OBJETO_RECIENTE_S:
+            # «Prendé la luz del cuarto»… «ahora bajala al 30».
+            completa = jarvis_frases.con_pronombre(jarvis_frases.sin_rodeos(texto), reciente[0])
+            if completa is not None and (ruta := OrdenesMixin._enrutar_literal(
+                    self, completa, rutinas=False, frase=texto)) is not None:
+                return ruta
+        abrir = literal or abrir
+        if abrir is not None and (RutinasMixin._rutina_de_plazo(self, texto) is not None
+                                  or (jarvis_frases.es_indicativo(jarvis_frases.primera_palabra(texto))
+                                      and len(abrir[1].split()) > 3)):
+            return None  # «abrí Steam a las 8» es para después; «abro la heladera y no hay nada», una charla
+        return abrir
+
+    OBJETO_RECIENTE_S = 120.0
+
+    def _pasos_de(self, texto: str) -> list[tuple[str, dict]] | None:
+        """Las herramientas que hacen ``texto`` (una o varias órdenes), o None si alguna parte no se puede hacer sola."""
+        pasos: list[tuple[str, dict]] = []
+        for parte in OrdenesMixin._split_orders(self, texto) or [texto]:
+            ruta = OrdenesMixin._enrutar(self, parte)
+            convertida = OrdenesMixin._ruta_a_pasos(self, ruta) if ruta is not None else None
+            if not convertida:
+                return None
+            pasos += convertida
+        return pasos
+
+    def _ruta_a_pasos(self, ruta: tuple) -> list[tuple[str, dict]] | None:
+        tipo, *datos = ruta
+        if tipo == "system_query":
+            return [(datos[0], dict(datos[1]))]
+        if tipo == "phrase_routine":
+            return [(p.tool, dict(p.arguments)) for p in datos[0].steps]
+        if tipo == "volume_action":
+            return [("set_system_volume", {"percentage": datos[0]})]
+        if tipo == "output_device_action":
+            return [("set_output_device", {"device": datos[0]})]
+        if tipo == "youtube_search":
+            return [("search_youtube", {"query": datos[0], **({"play_index": datos[1]} if datos[1] else {})})]
+        if tipo == "browser_action":
+            return [("open_new_browser_tab", {})]
+        if tipo == "window_action" and datos[0] != "close":
+            return [("manage_window", {"action": datos[0]})]
+        if tipo == "game_action":
+            return OrdenesMixin._que_abrir(datos[0])
+        return None
+
+    @staticmethod
+    def _que_abrir(nombre: str) -> list[tuple[str, dict]] | None:
+        def es_juego(buscado: str) -> bool:
+            try:
+                localizar_ejecutable_juego(buscado)
+                return True
+            except Exception:
+                return False
+
+        def es_app(buscada: str) -> bool:
+            return jarvis_system.buscar_app(buscada, jarvis_system.apps_instaladas()) is not None
+
+        return jarvis_ordenes_comunes.que_abrir(nombre, es_juego=es_juego, es_app=es_app)
+
+    @staticmethod
+    def _objeto_de(ruta: tuple) -> str | None:
+        """Cómo nombrar eso sobre lo que actuó la orden, para el «bajala», «cerralo»… que venga después."""
+        if ruta[0] == "game_action":
+            return jarvis_ordenes_comunes.separar_monitor(ruta[1])[0]
+        if ruta[0] == "volume_action":
+            return "el volumen"
+        if ruta[0] != "system_query":
+            return None
+        herramienta, args = ruta[1], ruta[2]
+        if herramienta in ("lights_control", "lights_status"):
+            luz = args.get("light")
+            return "las luces" if luz == "todas" else f"la luz de {luz}" if luz else "la luz"
+        if herramienta in ("plugs_control", "plugs_status"):
+            return str(args.get("plug") or "el enchufe")
+        if herramienta.startswith("tv_"):
+            return "la tele"
+        if herramienta == "camera_light":
+            return f"la luz de la cámara {args.get('camera') or ''}".strip()
+        if herramienta == "configure_display" or (herramienta == "fix_display_scaling" and args.get("monitor")):
+            return f"el monitor {args.get('monitor')}"
+        if herramienta == "set_system_volume":
+            return "el volumen"
+        if herramienta == "media_control":
+            return "el video"
+        if herramienta == "arrange_windows" and len(args.get("windows") or []) == 1:
+            return str(args["windows"][0].get("app"))
+        return str(args["app"]) if herramienta in ("window_control", "move_window", "set_app_volume") and args.get("app") else None
+
+    def _enrutar_literal(self, texto: str, *, rutinas: bool = True, frase: str | None = None) -> tuple | None:
+        """La frase tal cual está. ``frase``: la que dijo el usuario, para el historial.
+
+        Un comando nuevo se agrega acá (una vez) y en ``_ejecutar_ruta`` si trae un evento nuevo. El orden importa:
+        gana el primero. Si un detector falla, se registra y se sigue con los demás."""
+        frase = frase or texto
+
+        def directa(detectar) -> "Callable[[], tuple | None]":
+            def probar():
+                orden = detectar(texto)
+                return ("system_query", *orden, frase) if orden else None
+            return probar
+
+        def con(evento: str, detectar, *mas) -> "Callable[[], tuple | None]":
+            def probar():
+                valor = detectar(texto)
+                return (evento, valor, frase, *mas) if valor is not None else None
+            return probar
+
+        def vision():
+            pedido = detectar_vision(texto)
+            return ("vision_request", *pedido, frase) if pedido is not None else None
+
+        def limpieza():
+            pedido = detectar_comando_limpieza(texto)
+            return ("cleanup_start", frase, pedido["solo"]) if pedido is not None else None
+
+        def piloto():
+            objetivo = jarvis_piloto.detectar(texto)
+            return ("system_query", "autopilot", {"goal": objetivo[:500]}, frase) if objetivo is not None else None
+
+        def del_plugin():
+            plugins = getattr(self, "plugins", None)
+            orden = plugins.detectar_comando(texto) if isinstance(plugins, GestorPlugins) else None
+            return ("system_query", *orden, frase) if orden else None
+
+        def buscar_youtube():
+            pedido = detectar_busqueda_youtube(texto) or jarvis_ordenes_comunes.detectar_youtube(texto)
+            return ("youtube_search", *pedido, frase) if pedido is not None else None
+
+        pasos = (
+            lambda: ("clear_history_request",) if detectar_borrado_historial(texto) else None,
+            con("phrase_routine", self._find_phrase_routine if rutinas else lambda _texto: None),
+            con("phrase_routine", jarvis_routines.rutina_a_ejecutar),  # «ejecutá la rutina Inicio»
+            con("navigate", detectar_navegacion),  # «Jarvis rutinas», «ve a ajustes»
+            directa(jarvis_tv.detectar),  # antes que volumen/multimedia: «… de la tele»
+            directa(jarvis_actualizar.detectar),  # «actualizá Jarvis»: antes que winget
+            directa(jarvis_docker.detectar),  # «reiniciá Frigate», «¿qué contenedores están andando?»
+            directa(jarvis_oraculo.detectar),  # «¿dónde anoté…?», «buscá en mis documentos…»
+            directa(jarvis_homelab.detectar),  # «¿qué velocidad tiene internet?», «¿cómo está la red?»
+            directa(jarvis_ecualizador.detectar),  # «subí los graves de los auriculares»
+            directa(jarvis_supresion.detectar),  # «reiniciá la supresión de ruido»
+            directa(jarvis_focos.detectar),  # «prendé la luz», «luz azul» (solo con focos)
+            directa(jarvis_enchufes.detectar),  # «apagá el enchufe», «¿cuánto consume el ventilador?»
+            directa(jarvis_red.detectar),  # «desactiva el cable Internet» (siempre pregunta)
+            directa(jarvis_ajustes.detectar),  # «desactivá la luz nocturna», «sacá Discord del inicio»
+            directa(jarvis_doctor.detectar),  # «¿por qué se colgó la PC?», «¿están sanos los discos?»
+            directa(jarvis_gestor_archivos.detectar),  # «ordená Descargas», «pegá lo que copié antes»
+            directa(jarvis_winget.detectar),  # «instalá VLC», «actualizá todos los programas»
+            directa(jarvis_whatsapp.detectar),  # «¿tengo mensajes de WhatsApp?», «mandale a Juan que…»
+            directa(jarvis_correo.detectar),  # «¿tengo correos nuevos?», «¿qué tengo hoy?»
+            piloto,  # «hacelo vos: …»
+            directa(jarvis_control.detectar),  # «escribí acá …», «apretá control t»
+            con("pointed", jarvis_apuntar.detectar),  # «¿qué es esto?», «hacé clic acá», «cerrá esto»
+            # «seleccioná todo» es un atajo de teclado, no un botón llamado «todo»
+            con("screen_action", lambda t: None if jarvis_ordenes_comunes.atajo_de(t)
+                else jarvis_screen_actions.detectar_comando(t)),
+            vision,
+            con("audio_toggle", detectar_comando_audio),
+            con("gestures_toggle", detectar_comando_gestos),
+            con("continuous_toggle", detectar_modo_continuo),
+            con("wakeword_toggle", detectar_comando_escucha),
+            con("autostart_toggle", detectar_comando_inicio_windows, True),
+            con("output_device_action", detectar_comando_dispositivo_salida),
+            con("volume_action", detectar_comando_volumen),
+            directa(detectar_volumen_equipo),  # «subí el volumen», «volumen al máximo», «silenciá la pc»
+            limpieza,
+            directa(jarvis_buenos_dias.detectar),
+            directa(jarvis_deshacer.detectar),
+            directa(self._file_choice),
+            directa(jarvis_buscar_archivos.detectar),
+            directa(jarvis_comandos.detectar_ayuda),
+            directa(jarvis_idm.detectar),
+            directa(detectar_consulta_fecha_hora),
+            directa(jarvis_reminders.detectar_comando),
+            directa(detectar_consulta_bateria),
+            directa(detectar_comando_multimedia),
+            directa(jarvis_sistema_avanzado.detectar),
+            directa(jarvis_pausa_escucha.detectar),
+            directa(jarvis_camaras.detectar),
+            directa(jarvis_reiniciar_claude.detectar),
+            directa(jarvis_routines.detectar_lista_rutinas),
+            directa(detectar_consulta_sistema),
+            directa(detectar_reescalar_jarvis),
+            directa(detectar_comando_monitores),
+            directa(detectar_comando_tema),
+            directa(detectar_comando_compacto),
+            directa(detectar_comando_widget_juegos),
+            directa(detectar_comando_voz),
+            directa(detectar_comando_gpu),
+            directa(detectar_comando_energia),
+            directa(detectar_comando_ventanas),
+            directa(jarvis_pestanas.detectar),
+            lambda: ("callar", frase) if jarvis_ordenes_comunes.quiere_silencio(texto) else None,
+            lambda: ("window_action", "close", frase) if jarvis_ordenes_comunes.quiere_salir(texto) else None,
+            lambda: (*propio, frase) if (propio := jarvis_ordenes_comunes.evento_propio(texto)) is not None else None,
+            directa(jarvis_ordenes_comunes.detectar),  # «siguiente tema», «reiniciá Jarvis», «¿a cuánto está el volumen?»
+            directa(detectar_cerrar_programa),
+            del_plugin,
+            con("youtube_play_result", detectar_reproduccion_ordinal_youtube),
+            buscar_youtube,
+            lambda: ("browser_action", "new_tab", "", frase) if detectar_comando_nueva_pestana(texto) else None,
+            lambda: (("system_query", "open_new_browser_tab", ventana, frase)
+                     if (ventana := detectar_comando_nueva_ventana(texto)) is not None else None),
+            directa(detectar_navegacion_web),
+            con("window_action", detectar_accion_ventana),
+            con("game_action", detectar_comando_juego),
+        )
+        for paso in pasos:
+            try:
+                ruta = paso()
+            except Exception:
+                logging.exception("Falló un detector de órdenes; sigo con los demás.")
+                continue
+            if ruta is not None:
+                return ruta
+        return None
+
+    def _ejecutar_ruta(self, ruta: tuple) -> None:
+        """Hilo de Tk: hace lo que devolvió ``_enrutar`` (lo escrito, directo; lo dicho, desde _poll_events)."""
+        tipo, *datos = ruta
+        objeto = OrdenesMixin._objeto_de(ruta)
+        if objeto:
+            self._objeto_reciente = (objeto, time.monotonic())
+        if tipo == "callar":
+            self._cancel_current_operation()
+            self._stop_player()
+            self._set_status("LISTO", MUTED)
+        elif tipo == "system_query":
+            herramienta, argumentos, frase = datos
+            self._start_direct_tool_action(herramienta, argumentos, frase)
+        elif tipo == "clear_history_request":
+            self._confirm_clear_history()
+        elif tipo == "phrase_routine":
+            self._start_phrase_routine(*datos)
+        elif tipo == "navigate":
+            self._navigate_by_voice(*datos)
+        elif tipo == "pointed":
+            self._start_pointed(*datos)
+        elif tipo == "screen_action":
+            self._start_screen_action(*datos)
+        elif tipo == "vision_request":
+            self._start_vision_capture(*datos)
+        elif tipo == "audio_toggle":
+            self._execute_audio_toggle(*datos)
+        elif tipo == "gestures_toggle":
+            valor, frase = datos
+            if valor == "vista":
+                self._open_gesture_preview()
+            elif isinstance(valor, int):
+                self._set_gesture_monitor(valor, frase)
+            else:
+                self._execute_gestures_toggle(valor == "on", frase)
+        elif tipo == "continuous_toggle":
+            self._execute_continuous_toggle(*datos)
+        elif tipo == "wakeword_toggle":
+            self._execute_wakeword_toggle(*datos)
+        elif tipo == "autostart_toggle":
+            self._execute_autostart_toggle(datos[0], datos[1])
+        elif tipo == "output_device_action":
+            self._execute_output_device_action(*datos)
+        elif tipo == "volume_action":
+            self._execute_volume_action(*datos)
+        elif tipo == "cleanup_start":
+            self._start_cleanup(*datos)
+        elif tipo == "youtube_play_result":
+            indice, frase = datos
+            if self._last_youtube_query is None:
+                self._add_message(
+                    "assistant",
+                    "Primero busca una canción en YouTube y luego dime qué resultado quieres reproducir.",
+                )
+            else:
+                self._start_youtube_search(self._last_youtube_query, indice, frase, self.conversation_id)
+        elif tipo == "youtube_search":
+            consulta, indice, frase = datos
+            self._start_youtube_search(consulta, indice, frase, self.conversation_id)
+        elif tipo == "browser_action":
+            self._start_browser_action(*datos)
+        elif tipo == "window_action":
+            self._execute_window_action(*datos)
+        elif tipo == "game_action":
+            self._execute_game_action(*datos)
+        else:
+            raise ValueError(f"Ruta desconocida: {tipo}")
+
+    def _is_known_order(self, texto: str) -> bool:
+        """¿Jarvis la hace sin la IA? «Abrí X» sola no cuenta: acepta cualquier nombre, también uno mal oído."""
         try:
-            return bool(jarvis_claude.detectar(texto) or detectar_comando_gestos(texto) or detectar_navegacion(texto)
-                        or detectar_modo_continuo(texto) is not None or detectar_comando_escucha(texto) is not None
-                        or jarvis_tv.detectar(texto) or jarvis_apuntar.detectar(texto)
-                        or jarvis_ecualizador.detectar(texto)
-                        or jarvis_supresion.detectar(texto)
-                        or jarvis_focos.detectar(texto) or jarvis_enchufes.detectar(texto)
-                        or jarvis_ajustes.detectar(texto) or jarvis_doctor.detectar(texto)
-                        or jarvis_gestor_archivos.detectar(texto) or jarvis_winget.detectar(texto)
-                        or jarvis_whatsapp.detectar(texto) or jarvis_correo.detectar(texto)
-                        or jarvis_piloto.detectar(texto) or jarvis_control.detectar(texto)
-                        or jarvis_screen_actions.detectar_comando(texto)
-                        or jarvis_camaras.detectar(texto) or jarvis_reiniciar_claude.detectar(texto)
-                        or jarvis_actualizar.detectar(texto) or jarvis_docker.detectar(texto)
-                        or jarvis_oraculo.detectar(texto) or jarvis_homelab.detectar(texto)
-                        or detectar_comando_nueva_ventana(texto) is not None
-                        or self._direct_tool_for(texto) or jarvis_routines.buscar_rutina_por_frase(texto))
+            if jarvis_routines.buscar_rutina_por_frase(texto):
+                return True
         except Exception:
-            logging.debug("No se pudo revisar si «…» es una orden conocida.", exc_info=True)
-            return False
+            logging.debug("No se pudieron buscar las rutinas por frase.", exc_info=True)
+        ruta = OrdenesMixin._enrutar(self, texto, rutinas=False)
+        return ruta is not None and ruta[0] != "game_action"
 
     # --- «¿Quisiste decir…?» (jarvis_correcciones, 2026-11-24) ------------------------------------
     def _es_orden_completa(self, texto: str) -> bool:
@@ -258,6 +565,8 @@ class OrdenesMixin:
         """Las oraciones a hacer por separado, o None si la frase va entera como siempre."""
         from jarvis_commands import dividir_oraciones
 
+        if jarvis_routines.es_creacion(texto):
+            return None  # «creá una rutina llamada X. Abrí…» (2026-12-20): los pasos son de la rutina, no para ahora
         partes = dividir_oraciones(texto)
         if not partes:
             return None
@@ -266,19 +575,61 @@ class OrdenesMixin:
             # hacer nada). Con «luego / después» o «y», se parte si CADA parte es una orden conocida.
             from jarvis_commands import dividir_ordenes, dividir_por_y
 
-            for divididas in (dividir_ordenes(partes[0]), dividir_por_y(partes[0])):
-                if len(divididas) >= 2 and all(self._is_known_order(p) for p in divididas):
+            entera = OrdenesMixin._enrutar_literal(self, partes[0], rutinas=False)
+            if entera is not None and (entera[0] in ("screen_action", "vision_request")
+                                       or (entera[0] == "system_query" and entera[1] in OrdenesMixin.CON_TEXTO_LIBRE)):
+                return None  # «escribí acá hola y abrí la puerta»: la «y» es parte de lo que hay que escribir
+            por_luego, por_y = dividir_ordenes(partes[0]), dividir_por_y(partes[0])
+            mixta = [p for parte in por_luego  # «abrí A y poné B luego cerrá C»
+                     for p in ([parte] if self._is_known_order(parte) else dividir_por_y(parte) or [parte])]
+            repartidas = [] if entera is not None and entera[0] != "game_action" else [
+                # «apagá la luz, la tele y la pc»: el verbo vale para todas; la PC, al final.
+                sorted(r, key=lambda p: (OrdenesMixin._enrutar(self, p, rutinas=False) or ("", ""))[1] == "power_control")
+                for r in (jarvis_frases.heredar_verbo(partes[0]), jarvis_frases.heredar_verbo_sin_comas(partes[0]))]
+            for divididas in (por_luego, mixta, *repartidas, por_y,
+                              jarvis_frases.partir_en_verbos(partes[0]) if entera is None or entera[0] == "game_action" else []):
+                if len(divididas) < 2:
+                    continue
+                divididas = OrdenesMixin._sin_pronombres(self, divididas)
+                if all(self._is_known_order(p) for p in divididas):
+                    return divididas
+                # «Abrí Steam y poné el volumen al 20» (2026-12-20): abrir algo también es una parte válida.
+                if all(OrdenesMixin._enrutar(self, p, rutinas=False) is not None or self._is_known_order(p)
+                       for p in divididas):
                     return divididas
             # Solo se quitó cortesía («Pausa. Gracias.» → «Pausa»): esa sola; si no cambió nada, None.
             return partes if partes[0].rstrip(".") != texto.strip().rstrip(".") else None
+        rutas = [OrdenesMixin._enrutar(self, p, rutinas=False) for p in partes]
+        if all(ruta is not None and ruta[:3] == ("system_query", "morning_briefing", {}) for ruta in rutas):
+            return partes[:1]  # «Buenos días. ¿Cómo viene el día?»: es lo mismo dicho dos veces
         if not any(self._is_known_order(p) for p in partes):
             return None  # «Tengo un problema. ¿Cómo lo arreglo?»: va entera a la IA, con su contexto
         return partes
 
+    # Lo que sigue a estas órdenes es texto libre: no se parte por la «y».
+    CON_TEXTO_LIBRE = frozenset({"type_text", "whatsapp_send", "set_reminder", "email_send", "calendar_create", "autopilot",
+                                 "find_files", "search_documents", "search_knowledge", "ask_document", "whatsapp_read"})
+
+    def _sin_pronombres(self, partes: list[str]) -> list[str]:
+        """«prendé la luz del cuarto», «bajala al 30» → el «la» se cambia por lo de la parte anterior."""
+        salida: list[str] = []
+        objeto = None
+        for parte in partes:
+            if objeto is not None and (completa := jarvis_frases.con_pronombre(parte, objeto)
+                                       or jarvis_frases.con_sustantivo(parte, objeto)
+                                       or jarvis_frases.con_destinatario(parte, objeto)) is not None:
+                parte = completa
+            elif objeto == "la tele" and jarvis_tv.app_de_la_tele(parte):
+                parte = f"{parte} en la tele"  # «prendé la tele y abrí Netflix»
+            ruta = OrdenesMixin._enrutar(self, parte, rutinas=False)
+            objeto = (OrdenesMixin._objeto_de(ruta) if ruta is not None else None) or objeto
+            salida.append(parte)
+        return salida
+
     def _run_orders(self, partes: list[str]) -> None:
         """Hilo de Tk: la primera ya, las demás cuando Jarvis quede libre (de a una)."""
         logging.info("Frase con %d órdenes: se hacen de a una.", len(partes))
-        self._pending_orders = list(partes[1:])
+        self._pending_orders = [*partes[1:], *(self.__dict__.get("_pending_orders") or [])]  # y las ya anotadas
         # Las partes de la frase de un gesto también van tal cual (sin palabras corregidas).
         self._ordenes_exactas = self.__dict__.get("_texto_exacto") is True
         OrdenesMixin._enviar_parte(self, partes[0])
@@ -376,167 +727,9 @@ class OrdenesMixin:
             return
         self.input.delete("1.0", "end")
         self._add_message("user", text)
-        if detectar_borrado_historial(text):
-            self._confirm_clear_history()
-            return
-        rutina = self._find_phrase_routine(text)
-        if rutina is not None:
-            self._start_phrase_routine(rutina, text)
-            return
-        seccion = detectar_navegacion(text)  # «Jarvis rutinas», «ve a ajustes»
-        if seccion is not None:
-            self._navigate_by_voice(seccion, text)
-            return
-        orden_tele = jarvis_tv.detectar(text)  # antes que volumen/multimedia: «… de la tele»
-        if orden_tele is not None:
-            self._start_direct_tool_action(*orden_tele, text)
-            return
-        ajuste = (jarvis_actualizar.detectar(text)  # «actualizá Jarvis»: antes que winget
-                  or jarvis_docker.detectar(text)  # «reiniciá Frigate», «¿qué contenedores están andando?»
-                  or jarvis_oraculo.detectar(text)  # «¿dónde anoté…?», «buscá en mis documentos…»
-                  or jarvis_homelab.detectar(text)  # «¿qué velocidad tiene internet?», «¿cómo está la red?»
-                  or jarvis_ecualizador.detectar(text)  # «subí los graves de los auriculares»
-                  or jarvis_supresion.detectar(text)  # «reiniciá la supresión de ruido»
-                  or jarvis_focos.detectar(text)  # «prendé la luz», «luz azul» (solo con focos)
-                  or jarvis_enchufes.detectar(text)  # «apagá el enchufe», «¿cuánto consume el ventilador?»
-                  or jarvis_red.detectar(text)  # «desactiva el cable Internet» (siempre pregunta)
-                  or jarvis_ajustes.detectar(text)  # «desactivá la luz nocturna», «sacá Discord del inicio»
-                  or jarvis_doctor.detectar(text)  # «¿por qué se colgó la PC?», «¿están sanos los discos?»
-                  or jarvis_gestor_archivos.detectar(text)  # «ordená Descargas», «pegá lo que copié antes»
-                  or jarvis_winget.detectar(text)  # «instalá VLC», «actualizá todos los programas»
-                  or jarvis_whatsapp.detectar(text)  # «¿tengo mensajes de WhatsApp?», «mandale a Juan que…»
-                  or jarvis_correo.detectar(text))  # «¿tengo correos nuevos?», «¿qué tengo hoy?»
-        if ajuste is not None:
-            self._start_direct_tool_action(*ajuste, text)
-            return
-        objetivo = jarvis_piloto.detectar(text)  # «hacelo vos: …»
-        if objetivo is not None:
-            self._start_direct_tool_action("autopilot", {"goal": objetivo[:500]}, text)
-            return
-        teclado = jarvis_control.detectar(text)  # «escribí acá …», «apretá control t»
-        if teclado is not None:
-            self._start_direct_tool_action(*teclado, text)
-            return
-        apuntado = jarvis_apuntar.detectar(text)  # «¿qué es esto?», «hacé clic acá», «cerrá esto»
-        if apuntado is not None:
-            self._start_pointed(apuntado, text)
-            return
-        pedido_pantalla = jarvis_screen_actions.detectar_comando(text)
-        if pedido_pantalla is not None:
-            self._start_screen_action(pedido_pantalla, text)
-            return
-        vision = detectar_vision(text)
-        if vision is not None:
-            self._start_vision_capture(*vision, text)
-            return
-        audio_enabled = detectar_comando_audio(text)
-        if audio_enabled is not None:
-            self._execute_audio_toggle(audio_enabled, text)
-            return
-        gestos = detectar_comando_gestos(text)
-        if gestos is not None:
-            if gestos == "vista":
-                self._open_gesture_preview()
-            elif isinstance(gestos, int):
-                self._set_gesture_monitor(gestos, text)
-            else:
-                self._execute_gestures_toggle(gestos == "on", text)
-            return
-        continua = detectar_modo_continuo(text)
-        if continua is not None:
-            self._execute_continuous_toggle(continua, text)
-            return
-        escucha = detectar_comando_escucha(text)
-        if escucha is not None:
-            self._execute_wakeword_toggle(escucha, text)
-            return
-        inicio_windows = detectar_comando_inicio_windows(text)
-        if inicio_windows is not None:
-            self._execute_autostart_toggle(inicio_windows, text)
-            return
-        dispositivo = detectar_comando_dispositivo_salida(text)
-        if dispositivo is not None:
-            self._execute_output_device_action(dispositivo, text)
-            return
-        porcentaje = detectar_comando_volumen(text)
-        if porcentaje is not None:
-            self._execute_volume_action(porcentaje, text)
-            return
-        limpieza = detectar_comando_limpieza(text)
-        if limpieza is not None:
-            self._start_cleanup(text, limpieza["solo"])
-            return
-        system_query = (
-            jarvis_buenos_dias.detectar(text)
-            or jarvis_deshacer.detectar(text)
-            or self._file_choice(text)
-            or jarvis_buscar_archivos.detectar(text)
-            or jarvis_comandos.detectar_ayuda(text)
-            or jarvis_idm.detectar(text)
-            or detectar_consulta_fecha_hora(text)
-            or jarvis_reminders.detectar_comando(text)
-            or detectar_consulta_bateria(text)
-            or detectar_comando_multimedia(text)
-            or jarvis_sistema_avanzado.detectar(text)
-            or jarvis_pausa_escucha.detectar(text)
-            or jarvis_camaras.detectar(text)
-            or jarvis_reiniciar_claude.detectar(text)
-            or jarvis_routines.detectar_lista_rutinas(text)
-            or detectar_consulta_sistema(text)
-            or detectar_reescalar_jarvis(text)
-            or detectar_comando_monitores(text)
-            or detectar_comando_tema(text)
-            or detectar_comando_compacto(text)
-            or detectar_comando_widget_juegos(text)
-            or detectar_comando_voz(text)
-            or detectar_comando_gpu(text)
-            or detectar_comando_energia(text)
-            or detectar_comando_ventanas(text)
-            or jarvis_pestanas.detectar(text)
-            or detectar_cerrar_programa(text)
-            or self.plugins.detectar_comando(text)
-        )
-        if system_query is not None:
-            self._start_direct_tool_action(*system_query, text)
-            return
-        youtube_index = detectar_reproduccion_ordinal_youtube(text)
-        if youtube_index is not None:
-            if self._last_youtube_query is None:
-                self._add_message(
-                    "assistant",
-                    "Primero busca una canción en YouTube y luego dime qué resultado quieres reproducir.",
-                )
-                return
-            self._start_youtube_search(
-                self._last_youtube_query,
-                youtube_index,
-                text,
-                self.conversation_id,
-            )
-            return
-        search_action = detectar_busqueda_youtube(text)
-        if search_action is not None:
-            query, play_index = search_action
-            self._start_youtube_search(query, play_index, text, self.conversation_id)
-            return
-        if detectar_comando_nueva_pestana(text):
-            self._start_browser_action("new_tab", "", text)
-            return
-        ventana_nueva = detectar_comando_nueva_ventana(text)
-        if ventana_nueva is not None:
-            self._start_direct_tool_action("open_new_browser_tab", ventana_nueva, text)
-            return
-        navegacion = detectar_navegacion_web(text)
-        if navegacion is not None:
-            self._start_direct_tool_action(*navegacion, text)
-            return
-        action = detectar_accion_ventana(text)
-        if action is not None:
-            self._execute_window_action(action, text)
-            return
-        game_name = detectar_comando_juego(text)
-        if game_name is not None:
-            self._execute_game_action(game_name, text)
+        ruta = OrdenesMixin._enrutar(self, text)
+        if ruta is not None:
+            OrdenesMixin._ejecutar_ruta(self, ruta)
             return
         self._start_busy("PROCESANDO CONSULTA…")
         started = time.perf_counter()
@@ -619,149 +812,9 @@ class OrdenesMixin:
                 self.events.put(("correccion_pregunta", transcript, *sugerencia))
                 return
             self.events.put(("transcript", transcript))
-            if detectar_borrado_historial(transcript):
-                self.events.put(("clear_history_request",))
-                return
-            rutina = self._find_phrase_routine(transcript)
-            if rutina is not None:
-                self.events.put(("phrase_routine", rutina, transcript))
-                return
-            seccion = detectar_navegacion(transcript)  # «Jarvis rutinas», «ve a ajustes»
-            if seccion is not None:
-                self.events.put(("navigate", seccion, transcript))
-                return
-            orden_tele = jarvis_tv.detectar(transcript)  # antes que volumen/multimedia
-            if orden_tele is not None:
-                self.events.put(("system_query", *orden_tele, transcript))
-                return
-            ajuste = (jarvis_actualizar.detectar(transcript)  # antes que winget
-                      or jarvis_docker.detectar(transcript) or jarvis_oraculo.detectar(transcript)
-                      or jarvis_homelab.detectar(transcript)
-                      or jarvis_ecualizador.detectar(transcript)  # «subí los graves de los auriculares»
-                      or jarvis_supresion.detectar(transcript)  # «reiniciá la supresión de ruido»
-                      or jarvis_focos.detectar(transcript)  # «prendé la luz», «luz azul»
-                      or jarvis_enchufes.detectar(transcript)  # «apagá el enchufe»
-                      or jarvis_red.detectar(transcript)  # «desactiva el cable Internet»
-                      or jarvis_ajustes.detectar(transcript) or jarvis_doctor.detectar(transcript)
-                      or jarvis_gestor_archivos.detectar(transcript) or jarvis_winget.detectar(transcript)
-                      or jarvis_whatsapp.detectar(transcript) or jarvis_correo.detectar(transcript))
-            if ajuste is not None:
-                self.events.put(("system_query", *ajuste, transcript))
-                return
-            objetivo = jarvis_piloto.detectar(transcript)
-            if objetivo is not None:
-                self.events.put(("system_query", "autopilot", {"goal": objetivo[:500]}, transcript))
-                return
-            teclado = jarvis_control.detectar(transcript)
-            if teclado is not None:
-                self.events.put(("system_query", *teclado, transcript))
-                return
-            apuntado = jarvis_apuntar.detectar(transcript)
-            if apuntado is not None:
-                self.events.put(("pointed", apuntado, transcript))
-                return
-            pedido_pantalla = jarvis_screen_actions.detectar_comando(transcript)
-            if pedido_pantalla is not None:
-                self.events.put(("screen_action", pedido_pantalla, transcript))
-                return
-            vision = detectar_vision(transcript)
-            if vision is not None:
-                self.events.put(("vision_request", *vision, transcript))
-                return
-            audio_enabled = detectar_comando_audio(transcript)
-            if audio_enabled is not None:
-                self.events.put(("audio_toggle", audio_enabled, transcript))
-                return
-            gestos = detectar_comando_gestos(transcript)
-            if gestos is not None:
-                self.events.put(("gestures_toggle", gestos, transcript))
-                return
-            continua = detectar_modo_continuo(transcript)
-            if continua is not None:
-                self.events.put(("continuous_toggle", continua, transcript))
-                return
-            escucha = detectar_comando_escucha(transcript)
-            if escucha is not None:
-                self.events.put(("wakeword_toggle", escucha, transcript))
-                return
-            inicio_windows = detectar_comando_inicio_windows(transcript)
-            if inicio_windows is not None:
-                self.events.put(("autostart_toggle", inicio_windows, transcript, True))
-                return
-            dispositivo = detectar_comando_dispositivo_salida(transcript)
-            if dispositivo is not None:
-                self.events.put(("output_device_action", dispositivo, transcript))
-                return
-            porcentaje = detectar_comando_volumen(transcript)
-            if porcentaje is not None:
-                self.events.put(("volume_action", porcentaje, transcript))
-                return
-            limpieza = detectar_comando_limpieza(transcript)
-            if limpieza is not None:
-                self.events.put(("cleanup_start", transcript, limpieza["solo"]))
-                return
-            system_query = (
-                jarvis_buenos_dias.detectar(transcript)
-                or jarvis_deshacer.detectar(transcript)
-                or self._file_choice(transcript)
-                or jarvis_buscar_archivos.detectar(transcript)
-                or jarvis_comandos.detectar_ayuda(transcript)
-                or jarvis_idm.detectar(transcript)
-                or detectar_consulta_fecha_hora(transcript)
-                or jarvis_reminders.detectar_comando(transcript)
-                or detectar_consulta_bateria(transcript)
-                or detectar_comando_multimedia(transcript)
-                or jarvis_sistema_avanzado.detectar(transcript)
-                or jarvis_pausa_escucha.detectar(transcript)
-                or jarvis_camaras.detectar(transcript)
-                or jarvis_reiniciar_claude.detectar(transcript)
-                or jarvis_routines.detectar_lista_rutinas(transcript)
-                or detectar_consulta_sistema(transcript)
-                or detectar_reescalar_jarvis(transcript)
-                or detectar_comando_monitores(transcript)
-                or detectar_comando_tema(transcript)
-                or detectar_comando_compacto(transcript)
-                or detectar_comando_widget_juegos(transcript)
-                or detectar_comando_voz(transcript)
-                or detectar_comando_gpu(transcript)
-                or detectar_comando_energia(transcript)
-                or detectar_comando_ventanas(transcript)
-                or jarvis_pestanas.detectar(transcript)
-                or detectar_cerrar_programa(transcript)
-            )
-            plugins = getattr(self, "plugins", None)
-            if system_query is None and isinstance(plugins, GestorPlugins):
-                system_query = plugins.detectar_comando(transcript)
-            if system_query is not None:
-                self.events.put(("system_query", *system_query, transcript))
-                return
-            youtube_index = detectar_reproduccion_ordinal_youtube(transcript)
-            if youtube_index is not None:
-                self.events.put(("youtube_play_result", youtube_index, transcript))
-                return
-            search_action = detectar_busqueda_youtube(transcript)
-            if search_action is not None:
-                query, play_index = search_action
-                self.events.put(("youtube_search", query, play_index, transcript))
-                return
-            if detectar_comando_nueva_pestana(transcript):
-                self.events.put(("browser_action", "new_tab", "", transcript))
-                return
-            ventana_nueva = detectar_comando_nueva_ventana(transcript)
-            if ventana_nueva is not None:
-                self.events.put(("system_query", "open_new_browser_tab", ventana_nueva, transcript))
-                return
-            navegacion = detectar_navegacion_web(transcript)
-            if navegacion is not None:
-                self.events.put(("system_query", *navegacion, transcript))
-                return
-            action = detectar_accion_ventana(transcript)
-            if action is not None:
-                self.events.put(("window_action", action, transcript))
-                return
-            game_name = detectar_comando_juego(transcript)
-            if game_name is not None:
-                self.events.put(("game_action", game_name, transcript))
+            ruta = OrdenesMixin._enrutar(self, transcript)
+            if ruta is not None:  # la hace el hilo de Tk (_poll_events → _ejecutar_ruta)
+                self.events.put(ruta)
                 return
             answer, audio = self._process_agent_query(
                 transcript,
@@ -856,13 +909,13 @@ class OrdenesMixin:
         core.REQUEST_COUNTER.labels(tipo=kind).inc()
         hablador: jarvis_voz_stream.HabladorEnVivo | None = None
         try:
-            answer = None if pensar else jarvis_memory.procesar_comando(text)
-            if answer is None and not pensar:
-                answer = jarvis_aprendizaje.procesar_comando(text)
-            if answer is None and not pensar:
-                answer = jarvis_actions.procesar_comando(text)
-            if answer is None and not pensar:
-                answer = jarvis_routines.procesar_comando(text)
+            answer = None
+            # Cada uno con la frase tal cual y dicha de otra forma («borrá la rutina…», «desactivá el aprendizaje…»).
+            for procesar in () if pensar else (jarvis_memory.procesar_comando, jarvis_aprendizaje.procesar_comando,
+                                               jarvis_actions.procesar_comando, jarvis_routines.procesar_comando):
+                for forma in (text, *jarvis_frases.variantes(text, maximo=6)):
+                    if answer is None:
+                        answer = procesar(forma)
             plugins = getattr(self, "plugins", None)
             if answer is None and not pensar and isinstance(plugins, GestorPlugins):
                 try:
@@ -871,10 +924,7 @@ class OrdenesMixin:
                     answer = f"No pude completar la configuración: {error}"
             if answer is None:
                 try:
-                    routine_request = None if pensar else jarvis_routines.parsear_solicitud_creacion(
-                        text,
-                        self.tool_registry,
-                    )
+                    routine_request = None if pensar else OrdenesMixin._rutina_pedida(self, text)
                 except ValueError as error:
                     # «Cuando abra Spotify, poné el volumen al 20»: los pasos con las órdenes directas;
                     # si tampoco, que la IA arme la rutina (schedule_routine) en vez de dar el error.
@@ -891,7 +941,8 @@ class OrdenesMixin:
                             routine_request.tool_arguments(),
                         )
                         definition = self.tool_registry.get("schedule_routine")
-                        if self._request_routine_save_confirmation(
+                        # «En 10 minutos apagá la luz»: lo pidió recién y es de bajo riesgo; no se pregunta nada.
+                        if (routine_request.once and routine_request.automatic) or self._request_routine_save_confirmation(
                             routine_request,
                             definition,
                             arguments,
@@ -975,6 +1026,22 @@ class OrdenesMixin:
             except Exception:
                 logging.exception("No se pudieron limpiar las respuestas antiguas.")
         return answer, audio_path
+
+    def _rutina_pedida(self, text: str) -> "jarvis_routines.RoutineCreationRequest | None":
+        """La rutina o la orden para más tarde que pide ``text``, también dicha de otra forma («apagá la pc en 30
+        minutos»: el creador solo conocía «apaga»). ValueError si pide una rutina que no se entiende."""
+        fallo = None
+        for forma in (text, *jarvis_frases.variantes(text)):
+            try:
+                pedido = jarvis_routines.parsear_solicitud_creacion(forma, self.tool_registry)
+            except ValueError as error:
+                fallo = fallo or error
+                continue
+            if pedido is not None:
+                return pedido
+        if fallo is not None:
+            raise fallo
+        return RutinasMixin._rutina_de_plazo(self, text)
 
     def _record_action(self, resultado: ResultadoAccion) -> None:
         """Recibe cada ejecución de herramienta (se llama desde hilos de trabajo)."""
@@ -1137,14 +1204,20 @@ class OrdenesMixin:
         """
 
         def decidir() -> None:
+            pasos = None
             try:
-                localizar_ejecutable_juego(game_name)
-                herramienta, argumentos = "launch_game", {"name": game_name}
+                pasos = OrdenesMixin._que_abrir(game_name)
             except Exception:
-                es_app = jarvis_system.buscar_app(game_name, jarvis_system.apps_instaladas()) is not None
-                herramienta, argumentos = ("open_app", {"name": game_name}) if es_app else (
-                    "launch_game", {"name": game_name})
-            self.events.put(("system_query", herramienta, argumentos, command))
+                logging.exception("No se pudo decidir qué abrir.")
+            if not pasos:  # que la herramienta diga que no lo encontró
+                pasos = [("open_app", {"name": jarvis_ordenes_comunes.separar_monitor(game_name)[0]})]
+            if len(pasos) == 1:
+                self.events.put(("system_query", *pasos[0], command))
+                return
+            rutina = jarvis_routines.Routine(
+                0, "Órdenes", "", (), tuple(jarvis_routines.RoutineStep(h, a) for h, a in pasos),
+                jarvis_routines.DISPARADOR_FRASE)
+            self.events.put(("phrase_routine", rutina, command))
 
         threading.Thread(target=decidir, name="JarvisAbrir", daemon=True).start()
 

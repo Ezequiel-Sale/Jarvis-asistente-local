@@ -42,7 +42,7 @@ class LookupTests(unittest.TestCase):
         with patch.object(s, "apps_instaladas", return_value=APPS), patch.object(s.os, "startfile", create=True) as abrir:
             self.assertEqual(s.abrir_app("guasap"), "Abrí WhatsApp.")
             abrir.assert_called_once_with(r"shell:AppsFolder\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App")
-            with self.assertRaisesRegex(FileNotFoundError, "menú Inicio"):
+            with self.assertRaisesRegex(FileNotFoundError, "No encontré ningún juego, programa"):
                 s.abrir_app("photoshop")
 
 
@@ -85,7 +85,7 @@ class PhraseTests(unittest.TestCase):
 
         self.assertEqual(decidir(es_juego=True, nombre="Hades"), ("launch_game", {"name": "Hades"}))
         self.assertEqual(decidir(es_juego=False), ("open_app", {"name": "WhatsApp"}))
-        self.assertEqual(decidir(es_juego=False, nombre="Photoshop"), ("launch_game", {"name": "Photoshop"}))
+        self.assertEqual(decidir(es_juego=False, nombre="Photoshop"), ("open_app", {"name": "Photoshop"}))
 
     def test_usable_in_routines(self) -> None:
         self.assertIn("open_app", jarvis_routines._ROUTINE_ALLOWED_TOOLS)

@@ -801,6 +801,39 @@ def controlar_reproduccion(
     }[action]
 
 
+def mover_reproduccion(seconds: int) -> str:
+    """«Adelantá 30 segundos»: mueve la posición de la sesión multimedia actual (Brave, Spotify…)."""
+    if not seconds:
+        raise ValueError("Decime cuántos segundos adelantar o atrasar.")
+
+    async def actuar():
+        from datetime import datetime, timezone
+
+        sesion = await _sesion_actual()
+        if sesion is None:
+            return None
+        linea = sesion.get_timeline_properties()
+        posicion = linea.position.total_seconds()
+        try:  # la posición es la de la última vez que la app avisó: se suma lo que pasó desde entonces
+            if int(sesion.get_playback_info().playback_status) == 4:  # reproduciendo
+                desde = (datetime.now(timezone.utc) - linea.last_updated_time).total_seconds()
+                posicion += desde if 0 <= desde < 3600 else 0
+        except Exception:
+            logging.debug("No se pudo saber cuánto avanzó la reproducción.", exc_info=True)
+        fin = linea.end_time.total_seconds()
+        if fin <= 0:
+            return False
+        destino = min(max(0.0, posicion + seconds), max(0.0, fin - 1))
+        return bool(await sesion.try_change_playback_position_async(int(destino * 10_000_000)))
+
+    resultado = _ejecutar(actuar)
+    if resultado is None:
+        return "No hay nada reproduciéndose ahora mismo."
+    if not resultado:
+        raise OSError("Lo que se está reproduciendo no deja cambiar la posición.")
+    return f"{'Adelanté' if seconds > 0 else 'Atrasé'} {abs(seconds)} segundos."
+
+
 def _controlar_en_monitor(action: str, numero: int) -> str:
     import jarvis_vision
 
@@ -1060,12 +1093,13 @@ def volumen_aplicacion(
     app: str,
     percentage: int | None = None,
     mute: bool | None = None,
+    change: int | None = None,
     *,
     sesiones: Callable[[], list] | None = None,
     pestana: Callable[..., str] | None = None,
 ) -> str:
-    if percentage is None and mute is None:
-        raise ValueError("Indica percentage o mute.")
+    if percentage is None and mute is None and not change:
+        raise ValueError("Indica percentage, change o mute.")
     if percentage is not None and not 0 <= percentage <= 100:
         raise ValueError("El volumen debe estar entre 0 y 100.")
     buscado = resolver_app(app)
@@ -1080,19 +1114,23 @@ def volumen_aplicacion(
             extra = f" Aplicaciones con audio ahora: {', '.join(disponibles)}." if disponibles else ""
             return f"No encuentro audio de «{app}».{extra}"
         nombre = nombre_app(coincidencias[0].Process.name())
+        nivel = percentage
+        if nivel is None and change:  # «subí el volumen de Discord»
+            actual = round(max(s.SimpleAudioVolume.GetMasterVolume() for s in coincidencias) * 100)
+            nivel = min(100, max(0, actual + change))
         for sesion in coincidencias:
             control = sesion.SimpleAudioVolume
-            if percentage is not None:
-                control.SetMasterVolume(percentage / 100, None)
-                if percentage > 0:
+            if nivel is not None:
+                control.SetMasterVolume(nivel / 100, None)
+                if nivel > 0:
                     control.SetMute(0, None)
             if mute is not None:
                 control.SetMute(1 if mute else 0, None)
         if mute is True:
             return f"Silencié {nombre}."
-        if percentage is None:
+        if nivel is None:
             return f"Quité el silencio de {nombre}."
-        return f"Volumen de {nombre} al {percentage} %."
+        return f"Volumen de {nombre} al {nivel} %."
 
     resultado = aplicar() if sesiones is not None else _con_com(aplicar)
     # 2026-11-24: «desmuteá Twitch» buscaba una aplicación «twitch» y no la hay (es una pestaña de Brave).
@@ -1180,12 +1218,15 @@ _QUE_SUENA = re.compile(
     r"^(?:que|cual)\s+(?:cancion|tema|musica)\s+(?:es\s+esta|esta\s+sonando|suena|es)(?:\s+ahora)?$"
     r"|^que\s+(?:esta\s+sonando|suena)(?:\s+ahora)?$|^como\s+se\s+llama\s+esta\s+cancion$"
 )
-_NO_APP = {"equipo", "sistema", "pc", "windows", "todo", "jarvis", "tu", "tu voz", "computadora"}
+_NO_APP = {"microfono", "micro", "tele", "televisor", "television", "tv", "la tele", "el televisor", "equipo", "sistema", "pc", "windows", "todo", "jarvis", "tu", "tu voz", "computadora"}
 _VOLUMEN_APP = re.compile(
     r"^(?:pon|poner|baja|bajar|sube|subir|ajusta|ajustar|deja|dejar|establece|establecer)\s+"
     r"(?:el\s+)?volumen\s+(?:de|del|de\s+la)\s+(?P<app>[a-z0-9]+(?:\s+[a-z0-9]+)?)\s+"
     r"(?:a|al|en)\s+(?P<n>\d{1,3})(?:\s+por\s+ciento)?$"
 )
+_VOLUMEN_APP_RELATIVO = re.compile(
+    r"^(?P<verbo>sube|baja|aumenta|reduce)(?:le)?\s+(?:(?P<poco>un\s+poco)\s+)?(?:el\s+)?volumen\s+(?:de\s+la|del|de|a)\s+(?P<app>[a-z0-9]+(?:\s+[a-z0-9]+)?)"
+    r"(?:\s+(?:en\s+)?(?P<n>\d{1,3})(?:\s+por\s+ciento)?|\s+un\s+poco)?$")
 _SILENCIAR_APP = re.compile(
     r"^(?:silencia|silenciar|mutea|mutear)\s+(?:a\s+|el\s+|la\s+)?(?P<app>[a-z0-9]+)$"
     r"|^quita\s+el\s+(?:sonido|audio)\s+(?:a|de|del)\s+(?P<app2>[a-z0-9]+)$"
@@ -1195,6 +1236,10 @@ _ACTIVAR_APP = re.compile(
     r"(?:la\s+|el\s+)?(?P<app>[a-z0-9]+)$"
 )
 
+
+_MOVER_VIDEO = re.compile(
+    r"^(?P<verbo>adelanta|atrasa|retrocede|rebobina)(?:lo|la)?(?:\s+(?:el\s+video|la\s+cancion|la\s+peli(?:cula)?|el\s+tema))?"
+    r"(?:\s+(?P<n>\d{1,3})\s*(?P<unidad>s|seg|segundos?|min|minutos?)?)?$")
 
 _EN_MONITOR = re.compile(
     r"\s+(?:del|de\s+la|en\s+el|en\s+la|de|en)\s+"
@@ -1371,6 +1416,13 @@ def _detectar_uno(consulta: str) -> tuple[str, dict[str, object]] | None:
         if porcentaje > 100:
             return None
         return "set_app_volume", {"app": m.group("app"), "percentage": porcentaje}
+    if (m := _VOLUMEN_APP_RELATIVO.fullmatch(consulta)) and m.group("app") not in _NO_APP:
+        app = "brave" if m.group("app") in ("video", "musica", "navegador", "youtube") else m.group("app")
+        cuanto = min(100, int(m.group("n") or (5 if "un poco" in consulta else 10)))
+        return "set_app_volume", {"app": app, "change": cuanto if m.group("verbo") in ("sube", "aumenta") else -cuanto}
+    if (m := _MOVER_VIDEO.fullmatch(consulta)):
+        segundos = int(m.group("n") or 10) * (60 if (m.group("unidad") or "").startswith("min") else 1)
+        return "media_seek", {"seconds": segundos if m.group("verbo") == "adelanta" else -segundos}
     if (m := _SILENCIAR_APP.fullmatch(consulta)):
         app = m.group("app") or m.group("app2")
         if app not in _NO_APP:
@@ -1481,6 +1533,15 @@ def registrar_herramientas(registry, verificadores=None) -> None:
         timeout_seconds=20,
     )
     registry.register(
+        "media_seek",
+        "Adelanta (seconds positivo) o atrasa (negativo) lo que se está reproduciendo esos segundos.",
+        {"type": "object", "properties": {"seconds": {"type": "integer", "minimum": -3600, "maximum": 3600}},
+         "required": ["seconds"], "additionalProperties": False},
+        mover_reproduccion,
+        label="Adelantar o atrasar",
+        timeout_seconds=10,
+    )
+    registry.register(
         "get_now_playing",
         "Solo lectura. Qué canción o vídeo se está reproduciendo y en qué aplicación.",
         {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
@@ -1492,7 +1553,7 @@ def registrar_herramientas(registry, verificadores=None) -> None:
     registry.register(
         "set_app_volume",
         (
-            "Cambia el volumen (percentage 0-100) o silencia (mute) una aplicación concreta "
+            "Cambia el volumen (percentage 0-100, o change para subirlo o bajarlo) o silencia (mute) una aplicación concreta "
             "que esté sonando: spotify, brave (navegador/YouTube), discord, steam… Solo si el "
             "usuario nombra la app en el pedido de volumen («el volumen de Spotify», «silenciá "
             "Discord»). «Abrí Discord y poné el volumen al 30» es el volumen general: "
@@ -1503,6 +1564,7 @@ def registrar_herramientas(registry, verificadores=None) -> None:
             "properties": {
                 "app": {"type": "string", "minLength": 1, "maxLength": 40},
                 "percentage": {"type": "integer", "minimum": 0, "maximum": 100},
+                "change": {"type": "integer", "minimum": -100, "maximum": 100},
                 "mute": {"type": "boolean"},
             },
             "required": ["app"],

@@ -157,6 +157,7 @@ class RutinasMixin:
         "tele_app_abierta": "TELE: SE ABRIÓ {detalle}",
         "tele_app_cerrada": "TELE: SE CERRÓ {detalle}",
         "tele_entrada": "TELE EN {detalle}",
+        "tele_sin_entrada": "LA TELE NO SE USA COMO MONITOR",
         "tele_protector": "PROTECTOR DE PANTALLA EN LA TELE",
         "supresion_trabada": "SUPRESIÓN DE RUIDO TRABADA",
     }
@@ -257,6 +258,18 @@ class RutinasMixin:
         return jarvis_routines.Routine(0, "Órdenes", "", (), tuple(pasos), jarvis_routines.DISPARADOR_FRASE)
 
     def _direct_tool_for(self, texto: str) -> tuple[str, dict] | None:
+        """``_herramienta_literal`` con la frase tal cual o dicha de otra forma («traer Jarvis al frente»)."""
+        import jarvis_frases
+
+        directa = RutinasMixin._herramienta_literal(self, texto)
+        if directa is not None and jarvis_frases.es_forma_directa(jarvis_frases.primera_palabra(texto)):
+            return directa
+        for variante in jarvis_frases.variantes(texto):
+            if (orden := RutinasMixin._herramienta_literal(self, variante)) is not None:
+                return orden
+        return directa
+
+    def _herramienta_literal(self, texto: str) -> tuple[str, dict] | None:
         """La herramienta de una orden directa que no necesita preguntar nada ni decidir en otro
         hilo (tele, monitores, ventanas, multimedia, volumen, salida de audio, energía…)."""
         import jarvis_pestanas
@@ -266,7 +279,7 @@ class RutinasMixin:
             detectar_comando_compacto, detectar_comando_dispositivo_salida, detectar_comando_energia,
             detectar_comando_monitores, detectar_comando_multimedia, detectar_comando_tema,
             detectar_cerrar_programa, detectar_comando_ventanas, detectar_comando_volumen,
-            detectar_comando_widget_juegos,
+            detectar_comando_widget_juegos, detectar_volumen_equipo,
         )
 
         orden = (jarvis_tv.detectar(texto) or detectar_comando_monitores(texto)
@@ -298,6 +311,8 @@ class RutinasMixin:
             return orden
         if (porcentaje := detectar_comando_volumen(texto)) is not None:
             return "set_system_volume", {"percentage": porcentaje}
+        if (volumen := detectar_volumen_equipo(texto)) is not None:
+            return volumen
         if (dispositivo := detectar_comando_dispositivo_salida(texto)) is not None:
             return "set_output_device", {"device": dispositivo}
         return None
@@ -310,6 +325,8 @@ class RutinasMixin:
         trigger, programa, resto, automatica = detectado
         if trigger in jarvis_routines.DISPARADORES_PROGRAMA and not programa:
             return None
+        from jarvis_app_ordenes import OrdenesMixin
+
         encadenada = self._chained_orders(resto)
         if encadenada is not None:
             pasos = [{"tool": p.tool, "arguments": dict(p.arguments)} for p in encadenada.steps]
@@ -317,9 +334,10 @@ class RutinasMixin:
             orden = self._direct_tool_for(resto)
             if orden is None:
                 rutina = jarvis_routines.buscar_rutina_por_frase(resto)
-                if rutina is None:
-                    return None
-                pasos = [{"tool": p.tool, "arguments": dict(p.arguments)} for p in rutina.steps]
+                if rutina is not None:
+                    pasos = [{"tool": p.tool, "arguments": dict(p.arguments)} for p in rutina.steps]
+                else:  # también luces, enchufes, Spotify…
+                    pasos = [{"tool": h, "arguments": a} for h, a in OrdenesMixin._pasos_de(self, resto) or ()]
             else:
                 pasos = [{"tool": orden[0], "arguments": dict(orden[1])}]
         if not pasos or any(p["tool"] not in jarvis_routines._ROUTINE_ALLOWED_TOOLS for p in pasos):
@@ -332,6 +350,79 @@ class RutinasMixin:
                         argumentos.get("minutes") or argumentos.get("seconds")):
                     paso["arguments"]["minutes"] = 3
         return jarvis_routines.solicitud_de_evento(trigger, programa, pasos, automatica)
+
+    def _rutina_de_plazo(self, texto: str) -> "jarvis_routines.RoutineCreationRequest | None":
+        """«Cerrá Discord en 10 minutos», «a las 22 apagá la luz», «todos los días a las 8 prendé la luz»: cualquier orden
+        que Jarvis sepa hacer sola, para más tarde (2026-12-20; antes solo el apagado del equipo, y lo demás iba a la IA)."""
+        import re
+        from datetime import datetime, timedelta
+
+        import jarvis_frases
+        import jarvis_reminders
+        from jarvis_app_ordenes import OrdenesMixin
+
+        normal, _mapa = jarvis_reminders._normalizar_con_mapa(jarvis_frases.sin_rodeos(texto))
+        aviso = re.match(rf"^{jarvis_reminders._VERBO_RECORDAR}\s+(?P<resto>.+)$", normal)
+        if aviso is not None and jarvis_reminders._RECURRENTE.search(normal):
+            return RutinasMixin._aviso_repetido(self, aviso.group("resto"))
+        if not normal or jarvis_frases.es_indicativo(jarvis_frases.primera_palabra(normal)) or re.search(r"\b(?:rutina|recordame|recuerdame|avisame|despertame|despiertame|alarma|temporizador)\b", normal):
+            return None
+        dias, resto = jarvis_routines._dias_recurrentes(normal)
+        ahora = datetime.now()
+        relativo = re.search(rf"(?:^|\s)(?:en|dentro\s+de)\s+(?:unos?\s+)?({jarvis_reminders.DURACION})(?=\s|$)", resto)
+        absoluto = None if relativo is not None else re.search(rf"(?:^|\s)(?:{jarvis_reminders.CUANDO_ABS})(?=\s|$)", resto)
+        plazo = relativo or absoluto
+        if plazo is None or (relativo is not None and dias is not None):
+            return None
+        if jarvis_frases.es_indicativo(jarvis_frases.primera_palabra(resto[plazo.end():].strip())) and not resto[:plazo.start()].strip():
+            return None  # «a las 15 cierran los bancos»
+        orden = re.sub(r"^(?:y|,)\s+|\s+(?:y|,)$", "", f"{resto[:plazo.start()]} {resto[plazo.end():]}".strip(" ,.;")).strip()
+        if len(orden) < 4:
+            return None
+        pasos = OrdenesMixin._pasos_de(self, " ".join(orden.split()))
+        permitidas = jarvis_routines._ROUTINE_ALLOWED_TOOLS - {"set_reminder", "power_control"}
+        if not pasos or len(pasos) > jarvis_routines.MAX_PASOS or any(h not in permitidas for h, _a in pasos):
+            return None
+        if relativo is not None:
+            segundos = jarvis_reminders.segundos_de(relativo.group(1))
+            if segundos <= 0:
+                return None
+            momento = (ahora + timedelta(seconds=segundos)).replace(microsecond=0)
+            hora = f"{momento:%H:%M:%S}"
+        else:
+            # «todos los días a las 8» son las 8, aunque ahora falte menos para las 20.
+            momento = jarvis_reminders.momento_de(absoluto, ahora if dias is None else ahora.replace(hour=0, minute=0, second=0))
+            hora = f"{momento:%H:%M}"
+        registro = getattr(self, "tool_registry", None)
+        try:
+            automatica = registro is not None and not jarvis_routines.acciones_con_permiso((h for h, _a in pasos), registro)
+        except Exception:
+            automatica = False
+        return jarvis_routines.RoutineCreationRequest(
+            name=jarvis_routines._nombre_libre(f"{orden[:50].capitalize()} {hora}"), time=hora,
+            days=str(momento.isoweekday()) if dias is None else dias,
+            steps_json=json.dumps([{"tool": h, "arguments": a} for h, a in pasos], ensure_ascii=False, separators=(",", ":")),
+            automatic=automatica, once=dias is None)
+
+    def _aviso_repetido(self, resto: str) -> "jarvis_routines.RoutineCreationRequest | None":
+        """«Recordame todos los días a las 9 tomar la pastilla» → una rutina que lo dice (antes avisaba una sola vez)."""
+        import re
+        from datetime import datetime
+
+        import jarvis_reminders
+
+        dias, sobra = jarvis_routines._dias_recurrentes(resto)
+        cuando = re.search(rf"(?:^|\s)(?:{jarvis_reminders.CUANDO_ABS})(?=\s|$)", sobra)
+        if dias is None or cuando is None:
+            return None
+        que = re.sub(r"^(?:que|de|para)\s+", "", " ".join(f"{sobra[:cuando.start()]} {sobra[cuando.end():]}".split())).strip(" ,.")
+        if len(que) < 3:
+            return None
+        hora = f"{jarvis_reminders.momento_de(cuando, datetime.now().replace(hour=0, minute=0, second=0)):%H:%M}"
+        return jarvis_routines.RoutineCreationRequest(
+            name=jarvis_routines._nombre_libre(f"Recordatorio: {que[:50]}"), time=hora, days=dias,
+            steps_json=json.dumps([{"tool": "say_text", "arguments": {"text": f"Recordatorio: {que}."}}], ensure_ascii=False,
+                                  separators=(",", ":")))
 
     def _find_undo_routine(self, texto: str) -> "jarvis_routines.Routine | None":
         """«Desactiva el modo gaming 2K»: si esa rutina cambió los monitores y hay una
@@ -543,7 +634,11 @@ class RutinasMixin:
             results: list[str] = []
             lote = self._start_display_batch()
             try:
-                for action in actions:
+                for indice, action in enumerate(actions):
+                    # 2026-12-19: si lo de antes falla (un foco sin Wi-Fi, la tele que no contesta), el equipo se apaga
+                    # igual: antes un paso caído cortaba la rutina y la PC quedaba prendida toda la noche.
+                    falta_apagar = cuenta_atras and action.tool.name != "power_control" and any(
+                        otra.tool.name == "power_control" for otra in actions[indice + 1:])
                     try:
                         result = self.tool_registry.execute(
                             action.tool.name,
@@ -578,6 +673,12 @@ class RutinasMixin:
                             origin="rutina",
                             cancel_token=cancel_token,
                         )
+                    except Exception as error:
+                        if not falta_apagar or isinstance(error, ToolCancelledError):
+                            raise
+                        logging.warning("Rutina %s: falló «%s» (%s); sigo con el apagado.", routine.name,
+                                        action.tool.label, error)
+                        result = f"No pude hacer «{action.tool.label}»: {error}"
                     results.append(str(result))
             finally:
                 # Una sola confirmación para todos los cambios de monitores de la rutina.

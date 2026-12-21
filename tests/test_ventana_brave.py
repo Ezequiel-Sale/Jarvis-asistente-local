@@ -1,5 +1,6 @@
 """Ventana nueva de Brave (2026-11-20): frases y argumentos, sin abrir el navegador."""
 
+import banco_de_frases
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -25,9 +26,8 @@ class FrasesTests(unittest.TestCase):
         self.assertTrue(detectar_comando_nueva_pestana("abre una nueva pestaña"))
 
     def test_routed_for_text_and_voice(self):
-        fuente = (Path(__file__).resolve().parent.parent / "jarvis_app_ordenes.py").read_text("utf-8")
-        self.assertIn("detectar_comando_nueva_ventana(text)", fuente)
-        self.assertIn("detectar_comando_nueva_ventana(transcript)", fuente)
+        with banco_de_frases.aparatos_inventados():  # lo escrito y lo dicho pasan por el mismo enrutador
+            self.assertEqual(banco_de_frases.ruta_de("abrí una ventana nueva").herramienta, "open_new_browser_tab")
 
 
 class HerramientaTests(unittest.TestCase):

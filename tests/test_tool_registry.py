@@ -161,7 +161,7 @@ class ToolRegistryTests(unittest.TestCase):
 
     def test_registered_tools_export_ollama_schemas_without_handlers(self) -> None:
         tools = self.registry.ollama_tools()
-        self.assertEqual(len(tools), 119)
+        self.assertEqual(len(tools), 123)
         self.assertTrue(all(tool["type"] == "function" for tool in tools))
         self.assertEqual(
             {tool["function"]["name"] for tool in tools},
@@ -276,6 +276,10 @@ class ToolRegistryTests(unittest.TestCase):
                 "configure_display",
                 "restore_display_config",
                 "fix_display_scaling",
+                "pc_details",
+                "media_seek",
+                "move_pointer",
+                "restart_jarvis",
                 "set_theme",
                 "move_window",
                 "set_compact_mode",
@@ -326,7 +330,7 @@ class ToolRegistryTests(unittest.TestCase):
 
     def test_missing_and_unexpected_arguments_are_rejected(self) -> None:
         with self.assertRaises(ToolValidationError):
-            self.registry.execute("set_system_volume", {})
+            self.registry.execute("set_output_device", {})
         with self.assertRaises(ToolValidationError):
             self.registry.execute(
                 "set_system_volume",

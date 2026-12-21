@@ -313,6 +313,7 @@ def inicio_activo(name: str) -> bool:
 # --- Páginas de Configuración -------------------------------------------------------------
 
 PAGINAS = {
+    "home": "ms-settings:",
     "display": "ms-settings:display", "night_light": "ms-settings:nightlight", "sound": "ms-settings:sound",
     "bluetooth": "ms-settings:bluetooth", "wifi": "ms-settings:network-wifi", "network": "ms-settings:network",
     "notifications": "ms-settings:notifications", "focus": "ms-settings:quiethours",
@@ -326,6 +327,7 @@ PAGINAS = {
     "vpn": "ms-settings:network-vpn", "gaming": "ms-settings:gaming-gamemode", "about": "ms-settings:about",
 }
 NOMBRES_PAGINAS = {
+    "home": "Inicio",
     "display": "Pantalla", "night_light": "Luz nocturna", "sound": "Sonido", "bluetooth": "Bluetooth y dispositivos",
     "wifi": "Wi-Fi", "network": "Red e internet", "notifications": "Notificaciones", "focus": "No molestar",
     "default_apps": "Aplicaciones predeterminadas", "startup_apps": "Aplicaciones de inicio",

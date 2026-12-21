@@ -157,8 +157,10 @@ def _archivo(nombre: str) -> Path:
 
 def guardar(nombre: str, pasos: list[Paso]) -> Path:
     ruta = _archivo(nombre)
-    ruta.write_text(json.dumps({"nombre": nombre, "pasos": [asdict(p) for p in pasos]}, ensure_ascii=False, indent=1),
-                    encoding="utf-8")
+    import jarvis_respaldo
+
+    jarvis_respaldo.escribir_seguro(
+        ruta, json.dumps({"nombre": nombre, "pasos": [asdict(p) for p in pasos]}, ensure_ascii=False, indent=1))
     return ruta
 
 

@@ -566,7 +566,7 @@ class SincroMusica:
         for hilo in hilos:
             hilo.start()
         for hilo in hilos:
-            hilo.join()
+            hilo.join(timeout=15)  # un foco sin Wi-Fi no puede dejar esperando al resto
 
 
 SINCRO = SincroMusica()

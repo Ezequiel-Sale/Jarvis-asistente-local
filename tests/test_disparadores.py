@@ -95,6 +95,7 @@ class FrasesTests(unittest.TestCase):
         self.assertEqual(json.loads(pedido.steps_json), [{"tool": "set_system_volume", "arguments": {"percentage": 20}}])
         self.assertEqual(pedido.tool_arguments()["program"], "Spotify")
         host._direct_tool_for.return_value = None
+        host._find_phrase_routine.return_value = host._file_choice.return_value = None
         with patch.object(routines, "buscar_rutina_por_frase", return_value=None):
             self.assertIsNone(JarvisApp._rutina_de_evento_con_ordenes(host, "Cuando abra Spotify, hacé magia"))
 

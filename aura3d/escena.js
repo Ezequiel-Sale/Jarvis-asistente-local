@@ -533,7 +533,7 @@ function ubicar(lista) {
       else if (Math.abs(ap.x - a.x) > 1e-3 || Math.abs(ap.z - a.z) > 1e-3 || (usaAltura(ap) && Math.abs((ap.y ?? 0) - (a.y ?? 0)) > 1e-3)) moverAparato(ap, a.x, a.y, a.z);
     }
     ap.clave = a.id; ap.provisorio = a.provisorio; ap.sinVincular = false;
-    if (!a.plantilla) { ap.nombre = a.nombre || ap.nombre; ap.lugar = a.lugar || ap.lugar; }
+    ap.nombre = a.nombre || ap.nombre; ap.lugar = a.lugar ?? ap.lugar; // los que puso el usuario en Luces y Enchufes
   }
   // Un lugar de habitacion.json sin aparato real todavía (p. ej. la luz ambiental antes de sumarla): apagado.
   for (const ap of Object.values(APARATOS)) {

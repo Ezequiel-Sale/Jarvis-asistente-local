@@ -599,7 +599,7 @@ def detectar(texto: str) -> tuple[str, dict] | None:
         return "process_control", {"action": "hung"}
     if _CERRAR_COLGADOS.fullmatch(consulta):
         return "process_control", {"action": "kill_hung"}
-    if (m := _FORZAR.fullmatch(consulta)) is not None:
+    if (m := _FORZAR.fullmatch(re.sub(r"\s+que\s+(?:me\s+)?(?:esta|no)\b.*$", "", consulta))) is not None:  # «matá el Discord que me molesta»
         return "process_control", {"action": "kill_hung", "name": m.group("name").strip()}
     if (m := _PRIORIDAD.fullmatch(consulta)) is not None:
         if m.group("name2"):

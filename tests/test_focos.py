@@ -494,6 +494,54 @@ class MusicaVariosFocosTests(Base):
                                  ("lights_control", {"light": "todas", "action": "music", "enabled": True}))
 
 
+class OrdenesConAlgoMasTests(Base):
+    """2026-12-18 (lo notó el usuario): «apaga la luz de pc y el quipo dentro de 15 minutos» le puso el temporizador al
+    foco «PC» y no apagó la computadora, sin avisar."""
+
+    def setUp(self):
+        super().setUp()
+        focos.guardar([focos.Foco("Cuarto", "id0", "", "k", 3.5, "Cama"), focos.Foco("PC", "id1", "", "k", 3.5, "pc")])
+
+    def test_el_foco_no_se_queda_con_el_resto_de_la_frase(self):
+        for frase in ("apaga la luz de pc y el quipo dentro de 15 minutos", "apaga la luz del cuarto y la pc en 10 minutos",
+                      "prende la luz de la pc y pausa la musica", "apaga la luz de la pc y el equipo",
+                      "apaga la luz del cuarto a las 23:30"):
+            with self.subTest(frase=frase):
+                self.assertIsNone(focos.detectar(frase))
+
+    def test_lo_que_si_son_focos_sigue_igual(self):
+        casos = {"apaga la luz de la pc": ("la pc", "off"), "apaga la luz del cuarto y de la pc": ("cuarto y de la pc", "off"),
+                 "apaga la luz de la pc en 15 minutos": ("la pc", "timer"), "prende la luz de la cama": ("la cama", "on"),
+                 "apaga la luz del cuarto ahora": ("cuarto ahora", "off")}
+        for frase, (luz, accion) in casos.items():
+            with self.subTest(frase=frase):
+                _herramienta, argumentos = focos.detectar(frase)
+                self.assertEqual((argumentos["light"], argumentos["action"]), (luz, accion))
+        self.assertEqual(len(focos.elegir("cuarto y de la pc", focos.cargar())), 2)
+
+    def test_luz_y_equipo_se_programan_juntos(self):
+        import jarvis_routines
+
+        casos = {"apaga la luz de pc y el quipo dentro de 15 minutos": "pc",
+                 "apagar la pc y apagar la luz pc dentro de 15 minutos": "pc",
+                 "apagar la pc y el foco de la pc dentro de 15 minutos": "pc",
+                 "apagar la pc y apagar la luz smart dentro de 15 minutos": "todas",
+                 "dentro de 1 hora apaga las luces y la pc": "todas",
+                 "apagá la luz del cuarto y la pc a las 23:30": "cuarto"}
+        with patch.object(jarvis_routines, "listar_rutinas", return_value=[]):
+            for frase, luz in casos.items():
+                with self.subTest(frase=frase):
+                    self.assertIsNone(focos.detectar(frase))
+                    rutina = jarvis_routines.parsear_solicitud_creacion(frase)
+                    self.assertTrue(rutina.once)
+                    self.assertEqual(json.loads(rutina.steps_json), [
+                        {"tool": "lights_control", "arguments": {"action": "off", "light": luz}},
+                        {"tool": "power_control", "arguments": {"action": "shutdown"}}])
+            solo = jarvis_routines.parsear_solicitud_creacion("apaga la pc en 15 minutos")
+            self.assertEqual(len(json.loads(solo.steps_json)), 1)
+            self.assertIsNone(jarvis_routines.parsear_solicitud_creacion("apaga la luz del baño y la pc en 10 minutos"))
+
+
 class JuegoTests(Base):
     """2026-12-18 (pedido del usuario): la vida de GTA VI en el foco del techo y los golpes en el de la PC."""
 

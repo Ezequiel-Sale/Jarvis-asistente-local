@@ -197,6 +197,9 @@ def detectar(texto: str) -> tuple[str, dict[str, object]] | None:
         return None  # «abre el archivo»: demasiado vago
     if tipo == "video" and re.search(r"\b(?:monitor|pantalla|youtube)\b", buscado):
         return None  # «abre el vídeo del monitor 2» no es un archivo
+    contenido = re.match(r"^(?:que\s+)?(?:habl(?:e|en|a|an)\s+(?:de|sobre)|dig(?:a|an)|menciones?|mencionen|tratan?\s+(?:de|sobre))\s+(?P<que>.+)$", buscado)
+    if contenido is not None and tipo in ("document", "any", "pdf", "word", "text"):
+        return "search_documents", {"query": contenido.group("que")}  # por lo que dicen adentro, no por el nombre
     argumentos: dict[str, object] = {"query": buscado, "kind": tipo}
     if cuando:
         argumentos["days"] = _CUANDO[cuando]

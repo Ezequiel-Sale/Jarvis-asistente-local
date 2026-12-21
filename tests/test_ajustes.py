@@ -1,5 +1,6 @@
 """Ajustes de Windows (jarvis_ajustes): todo simulado, sin tocar el registro ni las radios."""
 
+import banco_de_frases
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -133,9 +134,8 @@ class FrasesTests(unittest.TestCase):
             self.assertIsNone(a.detectar(texto), texto)
 
     def test_routed_for_text_and_voice(self):
-        fuente = (Path(__file__).resolve().parent.parent / "jarvis_app_ordenes.py").read_text("utf-8")
-        self.assertIn("jarvis_ajustes.detectar(text)", fuente)
-        self.assertIn("jarvis_ajustes.detectar(transcript)", fuente)
+        with banco_de_frases.aparatos_inventados():  # lo escrito y lo dicho pasan por el mismo enrutador
+            self.assertEqual(banco_de_frases.ruta_de("apagá el bluetooth").herramienta, "windows_setting")
 
 
 class RegistroTests(unittest.TestCase):

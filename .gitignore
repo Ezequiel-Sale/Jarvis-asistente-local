@@ -19,6 +19,8 @@ homelab.db
 *.db-journal
 *.db-wal
 *.db-shm
+respaldos/
+*-danada-*
 # Audios de las respuestas de Jarvis.
 responses/
 # Registros (pueden contener rutas y errores del equipo).

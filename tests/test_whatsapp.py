@@ -1,5 +1,6 @@
 """WhatsApp de escritorio (jarvis_whatsapp): todo simulado, sin abrir la app ni leer chats."""
 
+import banco_de_frases
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -57,8 +58,8 @@ class FrasesTests(unittest.TestCase):
 
     def test_routed_for_text_and_voice(self):
         fuente = (Path(__file__).resolve().parent.parent / "jarvis_app_ordenes.py").read_text("utf-8")
-        self.assertIn("jarvis_whatsapp.detectar(text)", fuente)
-        self.assertIn("jarvis_whatsapp.detectar(transcript)", fuente)
+        with banco_de_frases.aparatos_inventados():  # lo escrito y lo dicho pasan por el mismo enrutador
+            self.assertEqual(banco_de_frases.ruta_de("¿tengo mensajes de WhatsApp?").herramienta, "whatsapp_unread")
         self.assertIn('"whatsapp_send", "install_program"', fuente)  # lo directo de riesgo alto también pregunta
 
 

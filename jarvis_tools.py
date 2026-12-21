@@ -20,6 +20,7 @@ import jarvis_winget
 import jarvis_health
 import jarvis_headset
 import jarvis_media
+import jarvis_ordenes_comunes
 import jarvis_pestanas
 import jarvis_power
 import jarvis_reminders
@@ -30,9 +31,11 @@ from jarvis_tool_registry import ActionRecorder, ToolRegistry, ToolRisk
 
 
 class ToolEventHost(Protocol):
-    def _tool_set_system_volume(self, percentage: int) -> str: ...
+    def _tool_set_system_volume(self, percentage: int | None = None, change: int | None = None,
+                                mute: bool | None = None) -> str: ...
     def _tool_set_output_device(self, device: str) -> str: ...
     def _tool_set_jarvis_audio(self, enabled: bool) -> str: ...
+    def _tool_restart_jarvis(self) -> str: ...
     def _tool_audio_equalizer(self, **argumentos) -> str: ...
     def _tool_restart_noise_suppression(self) -> str: ...
     def _tool_lights_control(self, **argumentos) -> str: ...
@@ -149,6 +152,31 @@ def _registrar_ajustes(registry: ToolRegistry, verificadores: Mapping[str, Verif
         jarvis_ajustes.abrir_pagina,
         label="Abrir Configuración",
         timeout_seconds=10,
+    )
+
+
+def _registrar_pc(registry: ToolRegistry, host: ToolEventHost) -> None:
+    """Consultas cortas de la PC y reiniciar Jarvis (2026-12-20)."""
+    registry.register(
+        "pc_details",
+        "Datos de la PC: volume (a cuánto está el volumen y por dónde suena), displays (monitores: cuántos, resolución, "
+        "escala y cuál es el principal) o ip (la dirección en la red de casa).",
+        {"type": "object", "properties": {"what": {"type": "string", "enum": ["volume", "displays", "ip"]}},
+         "required": ["what"], "additionalProperties": False},
+        jarvis_ordenes_comunes.detalles, label="Datos de la PC", timeout_seconds=10,
+    )
+    registry.register(
+        "move_pointer",
+        "Lleva el puntero del mouse al centro de un monitor.",
+        {"type": "object", "properties": {"monitor": {"type": "integer", "minimum": 1, "maximum": 9}},
+         "required": ["monitor"], "additionalProperties": False},
+        jarvis_ordenes_comunes.mover_puntero, label="Mover el mouse", timeout_seconds=10,
+    )
+    registry.register(
+        "restart_jarvis",
+        "Cierra Jarvis y lo vuelve a abrir («reiniciá Jarvis»).",
+        {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        lambda: host._tool_restart_jarvis(), risk=ToolRisk.MEDIUM, label="Reiniciar Jarvis", timeout_seconds=10,
     )
 
 
@@ -667,13 +695,15 @@ def crear_registro_herramientas(
 
     registry.register(
         "set_system_volume",
-        "Establece el volumen del sistema Windows entre 0 y 100.",
+        "Volumen general de Windows: percentage lo deja en ese nivel (0 a 100), change lo sube o lo baja esa "
+        "cantidad (p. ej. 10 o -10) y mute lo silencia (true) o le devuelve el sonido (false). Usa uno solo.",
         {
             "type": "object",
             "properties": {
-                "percentage": {"type": "integer", "minimum": 0, "maximum": 100}
+                "percentage": {"type": "integer", "minimum": 0, "maximum": 100},
+                "change": {"type": "integer", "minimum": -100, "maximum": 100},
+                "mute": {"type": "boolean"},
             },
-            "required": ["percentage"],
             "additionalProperties": False,
         },
         host._tool_set_system_volume,
@@ -974,7 +1004,7 @@ def crear_registro_herramientas(
         "browser_tab",
         (
             "Pestañas de Brave: next (siguiente), previous (anterior), number (la pestaña number, desde 1), "
-            "last (la última), close (cierra la actual o, con title, la que tenga ese título), reopen (vuelve "
+            "last (la última), close (cierra la actual o, con number o title, esa), reopen (vuelve "
             "a abrir la última cerrada), go (va a la pestaña cuyo título contiene title: «la de YouTube»), "
             "list (dice qué pestañas hay) y move (saca la pestaña number, la de title o la actual a una "
             "ventana propia en el monitor `monitor`, o en la tele con screen_name «tv»). Para abrir una "
@@ -1248,7 +1278,7 @@ def crear_registro_herramientas(
         host._tool_fix_display_scaling,
         risk=ToolRisk.MEDIUM,
         label="Arreglar el escalado",
-        timeout_seconds=30,
+        timeout_seconds=60,  # hasta tres escalas de paso, comprobando la barra cada vez
         verifier=verificadores.get("fix_display_scaling"),
     )
     _registrar_consultas_sistema(registry)
@@ -1640,6 +1670,7 @@ def crear_registro_herramientas(
     _registrar_ajustes(registry, verificadores)
     _registrar_doctor(registry)
     _registrar_red(registry)
+    _registrar_pc(registry, host)
     import jarvis_sistema_avanzado
 
     jarvis_sistema_avanzado.registrar(registry, ToolRisk)  # capturas, servicios y procesos (2026-11-27)

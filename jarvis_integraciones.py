@@ -8,6 +8,8 @@ activar/desactivar integraciones o cambiar qué herramientas se permiten.
 import copy
 import json
 import logging
+
+import jarvis_respaldo
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -118,7 +120,7 @@ def cargar_integraciones(app_dir: Path | None = None) -> Integraciones:
     if not ruta.exists():
         datos = configuracion_por_defecto()
         try:
-            ruta.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+            jarvis_respaldo.escribir_seguro(ruta, json.dumps(datos, ensure_ascii=False, indent=2))
             logging.info("Se creó %s con la configuración por defecto.", ruta)
         except OSError:
             logging.exception("No se pudo crear %s; se usa la configuración por defecto.", ruta)

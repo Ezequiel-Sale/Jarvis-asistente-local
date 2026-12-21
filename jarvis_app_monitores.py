@@ -6,6 +6,7 @@ los atributos de la app (``self.root``, ``self.events``, ``self.tool_registry``�
 """
 
 import contextlib
+import jarvis_barra_tareas
 import jarvis_core as core
 import jarvis_displays
 import jarvis_monitor_view
@@ -63,11 +64,14 @@ class MonitoresMixin:
     def _ask_display_keep(self, descripcion: str) -> bool:
         """«¿Mantener esta configuración de pantallas?» (sin respuesta: no)."""
         reply: queue.Queue[bool] = queue.Queue(maxsize=1)
+        self._display_asking = True
         self.events.put(("display_keep", descripcion, reply))
         try:
             mantener = reply.get(timeout=self.DISPLAY_KEEP_SECONDS + 10)
         except queue.Empty:
             mantener = False
+        finally:
+            self._display_asking = False
         if mantener:
             watcher = getattr(self, "taskbar_watcher", None)
             if watcher is not None:
@@ -191,6 +195,7 @@ class MonitoresMixin:
         for ventana in windows:
             app, posicion = str(ventana.get("app", "")).strip(), str(ventana.get("position", ""))
             try:
+                jarvis_windows.esperar_ventana(app)
                 jarvis_windows.colocar_ventana(app, posicion, destino)
                 hechas.append(f"{app} {jarvis_windows.NOMBRES_POSICION.get(posicion, posicion)}")
             except Exception as error:
@@ -205,7 +210,11 @@ class MonitoresMixin:
         self, app: str, monitor: int | None = None, screen_name: str | None = None,
         position: str | None = None, from_monitor: int | None = None,
     ) -> str:
+        if not position and len(varias := jarvis_windows.varios_programas(app)) > 1:  # «mandá Discord y Spotify al monitor 2»
+            return " ".join(self._tool_move_window(uno, monitor, screen_name, None, from_monitor) for uno in varias)
         numero = monitor
+        if numero is None and screen_name == "otro":  # «pasá Discord al otro monitor»
+            numero = jarvis_windows.otro_monitor(app)
         if numero is None and screen_name:
             numero = self._monitor_por_nombre(screen_name)
         if position:
@@ -214,6 +223,7 @@ class MonitoresMixin:
             raise ValueError("Indica a qué monitor mover la ventana (número o «la TV»).")
         monitores = jarvis_vision.listar_monitores()
         destino = jarvis_vision.elegir_monitor(monitores, numero)
+        jarvis_windows.esperar_ventana(app)
         desde = jarvis_vision.elegir_monitor(monitores, from_monitor) if from_monitor is not None else None
         movidas, total, programas = jarvis_windows.mover_ventanas(app, destino, desde, from_monitor)
         if movidas == 0:
@@ -241,7 +251,14 @@ class MonitoresMixin:
 
     def _tool_fix_display_scaling(self, monitor: int | None = None) -> str:
         mapa = jarvis_displays.cargar_mapa(core.obtener_preferencia)
-        return jarvis_displays.arreglar_escalado(monitor, mapa)
+        rotos: list[int] = []
+        if monitor is None:
+            try:  # sin número: los que se ven mal; si no se ve ninguno, el de siempre
+                rotos = jarvis_barra_tareas.monitores_con_problemas()
+            except Exception:
+                logging.debug("No se pudieron revisar las barras de tareas.", exc_info=True)
+        return " ".join(jarvis_displays.arreglar_escalado(numero, mapa, sana=jarvis_barra_tareas.barra_sana)
+                        for numero in (rotos or [monitor]))
 
     def _show_display_keep_dialog(self, descripcion: str, reply: queue.Queue[bool]) -> None:
         """Como Windows: si no se confirma en 15 s, la configuración se revierte."""
@@ -365,18 +382,30 @@ class MonitoresMixin:
             return
         self._start_direct_tool_action(herramienta, dict(argumentos), f"Vista de monitores: {texto}")
 
-    def _on_taskbar_misplaced(self, numero: int | None, intento: int = 0) -> None:
-        """Una barra de tareas quedó fuera de su sitio: se arregla sola, sin preguntar."""
+    def _puede_arreglar_barra(self) -> bool:
+        """Lo consulta el vigilante desde su hilo (solo lee atributos): con un cambio de monitores a medio
+        confirmar, tocar la escala se pisaría con el «¿Mantener?»."""
+        return not self._closing and self.__dict__.get("_display_batch") is None \
+            and not self.__dict__.get("_display_asking", False)
+
+    def _arreglar_barra(self, numero: int | None, motivo: str) -> bool:
+        """Arregla sola una barra de tareas mal dibujada. Corre en el hilo del vigilante y no ocupa a Jarvis: antes
+        esperaba a que estuviera libre y, si no lo estaba, el arreglo se perdía (2026-12-20). Devuelve si quedó bien
+        (lo comprueba la propia herramienta)."""
+        try:
+            self.tool_registry.execute("fix_display_scaling", {"monitor": numero} if numero else {},
+                                       confirmed=True, origin="vigilante")
+            return True
+        except Exception as error:
+            logging.warning("El arreglo automático de la barra de tareas no alcanzó (%s): %s", motivo, error)
+            return False
+
+    def _on_taskbar_unfixable(self, numero: int | None, motivo: str) -> None:
         if self._closing:
             return
-        if self.busy or self.recorder is not None or self._pending_plan_reply is not None:
-            if intento < 20:  # hasta ~5 min: el vigilante no vuelve a avisar por un monitor ya visto
-                logging.info("Barra de tareas mal, pero Jarvis está ocupado; se reintentará en 15 s.")
-                self.root.after(15000, lambda: self._on_taskbar_misplaced(numero, intento + 1))
-            return
         donde = f"del monitor {numero}" if numero else "de un monitor"
-        self._start_direct_tool_action(
-            "fix_display_scaling",
-            {"monitor": numero} if numero else {},
-            f"Arreglo automático: la barra de tareas {donde} se veía fuera de su sitio.",
+        self._add_message(
+            "assistant",
+            f"La barra de tareas {donde} quedó mal dibujada ({motivo}) y reajustar el escalado no alcanzó. "
+            "Reiniciá el Explorador de Windows desde el Administrador de tareas; si se vuelve a romper, la arreglo sola.",
         )

@@ -113,11 +113,12 @@ DISPARADORES = (
     ("tv_app_opened", "Al abrir una app en la tele"),
     ("tv_app_closed", "Al salir de una app en la tele"),
     ("tv_input", "Al cambiar la tele a una entrada HDMI"),
+    ("tv_left_input", "Cuando la tele deja una entrada HDMI"),
     ("noise_suppression_stuck", "Al trabarse la supresión de ruido del micrófono"),
 )
 # Los que usan el campo de texto (frase, programa, cámara, app o entrada de la tele).
 DISPARADORES_CON_TEXTO = ("frase", "program_started", "program_stopped", "camera_detection", "tv_app_opened",
-                          "tv_app_closed", "tv_input")
+                          "tv_app_closed", "tv_input", "tv_left_input")
 GRUPOS_DISPARADORES = (
     ("POR VOZ O TEXTO", ("frase",)),
     ("A UNA HORA", ("time",)),
@@ -128,7 +129,7 @@ GRUPOS_DISPARADORES = (
     ("INTERNET", ("internet_lost", "internet_restored")),
     ("CÁMARAS", ("camera_detection",)),
     ("TELE", ("tv_on", "tv_off", "tv_screensaver")),
-    ("TELE · APPS Y HDMI", ("tv_app_opened", "tv_app_closed", "tv_input")),
+    ("TELE · APPS Y HDMI", ("tv_app_opened", "tv_app_closed", "tv_input", "tv_left_input")),
     ("MICRÓFONO", ("noise_suppression_stuck",)),
 )
 # Texto corto de cada opción dentro de su grupo (el grupo ya dice de qué se trata).
@@ -143,6 +144,7 @@ DISPARADORES_CORTOS = {
     "tv_on": "Al prenderla", "tv_off": "Al apagarla", "tv_screensaver": "Al activarse el protector",
     "tv_app_opened": "Al abrir una app", "tv_app_closed": "Al salir de una app",
     "tv_input": "Al cambiar a una entrada HDMI",
+    "tv_left_input": "Al dejar una entrada (apagada, app u otra)",
     "noise_suppression_stuck": "Al trabarse la supresión de ruido",
 }
 
@@ -192,6 +194,7 @@ _DB_A_FORM = {
     jarvis_routines.DISPARADOR_TELE_APP_ABIERTA: "tv_app_opened",
     jarvis_routines.DISPARADOR_TELE_APP_CERRADA: "tv_app_closed",
     jarvis_routines.DISPARADOR_TELE_ENTRADA: "tv_input",
+    jarvis_routines.DISPARADOR_TELE_SIN_ENTRADA: "tv_left_input",
     jarvis_routines.DISPARADOR_SUPRESION_TRABADA: "noise_suppression_stuck",
 }
 
@@ -685,6 +688,9 @@ class RoutineForm:
                                   "Vacío = cualquier app. También cuenta si apagás la tele con la app abierta."),
                 "tv_input": ("Entrada (opcional: HDMI 1, 2, 3 o 4):",
                              "Vacío = cualquier entrada. Saber cuál necesita ADB en la tele (⚙ Ajustes → Televisor)."),
+                "tv_left_input": ("Entrada que deja (opcional: HDMI 1, 2, 3 o 4):",
+                                  "Salta a los 10 s de apagar la tele, abrir una app, ir al inicio o pasar a otra entrada; y "
+                                  "al abrir Jarvis si la tele ya estaba en otra cosa."),
             }.get(self.disparador.get(), ("Programa (su nombre, p. ej. Spotify, Discord, chrome):",
                                           "Varios separados por comas. Vale el nombre del programa o de su .exe."))
             self.etiqueta_frase.configure(text=textos[0])

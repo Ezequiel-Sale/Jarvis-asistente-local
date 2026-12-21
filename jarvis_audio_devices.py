@@ -13,6 +13,18 @@ def obtener_volumen_sistema() -> int:
     return _operar_volumen_maestro(None)
 
 
+def silenciar_sistema(silencio: bool) -> None:
+    """Silencia (o no) la salida predeterminada, sin tocar el nivel del volumen."""
+    import comtypes
+    from pycaw.pycaw import AudioUtilities
+
+    comtypes.CoInitialize()
+    try:
+        AudioUtilities.GetSpeakers().EndpointVolume.SetMute(int(bool(silencio)), None)
+    finally:
+        comtypes.CoUninitialize()
+
+
 def _operar_volumen_maestro(porcentaje: int | None) -> int:
     """Establece el volumen si se indica ``porcentaje`` y devuelve el valor actual."""
     if os.name != "nt":

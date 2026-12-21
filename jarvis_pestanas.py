@@ -114,7 +114,7 @@ def pestana(action: str, number: int | None = None, title: str = "", monitor: in
     if action == "move":
         return mover_pestana(number, title, monitor, screen_name)
     ventana = _brave_al_frente()
-    if action in ATAJOS and not (action == "close" and title):
+    if action in ATAJOS and not (action == "close" and (title or number)):
         _enviar(ATAJOS[action])
         return {"next": "Pasé a la pestaña siguiente.", "previous": "Volví a la pestaña anterior.",
                 "last": "Fui a la última pestaña.", "close": "Cerré la pestaña.",
@@ -140,7 +140,7 @@ def pestana(action: str, number: int | None = None, title: str = "", monitor: in
             partes = [f"{i + 1}) {t}" + (" (la que estás viendo)" if i == activa else "")
                       for i, t in enumerate(titulos)]
             return f"Tenés {len(titulos)} pestañas en Brave: " + "; ".join(partes) + "."
-        if action == "number":
+        if action == "number" or (action == "close" and not title):
             if number is None or not 1 <= number <= len(pestanas):
                 raise RuntimeError(f"Brave tiene {len(pestanas)} pestañas: no hay una número {number}.")
             indice = number - 1
@@ -276,11 +276,14 @@ _NUMEROS = {"una": 1, "uno": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "s
 # «vea / vean»: así transcribe la voz «ve a» (2026-11-24, iba a la IA).
 _IR = (r"(?:(?:anda|ve|vea|vean|vamos|ir|pasa|pasate|cambia|cambiate|salta|volve|vuelve|abre|abri|mostrame|muestrame|"
        r"trae|traeme|llevame|lleva|selecciona|elegi|elige|entra|entrar|anda\s+a|vete)\s+)?(?:a\s+|en\s+)?")
-_SIGUIENTE = re.compile(rf"^{_IR}(?:la\s+)?(?:siguiente|proxima|otra)\s+{_P}$|^{_IR}(?:la\s+)?{_P}\s+(?:siguiente|de\s+la\s+derecha)$")
+_SIGUIENTE = re.compile(rf"^(?:cambia|pasa)\s+de\s+{_P}$|^{_IR}(?:la\s+)?(?:siguiente|proxima|otra)\s+{_P}$|^{_IR}(?:la\s+)?{_P}\s+(?:siguiente|de\s+la\s+derecha)$")
 _ANTERIOR = re.compile(rf"^{_IR}(?:la\s+)?{_P}\s+(?:anterior|de\s+la\s+izquierda)$|^{_IR}(?:la\s+)?anterior\s+{_P}$")
 _ORDINAL = re.compile(rf"^{_IR}(?:la\s+)?(?P<ord>" + "|".join(_ORDINALES) + rf"|ultima)\s+{_P}$")
 _NUMERO = re.compile(rf"^{_IR}(?:la\s+)?{_P}\s+(?:numero\s+|nro\s+|n\s+)?(?P<n>\d{{1,2}}|" + "|".join(_NUMEROS) + r")$")
-_CERRAR = re.compile(rf"^(?:cierra|cerra)\s+(?:la|esta|esa)\s+{_P}(?:\s+(?:de|del)\s+(?P<titulo>.+))?$")
+_CERRAR = re.compile(rf"^(?:cierra|cerra)\s+(?:la|esta|esa)\s+{_P}(?:\s+(?:de|del)\s+(?P<titulo>.+)|\s+actual)?$")
+# «Cierra la pestaña número 11» (2026-11-27, seis veces a la IA).
+_CERRAR_NUMERO = re.compile(rf"^(?:cierra|cerra)\s+(?:la\s+)?(?:{_P}\s+(?:numero\s+|nro\s+|n\s+)?(?P<n>\d{{1,2}}|" + "|".join(_NUMEROS)
+                            + r")|(?P<ord>" + "|".join(_ORDINALES) + rf")\s+{_P})$")
 _REABRIR = re.compile(rf"^(?:(?:reabre|reabri|recupera|recuperame|volve\s+a\s+abrir|vuelve\s+a\s+abrir|abre\s+de\s+nuevo)"
                       rf"\s+la\s+(?:ultima\s+)?{_P}(?:\s+que\s+cerre)?|deshace\s+(?:el\s+)?cerrar\s+{_P})$")
 _POR_NOMBRE = re.compile(rf"^{_IR}(?:la\s+)?{_P}\s+(?:de|del)\s+(?P<titulo>.+)$")
@@ -330,6 +333,10 @@ def detectar(texto: str) -> tuple[str, dict] | None:
     if (m := _NUMERO.fullmatch(consulta)) is not None:
         valor = m.group("n")
         return "browser_tab", {"action": "number", "number": int(valor) if valor.isdigit() else _NUMEROS[valor]}
+    if (m := _CERRAR_NUMERO.fullmatch(consulta)) is not None:
+        valor = m.group("n")
+        numero = _ORDINALES[m.group("ord")] if m.group("ord") else int(valor) if valor.isdigit() else _NUMEROS[valor]
+        return "browser_tab", {"action": "close", "number": numero}
     if (m := _CERRAR.fullmatch(consulta)) is not None:
         titulo = (m.group("titulo") or "").strip()
         return "browser_tab", ({"action": "close", "title": titulo} if titulo else {"action": "close"})

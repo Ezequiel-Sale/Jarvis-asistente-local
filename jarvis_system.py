@@ -630,6 +630,9 @@ def abrir_programa(target: str) -> str:
     if not ruta.exists():
         raise FileNotFoundError(f"No encuentro «{ruta}».")
     os.startfile(str(ruta))  # type: ignore[attr-defined]  # solo Windows
+    import jarvis_windows
+
+    jarvis_windows.anotar_apertura("explorador" if ruta.is_dir() or ruta.name.casefold() == "explorer.exe" else ruta.stem)
     return f"Abrí «{ruta.stem or ruta.name}»."
 
 
@@ -753,9 +756,12 @@ def abrir_app(name: str) -> str:
     if encontrada is None:  # quizá se instaló después de la lista guardada
         encontrada = buscar_app(name, apps_instaladas(refrescar=True))
     if encontrada is None:
-        raise FileNotFoundError(f"No encontré la aplicación «{name}» en el menú Inicio.")
+        raise FileNotFoundError(f"No encontré ningún juego, programa, carpeta ni sitio que se llame «{name}».")
     nombre, app_id = encontrada
     os.startfile("shell:AppsFolder\\" + app_id)
+    import jarvis_windows
+
+    jarvis_windows.anotar_apertura(name)
     return f"Abrí {nombre}."
 
 

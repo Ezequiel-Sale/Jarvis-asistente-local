@@ -167,13 +167,55 @@ class AppRoutingTests(unittest.TestCase):
     @patch("audio_capture.limpiar_audio")
     @patch("threading.Thread")
     def test_utterance_is_dropped_when_not_listening(self, thread: Mock, limpiar: Mock) -> None:
-        for estado in ({"busy": True}, {"_continuous_transcribing": True}, {"_continuous_enabled": False},
+        for estado in ({"_continuous_enabled": False},
                        {"_pending_plan_reply": object()}, {"recorder": object()}):
             with self.subTest(estado=estado):
                 limpiar.reset_mock()
                 JarvisApp._on_continuous_utterance(_host(**estado), "frase.wav")
                 limpiar.assert_called_once_with("frase.wav")
         thread.assert_not_called()
+
+    def test_two_orders_in_a_row_are_not_lost(self) -> None:
+        """2026-12-20: lo dicho mientras transcribía la frase anterior se tiraba sin avisar."""
+        import time as _time
+
+        host = _host(_continuous_transcribing=True, _continuous_since=_time.monotonic(), _continuous_waiting=[],
+                     MAXIMO_EN_ESPERA=JarvisApp.MAXIMO_EN_ESPERA, ESPERA_MAXIMA_S=JarvisApp.ESPERA_MAXIMA_S,
+                     TRANSCRIPCION_TRABADA_S=JarvisApp.TRANSCRIPCION_TRABADA_S)
+        with patch("threading.Thread") as thread, patch("audio_capture.limpiar_audio") as limpiar:
+            for n in range(4):
+                JarvisApp._on_continuous_utterance(host, f"{n}.wav")
+            thread.assert_not_called()
+            limpiar.assert_called_once_with("0.wav")  # de a tres: la más vieja se descarta
+            JarvisApp._on_continuous_result(host, None)
+            host.root.after.assert_called_once()
+            JarvisApp._atender_espera(host)
+            host._on_continuous_utterance.assert_called_once_with("1.wav", False)
+
+    def test_a_stuck_transcription_does_not_kill_listening(self) -> None:
+        host = _host(_continuous_transcribing=True, _continuous_since=-1000.0, TRANSCRIPCION_TRABADA_S=90.0)
+        with patch("threading.Thread") as thread:
+            JarvisApp._on_continuous_utterance(host, "frase.wav")
+        thread.assert_called_once()
+
+    def test_busy_cancel_by_voice(self) -> None:
+        host = _host(busy=True, events=queue.Queue(), _continuous_ocupado=True)
+        with patch("audio_capture.limpiar_audio"), patch("jarvis_core.procesar_stt", return_value="Cancelá."):
+            JarvisApp._continuous_worker(host, "frase.wav", False)
+        evento = host.events.get_nowait()
+        self.assertEqual(evento, ("continuous_result", ("cancelar", "")))
+        JarvisApp._on_continuous_result(host, evento[1])
+        host._cancel_current_operation.assert_called_once()
+
+    def test_busy_order_is_done_afterwards(self) -> None:
+        host = _host(busy=True, _pending_orders=[])
+        host._is_known_order.return_value = True
+        JarvisApp._run_continuous_command(host, "apagá la luz")
+        self.assertEqual(host._pending_orders, ["apagá la luz"])
+        host._start_busy.assert_not_called()
+        host._is_known_order.return_value = False
+        JarvisApp._run_continuous_command(host, "qué calor que hace")
+        self.assertEqual(host._pending_orders, ["apagá la luz"])
 
     @patch("audio_capture.limpiar_audio")
     @patch("jarvis_core.procesar_stt", return_value="Gracias por ver el video.")

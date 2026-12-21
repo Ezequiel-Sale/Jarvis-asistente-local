@@ -133,7 +133,9 @@ def cerrar_programas(texto: str) -> str:
     cerrados = cerrar(list(procesos))
     if not cerrados:
         return f"No estaba abierto: {', '.join(nombres)}."
-    return f"Cerré {', '.join(procesos.get(c.nombre, c.nombre) for c in cerrados)}."
+    hechos = [procesos.get(c.nombre, c.nombre) for c in cerrados]
+    faltan = [n for n in nombres if n not in hechos]  # «cerrá Discord y Spotify» con uno solo abierto
+    return f"Cerré {', '.join(hechos)}." + (f" No estaba abierto: {', '.join(faltan)}." if faltan else "")
 
 
 # Cómo se dice el programa → su proceso (sirve aunque no tenga ventana, p. ej. en segundo plano).

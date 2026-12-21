@@ -1,5 +1,6 @@
 """Doctor de la PC (jarvis_doctor): eventos simulados, sin leer los registros de Windows."""
 
+import banco_de_frases
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -86,9 +87,8 @@ class FrasesTests(unittest.TestCase):
         self.assertIsNone(d.detectar("¿Por qué se apagó la tele?"))
 
     def test_routed_and_offered_by_topic(self):
-        fuente = (Path(__file__).resolve().parent.parent / "jarvis_app_ordenes.py").read_text("utf-8")
-        self.assertIn("jarvis_doctor.detectar(text)", fuente)
-        self.assertIn("jarvis_doctor.detectar(transcript)", fuente)
+        with banco_de_frases.aparatos_inventados():  # lo escrito y lo dicho pasan por el mismo enrutador
+            self.assertEqual(banco_de_frases.ruta_de("¿están sanos los discos?").herramienta, "pc_doctor")
         tools = crear_registro_herramientas(Mock()).ollama_tools()
         nombres = lambda t: {x["function"]["name"] for x in t}  # noqa: E731
         self.assertIn("pc_doctor", nombres(jarvis_temas.elegir(tools, "la compu se tildó dos veces")))

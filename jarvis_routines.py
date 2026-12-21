@@ -39,13 +39,17 @@ DISPARADOR_TELE_APP_ABIERTA = "tele_app_abierta"
 DISPARADOR_TELE_APP_CERRADA = "tele_app_cerrada"
 DISPARADOR_TELE_ENTRADA = "tele_entrada"
 DISPARADOR_TELE_PROTECTOR = "tele_protector"
+# 2026-12-20 (pedido del usuario): la tele solo cuenta como monitor en HDMI 2. Salta cuando deja esa entrada por lo que
+# sea (apagarla, una app, el inicio, otra HDMI) y al abrir Jarvis si ya estaba en otra cosa.
+DISPARADOR_TELE_SIN_ENTRADA = "tele_sin_entrada"
 # 2026-12-14: la supresión de ruido de AMD se trabó (el micrófono entrega silencio total; jarvis_supresion).
 DISPARADOR_SUPRESION_TRABADA = "supresion_trabada"
 DISPARADORES_TELE_APP = frozenset({DISPARADOR_TELE_APP_ABIERTA, DISPARADOR_TELE_APP_CERRADA})
 DISPARADORES_TELE = frozenset({DISPARADOR_TELE_ENCENDIDA, DISPARADOR_TELE_APAGADA, DISPARADOR_TELE_ENTRADA,
-                               DISPARADOR_TELE_PROTECTOR}) | DISPARADORES_TELE_APP
+                               DISPARADOR_TELE_PROTECTOR, DISPARADOR_TELE_SIN_ENTRADA}) | DISPARADORES_TELE_APP
+DISPARADORES_TELE_HDMI = frozenset({DISPARADOR_TELE_ENTRADA, DISPARADOR_TELE_SIN_ENTRADA})
 # Los que guardan en «frases» un filtro opcional (una sola entrada).
-DISPARADORES_CON_FILTRO = frozenset({DISPARADOR_CAMARA, DISPARADOR_TELE_ENTRADA}) | DISPARADORES_TELE_APP
+DISPARADORES_CON_FILTRO = frozenset({DISPARADOR_CAMARA}) | DISPARADORES_TELE_HDMI | DISPARADORES_TELE_APP
 DISPARADORES_PROGRAMA = frozenset({DISPARADOR_PROGRAMA_ABIERTO, DISPARADOR_PROGRAMA_CERRADO})
 DISPARADORES_EVENTO = frozenset(
     {DISPARADOR_AURICULARES_CONECTADOS, DISPARADOR_AURICULARES_DESCONECTADOS,
@@ -73,6 +77,7 @@ _TRIGGER_FROM_TOOL = {
     "tv_app_opened": DISPARADOR_TELE_APP_ABIERTA,
     "tv_app_closed": DISPARADOR_TELE_APP_CERRADA,
     "tv_input": DISPARADOR_TELE_ENTRADA,
+    "tv_left_input": DISPARADOR_TELE_SIN_ENTRADA,
     "tv_screensaver": DISPARADOR_TELE_PROTECTOR,
     "noise_suppression_stuck": DISPARADOR_SUPRESION_TRABADA,
     "phrase": DISPARADOR_FRASE,  # 2026-11-28: la IA también arma rutinas que se activan al decir una frase
@@ -93,6 +98,7 @@ _TRIGGER_LABELS = {
     DISPARADOR_TELE_APP_ABIERTA: "al abrir una app en la tele",
     DISPARADOR_TELE_APP_CERRADA: "al salir de una app en la tele",
     DISPARADOR_TELE_ENTRADA: "al cambiar la tele a una entrada HDMI",
+    DISPARADOR_TELE_SIN_ENTRADA: "cuando la tele no está en una entrada HDMI",
     DISPARADOR_TELE_PROTECTOR: "al activarse el protector de pantalla de la tele",
     DISPARADOR_SUPRESION_TRABADA: "al trabarse la supresión de ruido",
 }
@@ -187,14 +193,13 @@ _ROUTINE_ACTION_PATTERN = re.compile(
     r"(?:la\s+)?rutina\s+(?P<name>.+?)\s*[?.!]*$",
     re.IGNORECASE,
 )
+_VERBO_CREAR = r"(?:program(?:a|á|ar|e|o)|agend(?:a|á|ar|e|o)|cre(?:a|á|ar|e|o)(?:me)?|arm(?:a|á|ar|e|o)(?:me)?|hac(?:é|e|er)(?:me)?|haz(?:me)?)"
 _CREATE_ROUTINE_INTENT = re.compile(
-    r"\b(?:programa|programar|agenda|agendar|crea|crear)\s+"
-    r"(?:una\s+)?rutina\b",
+    r"\b" + _VERBO_CREAR + r"\s+(?:una\s+)?(?:nueva\s+)?rutina\b",
     re.IGNORECASE,
 )
 _CREATE_ROUTINE_HEADER = re.compile(
-    r"\b(?:programa|programar|agenda|agendar|crea|crear)\s+"
-    r"(?:una\s+)?rutina\s+(?:llamada|denominada|de nombre)\s+"
+    r"\b" + _VERBO_CREAR + r"\s+(?:una\s+)?(?:nueva\s+)?rutina\s+(?:llamada|denominada|de nombre)\s+"
     r"(?P<name>.+?)\s+a\s+las?\s+"
     r"(?P<hour>\d{1,2})"
     # Minutos opcionales: «23:00», «23.30», «23 y 15», «7 y media», «7 y cuarto».
@@ -516,6 +521,8 @@ def describir_disparador(
         return f"al {'abrir' if trigger == DISPARADOR_TELE_APP_ABIERTA else 'salir de'} {phrases[0]} en la tele"
     if trigger == DISPARADOR_TELE_ENTRADA and phrases:
         return f"al cambiar la tele a {texto_entrada(phrases[0])}"
+    if trigger == DISPARADOR_TELE_SIN_ENTRADA and phrases:
+        return f"cuando la tele deja {texto_entrada(phrases[0])} (apagada, una app u otra entrada)"
     if trigger in _TRIGGER_LABELS:
         return _TRIGGER_LABELS[trigger]
     return f"a las {time}, {_routine_days_label(days)}"
@@ -539,6 +546,7 @@ def _event_routine_name(trigger: str, programa: str = "") -> str:
         DISPARADOR_TELE_APP_ABIERTA: f"Al abrir {programa or 'una app'} en la tele",
         DISPARADOR_TELE_APP_CERRADA: f"Al salir de {programa or 'una app'} en la tele",
         DISPARADOR_TELE_ENTRADA: f"Tele en {texto_entrada(programa) if programa else 'HDMI'}",
+        DISPARADOR_TELE_SIN_ENTRADA: f"Tele fuera de {texto_entrada(programa) if programa else 'HDMI'}",
         DISPARADOR_TELE_PROTECTOR: "Protector de la tele",
         DISPARADOR_SUPRESION_TRABADA: "Supresión de ruido trabada",
     }.get(trigger, "Rutina")
@@ -664,7 +672,7 @@ _POWER_SHORTCUT = re.compile(
     r"^\s*(?:(?:oye\s+)?jarvis[,:\s]+)?(?:por\s+favor\s+)?"
     r"(?P<verbo>apaga|apagar|ap[aá]game|suspende|suspender|reinicia|reiniciar)\s+"
     rf"(?:(?P<tele_antes>{_TELE_EN_ATAJO})\s+y\s+)?"
-    r"(?:el\s+|la\s+|mi\s+)?(?:equipo|pc|ordenador|computadora)"
+    r"(?:el\s+|la\s+|mi\s+)?(?:equipo|quipo|pc|ordenador|computadora|compu)"
     rf"(?:\s+y\s+(?P<tele_despues>{_TELE_EN_ATAJO}))?\s+(?P<resto>.+?)\s*[.!?]*$",
     re.IGNORECASE,
 )
@@ -675,6 +683,39 @@ _PLAZO_AL_PRINCIPIO = re.compile(
     r"(?P<orden>(?:apaga|apagar|ap[aá]game|suspende|suspender|reinicia|reiniciar)\s.+?)\s*[.!?]*$",
     re.IGNORECASE,
 )
+
+
+# 2026-12-18: «apaga la luz de pc y el equipo dentro de 15 minutos», en cualquier orden y repitiendo o no el verbo. La
+# luz es un paso ``lights_control off`` antes del apagado; sin decir cuál, todas.
+_VERBO_APAGAR = r"(?:apaga|apagar|ap[aá]game|apag[aá])"
+_EQUIPO_EN_ATAJO = r"(?:el\s+|la\s+|mi\s+)?(?:equipo|quipo|pc|ordenador|computadora|compu)"
+_PLAZO_EN_ATAJO = r"(?=\s+(?:en|dentro|a\s+las?|todos|cada|ma[ñn]ana|hoy|esta)\b)"
+_LUZ_EN_ATAJO = (r"(?:tod[ao]s\s+)?(?:las?\s+|los?\s+|el\s+)?(?:luz|luces|focos?|l[aá]mparas?)"
+                 r"(?:\s+(?:smart|inteligentes?))?(?:\s+(?:de\s+la\s+|del\s+|de\s+)?(?P<luz>(?!y\b|en\b|dentro\b|a\b)\w+(?:\s+(?!y\b|en\b|dentro\b|a\b)\w+)?))?")
+_INICIO_ATAJO = r"^\s*(?:(?:oye\s+)?jarvis[,:\s]+)?(?:por\s+favor\s+)?"
+_LUZ_Y_EQUIPO = tuple(re.compile(_INICIO_ATAJO + _VERBO_APAGAR + r"\s+" + cuerpo + r"\s+(?P<resto>.+?)\s*[.!?]*$", re.IGNORECASE)
+                      for cuerpo in (
+    rf"{_LUZ_EN_ATAJO}\s*(?:,|\s+y)\s+(?:{_VERBO_APAGAR}\s+)?{_EQUIPO_EN_ATAJO}{_PLAZO_EN_ATAJO}",
+    rf"{_EQUIPO_EN_ATAJO}\s*(?:,|\s+y)\s+(?:{_VERBO_APAGAR}\s+)?{_LUZ_EN_ATAJO}{_PLAZO_EN_ATAJO}"))
+
+
+def _luz_y_equipo(text: str) -> tuple[str, str] | None:
+    """(la orden solo con el equipo, qué luz) si la frase apaga una luz y el equipo a una hora o en un rato."""
+    plazo = _PLAZO_AL_PRINCIPIO.match(text)
+    for frase in (text, f"{plazo.group('orden')} {plazo.group('plazo')}" if plazo is not None else ""):
+        for patron in _LUZ_Y_EQUIPO:
+            m = patron.match(frase)
+            if m is None:
+                continue
+            import jarvis_focos
+
+            luz = (m.group("luz") or "todas").strip()
+            try:
+                jarvis_focos.elegir(luz, jarvis_focos.cargar())
+            except (RuntimeError, ValueError):
+                return None  # no hay focos, o ninguno se llama así
+            return f"apaga el equipo {m.group('resto')}", luz
+    return None
 
 
 def _coincidir_atajo_energia(text: str) -> re.Match[str] | None:
@@ -748,7 +789,7 @@ def _nombre_libre(base: str) -> str:
 
 
 def _parsear_atajo_energia(
-    match: re.Match[str], ahora: datetime | None = None
+    match: re.Match[str], ahora: datetime | None = None, luz: str | None = None
 ) -> RoutineCreationRequest | None:
     """«apaga el equipo a las 2» (una vez), «… todos los días a las 23:30» o
     «suspende el equipo dentro de 10 minutos» (una vez, a la hora en que se cumplen)."""
@@ -760,7 +801,10 @@ def _parsear_atajo_energia(
     if tele and accion != "shutdown":
         return None  # «reinicia la tele y la pc …»: que lo interprete el modelo
     pasos_lista: list[dict[str, object]] = [{"tool": "tv_control", "arguments": {"action": "power_off"}}] if tele else []
+    if luz:
+        pasos_lista.append({"tool": "lights_control", "arguments": {"action": "off", "light": luz}})
     pasos_lista.append({"tool": "power_control", "arguments": {"action": accion}})
+    tambien = " de tele y PC" if tele else " de luz y PC" if luz else ""
     pasos = json.dumps(pasos_lista, separators=(",", ":"))
     dias, resto = _dias_recurrentes(match.group("resto"))
     normalizado, _ = jarvis_reminders._normalizar_con_mapa(resto)
@@ -781,7 +825,7 @@ def _parsear_atajo_energia(
                      ahora.replace(microsecond=0) + timedelta(seconds=2))
         objetivo = inicio + timedelta(seconds=jarvis_power.CUENTA_ATRAS_RUTINA)
         return RoutineCreationRequest(
-            name=_nombre_libre(f"{_POWER_NAMES[accion]}{' de tele y PC' if tele else ''} {objetivo:%H:%M:%S}"),
+            name=_nombre_libre(f"{_POWER_NAMES[accion]}{tambien} {objetivo:%H:%M:%S}"),
             time=f"{inicio:%H:%M:%S}",
             days=str(inicio.isoweekday()),
             steps_json=pasos,
@@ -793,11 +837,12 @@ def _parsear_atajo_energia(
     sobrante = (normalizado[: cuando.start()] + normalizado[cuando.end():]).strip()
     if sobrante:
         return None  # hay más cosas en la frase: que lo interprete el modelo
-    momento = jarvis_reminders.momento_de(cuando, ahora)
-    hora = f"{momento.hour:02d}:{momento.minute:02d}"
     una_vez = dias is None
+    # «todos los días a las 8» son las 8, aunque ahora falte menos para las 20.
+    momento = jarvis_reminders.momento_de(cuando, ahora if una_vez else ahora.replace(hour=0, minute=0, second=0, microsecond=0))
+    hora = f"{momento.hour:02d}:{momento.minute:02d}"
     return RoutineCreationRequest(
-        name=_nombre_libre(f"{_POWER_NAMES[accion]}{' de tele y PC' if tele else ''} {hora}"),
+        name=_nombre_libre(f"{_POWER_NAMES[accion]}{tambien} {hora}"),
         time=hora,
         days=str(momento.isoweekday()) if una_vez else dias,
         steps_json=pasos,
@@ -833,6 +878,19 @@ def detectar_disparador(text: str) -> tuple[str, str, str, bool] | None:
         automatica = _AUTOMATIC_WORDS.search(resto) is not None
         return elegir(m), programa, _AUTOMATIC_WORDS.sub(" ", resto).strip(" ,.;:"), automatica
     return None
+
+
+_INICIO_DE_RUTINA = re.compile(
+    r"^\W*(?:(?:hey\s+|oye\s+)?jarvis\W+)?(?:cuando|cada\s+vez\s+que|siempre\s+que|cada\s+(?:d[ií]a|noche|ma[ñn]ana|hora)"
+    r"|todos\s+los|todas\s+las|de\s+lunes\s+a)\b", re.IGNORECASE)
+
+
+def es_creacion(text: str) -> bool:
+    """¿La frase arma una rutina o un apagado para más tarde? Entonces va entera: sus pasos no son órdenes para
+    ahora («apagar la pc y apagar la luz dentro de 15 minutos» no es «apagar la pc» ya)."""
+    return bool(_CREATE_ROUTINE_INTENT.search(text) or _INICIO_DE_RUTINA.search(text)
+                or detectar_disparador(text) is not None or _luz_y_equipo(text) is not None
+                or _coincidir_atajo_energia(text) is not None)
 
 
 def solicitud_de_evento(trigger: str, programa: str, pasos: list[dict[str, object]],
@@ -874,10 +932,11 @@ def parsear_solicitud_creacion(
             else DISPARADOR_JUEGO_ABIERTO,
         )
 
-    power_match = _coincidir_atajo_energia(text)
+    con_luz = _luz_y_equipo(text)
+    power_match = _coincidir_atajo_energia(con_luz[0] if con_luz is not None else text)
     if power_match is not None:
         try:
-            atajo = _parsear_atajo_energia(power_match)
+            atajo = _parsear_atajo_energia(power_match, luz=con_luz[1] if con_luz is not None else None)
         except ValueError as error:
             raise ValueError(f"No pude interpretar la hora: {error}") from error
         if atajo is not None:
@@ -1075,7 +1134,7 @@ def _validate_phrases(phrases: Iterable[str], trigger: str) -> str:
     vistas: set[str] = set()
     for frase in phrases or ():
         frase = " ".join(str(frase).split())
-        if trigger == DISPARADOR_TELE_ENTRADA and numero_entrada(frase) is not None:
+        if trigger in DISPARADORES_TELE_HDMI and numero_entrada(frase) is not None:
             frase = texto_entrada(frase)  # «2» → «HDMI 2» (y así pasa el mínimo de 3 letras)
         clave = normalizar_frase(frase)
         if not clave:
@@ -1091,7 +1150,7 @@ def _validate_phrases(phrases: Iterable[str], trigger: str) -> str:
         if not frases:
             raise ValueError("Indica qué programa (por ejemplo, Spotify).")
         frases = frases[:1]
-    elif trigger == DISPARADOR_TELE_ENTRADA:
+    elif trigger in DISPARADORES_TELE_HDMI:
         if frases and numero_entrada(frases[0]) is None:
             raise ValueError("La entrada de la tele debe ser HDMI 1, 2, 3 o 4.")
         frases = frases[:1]
@@ -1271,10 +1330,22 @@ def rutinas_para_evento(trigger: str, valor: str = "") -> list[Routine]:
             if trigger == DISPARADOR_TELE_ENTRADA and frases and not any(
                     numero_entrada(valor) is not None and numero_entrada(valor) == numero_entrada(f) for f in frases):
                 continue
+            if trigger == DISPARADOR_TELE_SIN_ENTRADA and not dejo_la_entrada(valor, frases[0] if frases else ""):
+                continue
             routine = _routine_from_row(connection, row[:7])
             if routine is not None:
                 routines.append(routine)
     return routines
+
+
+def dejo_la_entrada(cambio: str, filtro: str) -> bool:
+    """``cambio``: «ahora|antes» («|hdmi2»: apagada, en una app o en el inicio, y antes en HDMI 2; antes «?»: no se
+    sabía). ``filtro``: la entrada que importa («HDMI 2»; vacío, cualquiera)."""
+    ahora, _, antes = cambio.partition("|")
+    if not filtro:
+        return not ahora and bool(antes)
+    entrada = numero_entrada(filtro)
+    return numero_entrada(ahora) != entrada and (antes == "?" or numero_entrada(antes) == entrada)
 
 
 def hay_rutinas_activas(trigger: str) -> bool:
@@ -1485,20 +1556,30 @@ def detectar_lista_rutinas(texto: str) -> tuple[str, dict] | None:
     return ("list_routines", {}) if _PIDE_LISTA_RUTINAS.fullmatch(consulta) else None
 
 
+_EJECUTAR_RUTINA = re.compile(
+    r"^(?:jarvis[,:\s]+)?(?:ejecuta|corre|lanza|inicia|haz)\s+(?:la\s+)?rutina\s+(?P<name>.+?)\s*[?.!]*$", re.IGNORECASE)
+
+
+def rutina_a_ejecutar(texto: str) -> Routine | None:
+    """«Ejecutá la rutina Inicio» → esa rutina, lista para hacerla ahora (2026-12-20: iba a la IA)."""
+    m = _EJECUTAR_RUTINA.fullmatch(texto.strip())
+    if m is None:
+        return None
+    identifier = _find_routine_id(m.group("name"))
+    info = next((r for r in listar_automatizaciones() if r.identifier == identifier), None) if identifier else None
+    if info is None:
+        return None
+    return Routine(info.identifier, info.name, "", (), tuple(info.steps), DISPARADOR_FRASE)
+
+
 def _find_routine_id(name_or_id: str) -> int | None:
     candidate = name_or_id.strip().strip("\"'“”‘’")
     if candidate.isdecimal():
         identifier = int(candidate)
         return identifier if identifier > 0 else None
-    normalized = candidate.casefold()
-    return next(
-        (
-            identifier
-            for identifier, name, _, _, _ in listar_rutinas()
-            if name.casefold() == normalized
-        ),
-        None,
-    )
+    normalized = normalizar_frase(candidate)  # sin tildes ni signos: la voz no los trae como los escribiste
+    nombres = [(identifier, normalizar_frase(name)) for identifier, name, _, _, _ in listar_rutinas()]
+    return next((identifier for identifier, name in nombres if name == normalized), None)
 
 
 def _routine_days_label(days: tuple[int, ...]) -> str:
@@ -1547,6 +1628,8 @@ def cambiar_estado_rutina(identifier: int, activa: bool) -> bool:
             "UPDATE rutinas SET activa = ? WHERE id = ? AND activa <> ?",
             (int(activa), identifier, int(activa)),
         )
+    if cursor.rowcount == 1:
+        logging.info("Rutina %s %s.", identifier, "activada" if activa else "pausada")
     return cursor.rowcount == 1
 
 
@@ -1660,6 +1743,8 @@ def registrar_herramienta(
             "seguridad; en program, opcional, cuál: «frente», «salón»), tv_on / tv_off (al prender o apagar la tele), "
             "tv_app_opened / tv_app_closed (al abrir o salir de una app en la tele; en program, opcional, cuál: "
             "«YouTube»), tv_input (al cambiar la tele a una entrada HDMI; en program, opcional, «HDMI 2»), "
+            "tv_left_input (cuando la tele deja esa entrada por lo que sea: se apaga, abre una app u otra HDMI; en "
+            "program, «HDMI 2»), "
             "tv_screensaver (al activarse el protector de pantalla de la tele), noise_suppression_stuck (al trabarse "
             "la supresión de ruido de AMD del micrófono), o phrase (al decir una de las frases de phrases, separadas "
             "por comas: «música favorita»; si el usuario no da una hora, usá phrase con el nombre de la rutina). "

@@ -81,6 +81,8 @@ def lo_resuelve_sin_ia(texto: str) -> bool:
 
     host = Mock()
     host._direct_tool_for = lambda t: JarvisApp._direct_tool_for(host, t)
+    host._find_phrase_routine = host._file_choice = lambda _t: None
+    host.plugins = None
     with patch("jarvis_routines.buscar_rutina_por_frase", return_value=None):
         try:
             return bool(JarvisApp._is_known_order(host, texto))

@@ -382,6 +382,42 @@ _CANCELAR = re.compile(
 )
 
 
+# «Recordame mañana comprar pan», «recordame el lunes llamar al dentista»: sin hora, a las 9 (2026-12-20).
+HORA_SIN_DECIR = 9
+_DIAS = {"lunes": 0, "martes": 1, "miercoles": 2, "jueves": 3, "viernes": 4, "sabado": 5, "domingo": 6}
+_DIA_DICHO = r"(?P<dia>manana|pasado\s+manana|(?:el\s+|este\s+)?(?:" + "|".join(_DIAS) + r"))"
+_RECURRENTE = re.compile(r"\b(?:todos\s+los|todas\s+las|cada|de\s+lunes\s+a)\b")
+_RECORDATORIO_DIA = re.compile(
+    rf"^{_VERBO_RECORDAR}\s+{_DIA_DICHO}(?:\s+(?P<hora>{CUANDO_ABS.replace('?P<', '?P<z')}))?\s+(?:que\s+|de\s+|para\s+)?(?P<texto>(?!a\s+las?\s).+)$")
+_RECORDATORIO_DIA_FIN = re.compile(
+    rf"^{_VERBO_RECORDAR}\s+(?:que\s+|de\s+|para\s+)?(?P<texto>.+?)(?<!\bla)\s+{_DIA_DICHO}(?:\s+(?P<hora>{CUANDO_ABS.replace('?P<', '?P<z')}))?$")
+
+
+def _proximo_dia(dia: str, hora: str | None, ahora: datetime) -> datetime | None:
+    nombre = dia.split()[-1] if dia.split()[-1] in _DIAS else dia
+    if nombre in _DIAS:
+        faltan = (_DIAS[nombre] - ahora.weekday()) % 7 or 7
+    else:
+        faltan = 2 if dia.startswith("pasado") else 1
+    base = (ahora + timedelta(days=faltan)).replace(hour=0, minute=0, second=0, microsecond=0)
+    if hora is None:
+        return base.replace(hour=HORA_SIN_DECIR)
+    try:
+        return momento_de(re.fullmatch(CUANDO_ABS, hora), base)
+    except (ValueError, KeyError):
+        return None
+
+
+def _de_la_manana(m: re.Match, vence: datetime, texto: str, ahora: datetime) -> datetime:
+    """«Despertame a las 7», dicho a las 8 de la mañana: son las 7 de mañana, no las 19."""
+    if "despert" not in texto and "despiert" not in texto:
+        return vence
+    if m.group("franja") is None and vence.hour >= 13 and (vence - timedelta(hours=12)).hour >= 4:
+        manana = vence - timedelta(hours=12)
+        return manana if manana > ahora else manana + timedelta(days=1)
+    return vence
+
+
 def detectar_comando(texto: str, ahora: datetime | None = None) -> tuple[str, dict[str, object]] | None:
     """Devuelve ``(herramienta, argumentos)`` para temporizadores y recordatorios."""
     ahora = ahora or datetime.now()
@@ -412,13 +448,25 @@ def detectar_comando(texto: str, ahora: datetime | None = None) -> tuple[str, di
 
     if (m := _ALARMA.fullmatch(normalizado)) is not None:
         try:
-            vence = momento_de(re.fullmatch(CUANDO_ABS, m.group("cuando")), ahora)
+            cuando = re.fullmatch(CUANDO_ABS, m.group("cuando"))
+            vence = _de_la_manana(cuando, momento_de(cuando, ahora), normalizado, ahora)
         except (ValueError, KeyError):
             return None
         texto_aviso = ""
         if m.group("texto"):
             texto_aviso = _original(texto, normalizado, mapa, m.start("texto"), m.end("texto"))
         return "set_reminder", {"kind": "alarm", "text": texto_aviso, "at": vence.strftime("%Y-%m-%d %H:%M")}
+
+    if _RECURRENTE.search(normalizado) and re.match(_VERBO_RECORDAR, normalizado):
+        return None  # «recordame todos los días…» es una rutina, no un aviso de una sola vez (2026-12-20)
+    if (m := _RECORDATORIO_DIA.fullmatch(normalizado) or _RECORDATORIO_DIA_FIN.fullmatch(normalizado)) is not None:
+        hora, fin = m.group("hora"), m.end("texto")
+        if hora is None and (al_final := re.search(rf"\s+(?P<zz>{CUANDO_ABS})$", m.group("texto"))) is not None:
+            hora, fin = al_final.group("zz"), m.start("texto") + al_final.start()  # «… el viernes pagar la luz a las 18»
+        vence = _proximo_dia(m.group("dia"), hora, ahora)
+        if vence is not None:
+            aviso = re.sub(r"^(?:que|de|para)\s+", "", _original(texto, normalizado, mapa, m.start("texto"), fin), flags=re.I)
+            return "set_reminder", {"kind": "reminder", "text": aviso, "at": vence.strftime("%Y-%m-%d %H:%M")}
 
     for patron in (_RECORDATORIO_FIN, _RECORDATORIO_INICIO):
         m = patron.fullmatch(normalizado)

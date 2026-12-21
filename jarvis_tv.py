@@ -21,6 +21,8 @@ import socket
 import threading
 import time
 import unicodedata
+
+import jarvis_respaldo
 from datetime import datetime
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -429,7 +431,7 @@ class ControlTV:
 
     def _guardar_config(self) -> None:
         self._carpeta.mkdir(parents=True, exist_ok=True)
-        (self._carpeta / ARCHIVO_CONFIG).write_text(json.dumps(self._config, ensure_ascii=False), encoding="utf-8")
+        jarvis_respaldo.escribir_seguro(self._carpeta / ARCHIVO_CONFIG, json.dumps(self._config, ensure_ascii=False))
         self._anotar_nombres()
 
     def _anotar_nombres(self) -> None:
@@ -1049,7 +1051,7 @@ def _normalizar(texto: str) -> str:
     return re.sub(r"\s+(?:por\s+favor|jarvis)$", "", texto)
 
 
-_TELE = r"(?:la\s+)?(?:tele|tv|teve|televisor|television|smart\s*tv)"
+_TELE = r"(?:(?:la|el)\s+)?(?:tele|tv|teve|televisor|television|smart\s*tv)"
 _EN_TELE = rf"(?:\s+(?:de|a|en|para)\s+{_TELE})"
 _NUM = r"(?P<n>\d{1,3})"
 _PATRONES: list[tuple[re.Pattern, Callable[[re.Match], tuple[str, dict] | None]]] = []
@@ -1113,12 +1115,16 @@ def _bajar(m):
     return "tv_control", {"action": "volume_down", "steps": int(m.group("n") or 5)}
 
 
+# «Subí el volumen de la tele a 15»: con «a» o «al» es el nivel, no cuántos pasos (2026-12-20: buscaba un programa
+# llamado «la tele»).
 @_frase(rf"^(?:pon|pone|deja|cambia)\s+(?:el\s+)?(?:volumen|sonido){_EN_TELE}\s+(?:al|en|a)\s+{_NUM}(?:\s*%|\s+por\s+ciento)?$")
+@_frase(rf"^(?:sube|subi|subile|subele|baja|bajale|bajele)\s+(?:el\s+)?(?:volumen|sonido){_EN_TELE}\s+(?:al|a)\s+{_NUM}(?:\s*%|\s+por\s+ciento)?$")
 def _volumen(m):
     return "tv_control", {"action": "set_volume", "level": min(100, int(m.group("n")))}
 
 
-@_frase(rf"^(?:silencia|mutea|mutear|silenciar|desmutea|desilencia)\s+{_TELE}$|^(?:quita|quitale)\s+(?:el\s+)?silencio\s+a\s+{_TELE}$")
+@_frase(rf"^(?:silencia|mutea|mutear|silenciar|desmutea|desilencia)\s+{_TELE}$|^(?:quita|quitale)\s+(?:el\s+)?silencio\s+a\s+{_TELE}$"
+        rf"|^(?:pon|deja)\s+{_TELE}\s+en\s+(?:silencio|mute|mudo)$")
 def _silencio(_m):
     return "tv_control", {"action": "mute"}
 
@@ -1153,10 +1159,12 @@ def _app(m):
 
 # Sin verbo también: «HDMI 3 en la tele» (2026-11-25, iba a la IA). «Con HDMI 2 en la tele» y «Pon HDMI 2 en
 # el tel» (2026-12-09, Whisper; iban a la IA, que tardó 70 s): «hdmi» ya dice que es la tele. «Bon HDMI…» (2026-12-15).
-@_frase(rf"^(?:(?:pon|pone|bon|con|cambia|pasa)\s+)?(?:{_TELE}\s+)?(?:(?:a|en)\s+)?(?:la\s+)?(?:entrada\s+)?hdmi\s*(?P<n>[1-4])"
-        rf"(?:\s+(?:en|de)\s+(?:{_TELE}|(?:el\s+|la\s+)?tel))?$")
+# «Bond HDMI 2 en la tele» y «Bon HDMI 12 en Atelier» (2026-12-18): «dos en la tele» suena a «doce en…»; la IA puso
+# HDMI 1 y hubo que repetirlo. Solo con «en» detrás: «HDMI 12» a secas sigue yendo a la IA.
+@_frase(rf"^(?:(?:pon|pone|bond?|con|cambia|pasa)\s+)?(?:{_TELE}\s+)?(?:(?:a|en)\s+)?(?:la\s+)?(?:entrada\s+)?hdmi\s*(?P<n>[1-4]|12(?=\s+en\s))"
+        rf"(?:\s+(?:en|de)\s+(?:{_TELE}|(?:el\s+|la\s+)?tel|atelier))?$")
 def _hdmi(m):
-    return "tv_control", {"action": f"hdmi{m.group('n')}"}
+    return "tv_control", {"action": f"hdmi{m.group('n').replace('12', '2')}"}
 
 
 @_frase(rf"^(?:ve\s+al\s+|volve\s+al\s+|vuelve\s+al\s+)?inicio\s+(?:en|de)\s+{_TELE}$|^(?:pon|lleva)\s+{_TELE}\s+al\s+inicio$")
@@ -1186,6 +1194,15 @@ def _poner_app(m):
     mover la ventana (``jarvis_commands.detectar_mover_ventana``)."""
     app = app_parecida(m.group("app"), _nombres_apps)
     return ("tv_open_app", {"app": app}) if app else None
+
+
+def app_de_la_tele(texto: str) -> bool:
+    """¿«Abrí Netflix» nombra una app de la tele? (para «prendé la tele y abrí Netflix»)"""
+    orden = detectar(f"{texto} en la tele")
+    if orden is None or orden[0] != "tv_open_app":
+        return False
+    app = str(orden[1]["app"])
+    return app in _APPS_DICHAS.values() or app_parecida(app, _nombres_apps) is not None
 
 
 def detectar(texto: str) -> tuple[str, dict[str, object]] | None:

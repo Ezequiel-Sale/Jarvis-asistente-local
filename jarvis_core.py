@@ -148,6 +148,7 @@ def resumen_latencias() -> dict[str, tuple[int, float, float, int]]:
     return resumen
 _metrics_server_started = False
 _database_initialized = False
+_conexion_quieta: sqlite3.Connection | None = None
 _database_init_lock = threading.Lock()
 
 logging.basicConfig(level=logging.INFO, format='🕒 %(asctime)s | %(levelname)s | %(message)s')
@@ -284,8 +285,14 @@ def inicializar_base_datos() -> None:
         bundle_dir = getattr(sys, "_MEIPASS", None)
         if isinstance(bundle_dir, str) and (Path(bundle_dir) / "init_db.sql").is_file():
             schema_path = Path(bundle_dir) / "init_db.sql"
+        import jarvis_respaldo
+
+        jarvis_respaldo.recuperar(Path(DB_PATH))  # un corte de luz pudo dañarla
         connection = sqlite3.connect(DB_PATH, timeout=10)
         try:
+            # 2026-12-20: con el registro de antes, quien escribía frenaba a los que leían y, si tardaba, fallaban los
+            # recordatorios, la GPU y los monitores a la vez («database is locked»). Con WAL leer nunca espera.
+            connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA foreign_keys = ON")
             connection.executescript(schema_path.read_text(encoding="utf-8"))
             routine_columns = {
@@ -352,6 +359,10 @@ def inicializar_base_datos() -> None:
             connection.close()
 
         _database_initialized = True
+        if getattr(sys, "frozen", False):
+            # Una conexión quieta: sin ninguna abierta, SQLite borra y vuelve a crear los archivos del WAL cada vez.
+            global _conexion_quieta
+            _conexion_quieta = sqlite3.connect(DB_PATH, check_same_thread=False)
 
 
 @contextmanager

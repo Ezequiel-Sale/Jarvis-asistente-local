@@ -86,7 +86,7 @@ class GrabadorAudio:
             return
         self._stop_event.set()
         if self._thread is not None and self._thread.is_alive():
-            self._thread.join()
+            self._thread.join(timeout=3)  # un micrófono trabado no puede congelar la ventana
         try:
             if self._stream is not None:
                 try:

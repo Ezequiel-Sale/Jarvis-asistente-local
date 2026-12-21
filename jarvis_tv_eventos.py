@@ -80,6 +80,17 @@ class VigiaTV:
     def en_entrada(self) -> bool:
         return bool(self._encendida) and self._app == PAQUETE_ENTRADA
 
+    @property
+    def conocido(self) -> bool:
+        return self._conocido
+
+    def uso(self) -> str | None:
+        """Qué entrada HDMI está mostrando («hdmi2»); "" si ninguna (apagada, en una app o en el inicio); None si no se
+        sabe (nunca se conectó, o está en una entrada y todavía no se leyó cuál)."""
+        if not self._conocido:
+            return None
+        return self.entrada if self.en_entrada() else ""
+
     def entrada_vista(self, entrada: str | None, *, recien: bool = False) -> list[tuple[str, str]]:
         """``entrada``: la que dijo ADB («hdmi2») o None si no se pudo saber. ``recien``: la tele acaba
         de pasar a una entrada (hay evento aunque no se sepa cuál); si no, es el repaso de cada

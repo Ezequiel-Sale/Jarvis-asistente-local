@@ -23,6 +23,8 @@ ALIAS = {
     "discord": ("discord",), "spotify": ("spotify",), "steam": ("steamwebhelper", "steam"),
     "whatsapp": ("whatsapp", "whatsapp.root"), "explorador": ("explorer",),
     "explorador de archivos": ("explorer",), "carpeta": ("explorer",),
+    # «pasá el video a la tele»: donde se esté viendo
+    **{v: ("vlc", "mpc-hc64", "brave") for v in ("video", "el video", "peli", "la peli", "pelicula", "la pelicula", "serie", "la serie")},
     "visual studio code": ("code",), "vscode": ("code",), "code": ("code",),
     "obs": ("obs64", "obs"), "terminal": ("windowsterminal",), "notepad": ("notepad",),
     "bloc de notas": ("notepad",),
@@ -67,6 +69,15 @@ def nombre_app(app: str) -> str:
 PROPIAS = {"jarvis", "j.a.r.v.i.s.", "j.a.r.v.i.s", "el asistente", "ti", "vos", "tu ventana"}
 
 
+def varios_programas(app: str) -> list[str]:
+    """«discord y spotify» → los dos; «todo menos discord y spotify» o un solo nombre, tal cual."""
+    import re
+
+    if normalizar(app).startswith("todo"):
+        return [app]
+    return [p.strip() for p in re.split(r"\s+(?:y|e)\s+|\s*,\s*", app) if p.strip()]
+
+
 def elegir(ventanas: list[Ventana], app: str, propio_pid: int) -> list[Ventana]:
     """Ventanas que corresponden a ``app``. Las de Jarvis solo si se lo nombra («mueve Jarvis al
     monitor 2»): «todo» y los demás nombres no las arrastran."""
@@ -78,6 +89,10 @@ def elegir(ventanas: list[Ventana], app: str, propio_pid: int) -> list[Ventana]:
     ajenas = [v for v in ventanas if v.pid != propio_pid]
     if clave in TODO:
         return ajenas
+    if clave.startswith("todo menos "):  # «minimizá todo menos Brave»
+        quedan = {v.hwnd for uno in varios_programas(clave.removeprefix("todo menos "))
+                  for v in elegir(ventanas, uno, propio_pid)}
+        return [v for v in ajenas if v.hwnd not in quedan]
     programas = ALIAS.get(clave, (clave.replace(" ", ""),))
     por_programa = [v for v in ajenas if v.programa in programas]
     if por_programa:
@@ -353,6 +368,37 @@ def _elegir_o_de_la_bandeja(app: str) -> tuple[list[Ventana], list[Ventana]]:
     return ventanas, elegidas
 
 
+_abierto_hace_poco: dict[str, float] = {}
+ESPERA_VENTANA_ABIERTA = 15.0
+
+
+def anotar_apertura(app: str) -> None:
+    """Jarvis acaba de abrir ``app``: su ventana puede tardar unos segundos en aparecer."""
+    import time
+
+    _abierto_hace_poco[nombre_app(app)] = time.monotonic()
+
+
+def esperar_ventana(app: str, *, listar=None, dormir=None, reloj=None) -> bool:
+    """«Abrí Discord en el monitor 2» (2026-12-20): si Jarvis la abrió recién, espera a que aparezca la ventana.
+
+    Si no la abrió hace poco no espera: «mové Discord» con Discord cerrado tiene que contestar enseguida."""
+    import time
+
+    listar, dormir, reloj = listar or listar_ventanas, dormir or time.sleep, reloj or time.monotonic
+    cuando = _abierto_hace_poco.get(nombre_app(app))
+    if cuando is None or reloj() - cuando > 30.0:
+        return True
+    limite = cuando + ESPERA_VENTANA_ABIERTA
+    while not elegir(listar(), app, os.getpid()):
+        if reloj() >= limite:
+            return False
+        dormir(0.4)
+    _abierto_hace_poco.pop(nombre_app(app), None)
+    dormir(0.6)  # que termine de acomodarse: algunas se recolocan solas al abrir
+    return True
+
+
 def ventana_activa(ventanas: list[Ventana], propio_pid: int) -> list[Ventana]:
     """La ventana bajo el dedo si se apuntó hace poco (también Jarvis, si se lo señala); si no, la
     de primer plano y, si es Jarvis, la siguiente (EnumWindows va en orden Z)."""
@@ -484,6 +530,22 @@ def mover_ventanas(app: str, monitor, desde=None, desde_numero: int | None = Non
             logging.exception("No se pudo mover la ventana de %s.", ventana.programa)
     programas = sorted({v.programa or v.titulo for v in elegidas})
     return movidas, len(elegidas), programas
+
+
+def otro_monitor(app: str) -> int:
+    """El monitor siguiente al de la ventana de ``app`` (con dos, el otro)."""
+    import jarvis_vision
+
+    _ventanas, elegidas = _elegir_o_de_la_bandeja(app)
+    if not elegidas:
+        raise ErrorVentana(f"No encontré ninguna ventana abierta de «{app}».")
+    monitores = jarvis_vision.listar_monitores()
+    if len(monitores) < 2:
+        raise ErrorVentana("Hay un solo monitor encendido.")
+    user32 = _user32()
+    actual = user32.MonitorFromWindow(elegidas[0].hwnd, 2)
+    lugar = next((i for i, m in enumerate(monitores) if _monitor_destino(user32, m) == actual), 0)
+    return monitores[(lugar + 1) % len(monitores)].numero
 
 
 def ventanas_en_monitor(app: str, monitor) -> tuple[int, int]:

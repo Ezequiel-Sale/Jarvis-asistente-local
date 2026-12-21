@@ -463,7 +463,9 @@ class MovilMixin:
     def _on_mobile_text(self, texto: str) -> None:
         """Una orden escrita en el celular entra como si se escribiera en la PC."""
         if self.busy or self.recorder is not None:
-            self.mobile.registro.publicar("notice", text="Estoy ocupado; espera a que termine.")
+            anotada = self._anotar_para_despues(texto) is True  # una orden conocida no se pierde (2026-12-20)
+            self.mobile.registro.publicar("notice", text="Anotado: lo hago apenas termine." if anotada
+                                          else "Estoy ocupado; espera a que termine.")
             return
         borrador = self.input.get("1.0", "end-1c")
         self.input.delete("1.0", "end")

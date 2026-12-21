@@ -7,6 +7,7 @@ los atributos de la app (``self.root``, ``self.events``, ``self.tool_registry``�
 
 import jarvis_buenos_dias
 import jarvis_buscar_archivos
+import jarvis_cierre
 import jarvis_correo
 import jarvis_documentos
 import jarvis_gestor_archivos
@@ -24,7 +25,9 @@ import threading
 import time
 import tkinter as tk
 from datetime import datetime
-from jarvis_audio_devices import cambiar_dispositivo_salida, cambiar_volumen_sistema
+from jarvis_audio_devices import (
+    cambiar_dispositivo_salida, cambiar_volumen_sistema, obtener_volumen_sistema, silenciar_sistema,
+)
 from jarvis_commands import normalizar_url_web, obtener_primer_video_youtube
 from jarvis_system import (
     abrir_nueva_pestana_brave,
@@ -354,6 +357,8 @@ class HerramientasMixin:
 
     def _tool_window_control(self, app: str, action: str, monitor: int | None = None) -> str:
         """«minimiza Discord», «maximiza Spotify», «trae el explorador al frente», «cierra Brave del monitor 3»."""
+        if len(varias := jarvis_windows.varios_programas(app)) > 1:  # «minimizá Discord y Spotify»
+            return " ".join(self._tool_window_control(uno, action, monitor) for uno in varias)
         clave = jarvis_windows.nombre_app(app)
         if monitor is not None:
             import jarvis_vision
@@ -488,9 +493,31 @@ class HerramientasMixin:
             extra = ""
         return jarvis_cleanup.describir_resultado(resultados) + extra
 
-    def _tool_set_system_volume(self, percentage: int) -> str:
+    def _tool_set_system_volume(self, percentage: int | None = None, change: int | None = None,
+                                mute: bool | None = None) -> str:
+        if mute is not None:
+            silenciar_sistema(mute)
+            return "Silencié el equipo." if mute else "Le devolví el sonido al equipo."
+        if percentage is None:
+            if not change:
+                raise ValueError("Decime a qué nivel poner el volumen, o si subirlo o bajarlo.")
+            actual = obtener_volumen_sistema()
+            percentage = min(100, max(0, actual + change))
+            if percentage == actual:
+                return f"El volumen ya está al {'máximo' if change > 0 else 'mínimo'} ({actual}%)."
         cambiar_volumen_sistema(percentage)
         return f"Volumen del sistema establecido en {percentage}%."
+
+    def _tool_restart_jarvis(self) -> str:
+        """Deja a otro proceso esperando a que éste termine para abrir Jarvis de nuevo, y pide el cierre."""
+        import sys
+
+        if not getattr(sys, "frozen", False):
+            raise RuntimeError("Solo puedo reiniciarme desde la versión instalada.")
+        jarvis_cierre.reabrir_al_terminar(sys.executable)
+        logging.info("Reinicio pedido: Jarvis se cierra y se vuelve a abrir.")
+        threading.Timer(2.5, lambda: self.events.put(("tray_exit",))).start()  # que llegue a decir la respuesta
+        return "Me reinicio: vuelvo en unos segundos."
 
     ESPERAS_SALIDA_AUDIO = (1.5, 3.0)
 

@@ -43,11 +43,14 @@ Lectores = Mapping[str, Callable[..., object]]
 def inverso(herramienta: str, args: Mapping[str, object], leer: Lectores) -> Deshacer | None:
     """Cómo deshacer ``herramienta(args)`` según el estado de ahora (antes de ejecutarla)."""
     if herramienta == "set_system_volume":
+        if "mute" in args:
+            return Deshacer("Devolverle el sonido al equipo" if args["mute"] else "Silenciar el equipo",
+                            "set_system_volume", {"mute": not args["mute"]})
         previo = int(leer["volumen"]())
         return Deshacer(f"Volver el volumen del equipo al {previo} %", "set_system_volume", {"percentage": previo})
     if herramienta == "set_app_volume":
         app = str(args.get("app", ""))
-        if "percentage" in args:
+        if "percentage" in args or "change" in args:
             previo = leer["volumen_app"](app)
             if previo is None:
                 return None

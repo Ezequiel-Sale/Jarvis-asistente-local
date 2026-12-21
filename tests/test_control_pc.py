@@ -1,5 +1,6 @@
 """Herramientas por tema, control de ventanas y modo «hacelo vos» (todo simulado: sin ventanas reales)."""
 
+import banco_de_frases
 import json
 import unittest
 from pathlib import Path
@@ -591,11 +592,10 @@ class RondaPruebasTests(unittest.TestCase):
 
 class AppTests(unittest.TestCase):
     def test_routed_for_text_and_voice(self):
-        fuente = (Path(__file__).resolve().parent.parent / "jarvis_app_ordenes.py").read_text("utf-8")
-        self.assertIn("jarvis_piloto.detectar(text)", fuente)
-        self.assertIn("jarvis_piloto.detectar(transcript)", fuente)
-        self.assertIn("jarvis_control.detectar(text)", fuente)
-        self.assertIn("jarvis_control.detectar(transcript)", fuente)
+        with banco_de_frases.aparatos_inventados():  # lo escrito y lo dicho pasan por el mismo enrutador
+            self.assertEqual(banco_de_frases.ruta_de("hacelo vos: abrí la calculadora").herramienta, "autopilot")
+        with banco_de_frases.aparatos_inventados():  # lo escrito y lo dicho pasan por el mismo enrutador
+            self.assertEqual(banco_de_frases.ruta_de("apretá control t").herramienta, "press_keys")
 
     def test_no_autopilot_while_gaming(self):
         from jarvis_app import JarvisApp

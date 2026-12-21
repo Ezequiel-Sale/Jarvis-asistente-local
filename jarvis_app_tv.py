@@ -161,12 +161,48 @@ class TvMixin:
         if vigia is None:
             vigia = self._vigia_tv = jarvis_tv_eventos.VigiaTV(getattr(self.tv, "nombre_app", nombre_app))
         estado = self.tv.estado
-        self._tv_disparar(vigia.observar(estado.encendida if estado.conectada else None, estado.app))
+        eventos = vigia.observar(estado.encendida if estado.conectada else None, estado.app)
+        self._tv_disparar(eventos)
+        if any(disparador == jarvis_routines.DISPARADOR_TELE_ENCENDIDA for disparador, _ in eventos):
+            self._tv_uso = None  # recién prendida: se mira de nuevo en qué está
+        self._tv_revisar_uso()
         if vigia.pedir_entrada:
             self._tv_preguntar_entrada(recien=True)
         if vigia.en_entrada() and not self.__dict__.get("_tv_repaso_activo"):
             self._tv_repaso_activo = True
             self.root.after(self._TV_REPASO_ENTRADA_MS, self._tv_repasar_entrada)
+
+    # ¿La tele se está usando como monitor? (2026-12-20, pedido del usuario: si no está en HDMI 2, que salte el cartel
+    # para desactivar esa pantalla.) ``_tv_uso`` es lo último que se avisó (None: nada todavía).
+    _TV_ESPERA_USO_MS = 10_000        # al prenderla o cambiar de entrada pasa por el inicio: se espera a que quede quieta
+    _TV_ESPERA_SIN_CONEXION_MS = 180_000  # Jarvis abierto y la tele sin red: está apagada del todo
+
+    def _tv_revisar_uso(self) -> None:
+        """Hilo de Tk. Si cambió en qué entrada está (o dejó de estar en una), avisa cuando lleva 10 s así."""
+        vigia = self.__dict__.get("_vigia_tv")
+        uso = vigia.uso() if vigia is not None else None
+        pendiente = self.__dict__.get("_tv_uso_tarea")
+        if pendiente is not None:
+            if pendiente[1] == uso:
+                return  # sigue igual: la espera ya está corriendo
+            self.root.after_cancel(pendiente[0])
+            self._tv_uso_tarea = None
+        if uso is None or uso == self.__dict__.get("_tv_uso"):
+            return
+        self._tv_uso_tarea = (self.root.after(self._TV_ESPERA_USO_MS, lambda: self._tv_avisar_uso(uso)), uso)
+
+    def _tv_avisar_uso(self, uso: str) -> None:
+        self._tv_uso_tarea = None
+        antes, self._tv_uso = self.__dict__.get("_tv_uso"), uso
+        self._tv_disparar([(jarvis_routines.DISPARADOR_TELE_SIN_ENTRADA, f"{uso}|{'?' if antes is None else antes}")])
+
+    def _tv_sin_conexion(self) -> None:
+        """A los 3 minutos de abrir Jarvis sin haber podido hablar con la tele: está apagada del todo."""
+        vigia = self.__dict__.get("_vigia_tv")
+        if getattr(self, "_closing", False) or not self.tv.estado.vinculada or (vigia is not None and vigia.conocido):
+            return
+        if self.__dict__.get("_tv_uso") is None:
+            self._tv_avisar_uso("")
 
     # 2026-12-10: la rutina de «HDMI 2» tardaba hasta 80 s. Justo al pasar a la entrada, la tele todavía no
     # tiene la sesión (ADB no sabe cuál es: se reintenta cada segundo) y cambiar de HDMI con el control no
@@ -184,7 +220,7 @@ class TvMixin:
         def preguntar() -> None:
             entrada = None
             try:
-                if not jarvis_routines.hay_rutinas_activas(jarvis_routines.DISPARADOR_TELE_ENTRADA):
+                if not any(map(jarvis_routines.hay_rutinas_activas, jarvis_routines.DISPARADORES_TELE_HDMI)):
                     return
                 for intento in range(self._TV_REINTENTOS_ENTRADA if recien else 1):
                     if intento:
@@ -215,9 +251,15 @@ class TvMixin:
         vigia = self.__dict__.get("_vigia_tv")
         if vigia is not None:
             self._tv_disparar(vigia.entrada_vista(entrada, recien=recien))
+            self._tv_revisar_uso()
 
     def _tv_disparar(self, eventos: list[tuple[str, str]]) -> None:
         for disparador, detalle in eventos:
+            if disparador == jarvis_routines.DISPARADOR_TELE_SIN_ENTRADA:
+                logging.info("Tele: %s.", f"en {jarvis_routines.texto_entrada(detalle.split('|')[0])}"
+                             if detalle.split("|")[0] else "sin usar ninguna entrada HDMI")
+                self._handle_device_event(disparador, detalle)
+                continue
             texto = jarvis_routines.describir_disparador(disparador, "", (), (detalle.split("|")[0],) if detalle else ())
             logging.info("Tele: %s.", texto)
             self._handle_device_event(disparador, detalle)

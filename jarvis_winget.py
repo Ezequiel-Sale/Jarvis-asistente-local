@@ -324,7 +324,7 @@ def _ultima_linea(texto: str) -> str:
 # --- Frases directas ----------------------------------------------------------------------
 
 _PREFIJO = r"^(?:(?:hey|oye)\s+)?(?:jarvis\s+)?(?:por\s+favor\s+)?"
-_NO_ES_PROGRAMA = re.compile(r"\b(?:actualizaciones|windows\s+update|drivers?|controladores?|juego|mod)\b")
+_NO_ES_PROGRAMA = re.compile(r"^(?:el\s+)?windows$|\b(?:actualizaciones|windows\s+update|drivers?|controladores?|juego|mod)\b")
 _INSTALAR = re.compile(_PREFIJO + r"(?:instala|instalame|baja\w*\s+e\s+instala)\w*\s+(?:el\s+programa\s+|la\s+app\s+)?(?P<n>.+)$")
 _DESINSTALAR = re.compile(_PREFIJO + r"(?:desinstala\w*(?:\s+el\s+programa|\s+la\s+app)?|elimina\w*\s+el\s+programa|"
                           r"borra\w*\s+el\s+programa)\s+(?P<n>.+)$")

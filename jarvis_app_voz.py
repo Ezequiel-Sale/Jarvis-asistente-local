@@ -392,7 +392,8 @@ class VozMixin:
         if self._jarvis_speaking():
             return getattr(self, "_interrupt_enabled", True) and self._headphones_output()
         if self.busy and self._pending_plan_reply is None:
-            return False
+            # Con la escucha continua se sigue oyendo: «cancelá» corta y una orden queda anotada (2026-12-20).
+            return getattr(self, "_continuous_enabled", False) is True
         return True
 
     # --- Pausar la escucha [2026-12-02] ----------------------------------------------
@@ -591,19 +592,48 @@ class VozMixin:
 
         ``cortada``: la grabación llegó al tope con la voz todavía sonando; lo que se transcriba
         queda en espera y se une al trozo siguiente, que no pasa por «solo mi voz» (es la misma
-        frase, sin silencio en el medio; 2026-11-20 se descartaba como «voz ajena»)."""
+        frase, sin silencio en el medio; 2026-11-20 se descartaba como «voz ajena»).
+
+        2026-12-20: lo dicho mientras transcribía la frase anterior o hacía otra cosa se tiraba sin avisar. Ahora la
+        frase espera su turno; con Jarvis ocupado, «cancelá» corta lo que esté haciendo y una orden queda anotada."""
         hablando = self._jarvis_speaking()
         if (self._closing or self.recorder is not None or self._pending_plan_reply is not None
-                or getattr(self, "_continuous_transcribing", False)
-                or not self._continuous_listening() or (self.busy and not hablando)):
+                or not self._continuous_listening()):
             audio_capture.limpiar_audio(audio_path)
             return
+        if self.__dict__.get("_continuous_transcribing") is True and \
+                time.monotonic() - self.__dict__.get("_continuous_since", 0.0) < VozMixin.TRANSCRIPCION_TRABADA_S:
+            VozMixin._dejar_en_espera(self, audio_path, cortada)
+            return
         self._continuous_transcribing = True
+        self._continuous_since = time.monotonic()
+        self._continuous_ocupado = bool(self.busy and not hablando)
         confiar = bool(getattr(self, "_continuous_partial", None)) and getattr(self, "_continuous_partial_cut", False) is True
         self._continuous_cut = cortada
         self._preload_llm("escucha continua")
         threading.Thread(target=self._continuous_worker, args=(audio_path, hablando, confiar),
                          name="JarvisEscuchaContinua", daemon=True).start()
+
+    TRANSCRIPCION_TRABADA_S = 90.0  # si algo salió mal y nunca contestó, la escucha no queda muerta
+    MAXIMO_EN_ESPERA = 3
+    ESPERA_MAXIMA_S = 30.0  # una frase más vieja ya no viene al caso
+
+    def _dejar_en_espera(self, audio_path: str, cortada: bool) -> None:
+        espera = self.__dict__.setdefault("_continuous_waiting", [])
+        espera.append((audio_path, cortada, time.monotonic()))
+        while len(espera) > VozMixin.MAXIMO_EN_ESPERA:
+            audio_capture.limpiar_audio(espera.pop(0)[0])
+            logging.info("Escucha continua: demasiadas frases seguidas; descarto la más vieja.")
+
+    def _atender_espera(self) -> None:
+        """La siguiente frase que quedó esperando (hilo de Tk)."""
+        espera = self.__dict__.get("_continuous_waiting")
+        while espera:
+            audio_path, cortada, cuando = espera.pop(0)
+            if time.monotonic() - cuando <= VozMixin.ESPERA_MAXIMA_S:
+                self._on_continuous_utterance(audio_path, cortada)
+                return
+            audio_capture.limpiar_audio(audio_path)
 
     def _continuous_worker(self, audio_path: str, hablando: bool, confiar: bool = False) -> None:
         from jarvis_actions import ejecutar_con_limites
@@ -632,7 +662,11 @@ class VozMixin:
                     lambda: core.procesar_stt(audio_path, pista=pista), timeout=core.STT_TIMEOUT + 10,
                     descripcion="transcripción de voz",
                 ))
-                if not VozMixin._responder_correccion(self, texto):
+                import jarvis_ordenes_comunes
+
+                if self.__dict__.get("_continuous_ocupado") is True and jarvis_ordenes_comunes.quiere_silencio(texto):
+                    decision = ("cancelar", "")
+                elif not VozMixin._responder_correccion(self, texto):
                     decision = frase_continua(texto, hablando, segundos_voz)
                     logging.info("Escucha continua: %s (%s caracteres).",
                                  decision[0] if decision else "ignorada", len(texto))
@@ -706,9 +740,15 @@ class VozMixin:
 
     def _on_continuous_result(self, decision: tuple[str, str] | None) -> None:
         self._continuous_transcribing = False
+        if self.__dict__.get("_continuous_waiting"):
+            self.root.after(50, self._atender_espera)
         if decision is None:
             return
         accion, texto = decision
+        if accion == "cancelar":
+            logging.info("Escucha continua: cancelo lo que estaba haciendo.")
+            self._cancel_current_operation()
+            return
         if self._jarvis_speaking():
             self._interrupt_speech()
         if accion != "orden":
@@ -767,7 +807,10 @@ class VozMixin:
             # Se acaba de interrumpir una respuesta: esperar a que termine de cancelarse.
             self.root.after(250, lambda: self._run_continuous_command(texto))
             return
-        if self._closing or self.recorder is not None or self.busy or self._pending_plan_reply is not None:
+        if self._closing or self.recorder is not None:
+            return
+        if self.busy or self._pending_plan_reply is not None:
+            VozMixin._anotar_para_despues(self, texto)
             return
         self._start_busy("PROCESANDO…")
         threading.Thread(
@@ -776,6 +819,18 @@ class VozMixin:
             kwargs={"transcript": texto},
             daemon=True,
         ).start()
+
+    def _anotar_para_despues(self, texto: str) -> bool:
+        """Jarvis está ocupado: si es una orden de las que hace sin la IA, la hace apenas termine. Lo demás (charla, una
+        pregunta) no se guarda: dicho a destiempo, confunde más de lo que ayuda."""
+        if self._is_known_order(texto) is not True:
+            logging.info("Escucha continua: no era una orden y Jarvis estaba ocupado; se ignora.")
+            return False
+        logging.info("Escucha continua: orden anotada para cuando termine lo que está haciendo.")
+        self._pending_orders = [*(self.__dict__.get("_pending_orders") or []), texto]
+        self._set_status("ANOTADO: LO HAGO APENAS TERMINE", CYAN)
+        self.root.after(self.ESPERA_SIGUIENTE_ORDEN_MS, self._drain_pending_orders)
+        return True
 
     # --- «Solo mi voz» [2026-11-16] ---------------------------------------------------
     _PREFERENCIA_SOLO_MI_VOZ = "solo_mi_voz"

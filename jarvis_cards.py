@@ -36,6 +36,7 @@ ICONOS = {
     "connect_account": "🔑", "network_adapter": "🔌",
     "get_weather": "☁", "web_search": "🔎", "get_headset_battery": "🔋", "get_system_status": "📊",
     "list_top_processes": "📊", "list_open_applications": "🗂",
+    "pc_details": "📊", "move_pointer": "🖱", "media_seek": "⏩", "restart_jarvis": "🔄",
     "get_current_datetime": "🕒", "morning_briefing": "☀", "undo_last_action": "↶",
     "show_commands_help": "?", "find_files": "🔎", "open_file": "📄",
     "tv_control": "📺", "tv_open_app": "📺", "tv_status": "📺", "lights_control": "💡", "lights_status": "💡", "plugs_control": "🔌", "plugs_status": "🔌", "press_window_button": "🖱", "routine_wait": "⏳", "say_text": "🗣", "notify_phone": "📱",
@@ -116,6 +117,15 @@ def _frase_especifica(herramienta: str, a: dict) -> str | None:
         return "Volver los monitores a como estaban antes de la rutina"
     if herramienta == "fix_display_scaling":
         return f"Reajustar el escalado{_monitor(a)} (arregla la barra de tareas mal ubicada)"
+    if herramienta == "media_seek" and a.get("seconds"):
+        return f"{'Adelantar' if int(a['seconds']) > 0 else 'Atrasar'} {abs(int(a['seconds']))} segundos lo que suena"
+    if herramienta == "move_pointer" and a.get("monitor"):
+        return f"Llevar el mouse al monitor {a['monitor']}"
+    if herramienta == "restart_jarvis":
+        return "Cerrar Jarvis y volver a abrirlo"
+    if herramienta == "pc_details":
+        return {"volume": "Ver a cuánto está el volumen", "displays": "Ver cómo están los monitores",
+                "ip": "Ver la IP de esta PC"}.get(str(a.get("what")), None)
     if herramienta == "media_control":
         verbos = {"play": "Reanudar el vídeo o la música", "pause": "Pausar el vídeo o la música",
                   "toggle": "Pausar o reanudar el vídeo o la música", "stop": "Detener el vídeo o la música",
@@ -139,9 +149,15 @@ def _frase_especifica(herramienta: str, a: dict) -> str | None:
         return f"Liberar espacio en el disco{que}"
     if herramienta == "set_system_volume" and "percentage" in a:
         return f"Poner el volumen del equipo al {a['percentage']} %"
+    if herramienta == "set_system_volume" and a.get("change"):
+        return f"{'Subir' if int(a['change']) > 0 else 'Bajar'} {abs(int(a['change']))} puntos el volumen del equipo"
+    if herramienta == "set_system_volume" and "mute" in a:
+        return "Silenciar el equipo" if a["mute"] else "Devolverle el sonido al equipo"
     if herramienta == "set_app_volume" and a.get("app"):
         if "percentage" in a:
             return f"Poner el volumen de {a['app']} al {a['percentage']} %"
+        if a.get("change"):
+            return f"{'Subir' if int(a['change']) > 0 else 'Bajar'} {abs(int(a['change']))} puntos el volumen de {a['app']}"
         return f"{'Silenciar' if a.get('mute') else 'Devolverle el sonido a'} {a['app']}"
     if herramienta == "set_output_device" and a.get("device"):
         if str(a["device"]) in ETIQUETAS_SALIDA:

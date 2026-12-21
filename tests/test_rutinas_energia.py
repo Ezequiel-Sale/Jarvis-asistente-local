@@ -265,6 +265,28 @@ class CountdownExecutionTests(unittest.TestCase):
         host._request_tool_confirmation.assert_not_called()
         self.assertEqual(ejecutadas, ["media:pause", "power:sleep"])
 
+    def test_apaga_igual_si_un_paso_anterior_falla(self) -> None:
+        """2026-12-19: con el foco sin Wi-Fi, «apagá la luz y la PC» dejaba la computadora prendida."""
+        registry, ejecutadas = self._registro()
+
+        def foco_caido(action):
+            raise RuntimeError("El foco no responde.")
+
+        registry.register(
+            "lights_control", "L.", {"type": "object", "properties": {"action": {"type": "string"}},
+                                     "required": ["action"], "additionalProperties": False}, foco_caido)
+        rutina = routines.Routine(
+            1, "Noche", "23:30", (1,),
+            (routines.RoutineStep("lights_control", {"action": "off"}),
+             routines.RoutineStep("power_control", {"action": "shutdown"})),
+        )
+        host = self._host(registry, True)
+        JarvisApp._routine_worker(host, rutina)
+        self.assertEqual(ejecutadas, ["power:shutdown"])
+        evento = host.events.get_nowait()
+        self.assertTrue(evento[2])
+        self.assertIn("El foco no responde", evento[3])
+
     def test_cancelled_countdown_runs_nothing(self) -> None:
         registry, ejecutadas = self._registro()
         host = self._host(registry, False)

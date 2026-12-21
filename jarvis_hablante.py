@@ -255,10 +255,12 @@ class Verificador:
         """Guarda el promedio; devuelve la coherencia (similitud media de cada frase con él)."""
         media = promedio(huellas)
         coherencia = float(np.mean([similitud(h, media) for h in huellas]))
-        self.ruta_huella.write_text(json.dumps({
+        import jarvis_respaldo
+
+        jarvis_respaldo.escribir_seguro(self.ruta_huella, json.dumps({
             "modelo": MODELO, "frases": len(huellas), "coherencia": round(coherencia, 3),
             "creada": time.strftime("%Y-%m-%d %H:%M"), "huella": [round(float(v), 6) for v in media],
-        }), encoding="utf-8")
+        }))
         self._huella, self._huella_leida = media, True
         return coherencia
 

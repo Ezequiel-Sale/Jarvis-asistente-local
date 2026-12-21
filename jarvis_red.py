@@ -106,7 +106,7 @@ _ORDEN_CABLE = re.compile(
     r"conectar|enciende|encienda|encender|enciendo|prende|prenda|prender|reactiva|reactivar)\s+"
     r"(?:el\s+|la\s+)?(?:cable(?:\s+de)?(?:\s+(?:internet|ethernet|red|lan))?"
     r"|(?:placa|tarjeta|adaptador)\s+de\s+red(?:\s+(?:por\s+cable|ethernet|del\s+cable))?"
-    r"|ethernet|red\s+por\s+cable|internet\s+por\s+cable)$"
+    r"|ethernet|red\s+por\s+cable|internet(?:\s+por\s+cable)?)$"
 )
 
 

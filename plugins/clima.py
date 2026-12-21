@@ -77,6 +77,11 @@ _PATRONES_CLIMA = (
     re.compile(r"^(?:va|vaya)\s+a\s+llover" + _DIA + _CIUDAD + _DIA2 + r"$"),
     re.compile(r"^(?:llueve|llovera)" + _DIA + _CIUDAD + _DIA2 + r"$"),
     re.compile(r"^(?:cuanta|que)\s+temperatura\s+(?:hace|hay|hara)" + _DIA + _CIUDAD + _DIA2 + r"$"),
+    # 2026-12-20: «decime el clima», «¿hace frío?», «¿cuántos grados hace?», «¿necesito paraguas?».
+    re.compile(r"^(?:decime|dime|dame|contame|cuentame)\s+(?:el\s+|como\s+esta\s+el\s+)?(?:clima|tiempo|pronostico)" + _DIA + _CIUDAD + _DIA2 + r"$"),
+    re.compile(r"^(?:hace|va\s+a\s+hacer|hara)\s+(?:mucho\s+)?(?:frio|calor)" + _DIA + _CIUDAD + _DIA2 + r"$"),
+    re.compile(r"^(?:a\s+)?cuantos\s+grados\s+(?:hace|hay|hara|estamos)" + _DIA + _CIUDAD + _DIA2 + r"$"),
+    re.compile(r"^(?:necesito|llevo|hace\s+falta|tengo\s+que\s+llevar)\s+(?:un\s+|el\s+)?paraguas" + _DIA + _CIUDAD + _DIA2 + r"$"),
 )
 _PATRON_CIUDAD = re.compile(
     r"^(?:mi\s+ciudad\s+es|vivo\s+en|"

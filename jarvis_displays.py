@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import re
+import threading
 from collections.abc import Callable
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -949,30 +950,78 @@ def elegir_monitor_escalado(pantallas: list[Pantalla], numero: int | None, escal
     return max(activas, key=clave)
 
 
+ESPERA_REDIBUJO = 5.0  # s: la barra se redibuja ~0,5 s después de cambiar la escala
+_candado_escalado = threading.Lock()
+
+
+def escalas_de_paso(final: int, escala: Escala) -> list[int]:
+    """Por qué escalas pasar, en orden, hasta que la barra se redibuje bien."""
+    primera = escala_intermedia(Escala(final, escala.recomendada, escala.posibles))
+    otras = [e for e in (100, *reversed(escala.posibles)) if e not in (final, primera)]
+    return list(dict.fromkeys([primera, *otras]))[:3]
+
+
+def _poner_escala_segura(pantalla: Pantalla, final: int, mapa, dormir) -> None:
+    """Deja la escala final aunque Windows esté a mitad de un cambio: la tele nunca queda a mitad de camino."""
+    for intento in range(4):
+        try:
+            poner_escala(pantalla, final, leer_escala(pantalla))
+            return
+        except ErrorPantalla:
+            if intento == 3:
+                raise
+            dormir(0.7)
+            try:  # tras un cambio de monitores Windows les da otro identificador
+                pantalla = _buscar(listar_pantallas(mapa)[0], pantalla.numero)
+            except ErrorPantalla:
+                logging.debug("El monitor no está mientras se le devuelve la escala.", exc_info=True)
+
+
 def arreglar_escalado(
     numero: int | None,
     mapa: dict[str, int] | None = None,
     *,
     dormir: Callable[[float], None] | None = None,
+    sana: Callable[[int | None], bool | None] | None = None,
 ) -> str:
     """Baja la escala del monitor (a 200 %) y la deja en la recomendada por Windows.
 
     No se vuelve a «la que tenía»: 2026-11-24, al encender la tele Windows la dejó al 175 % (la recomendada
-    es 300 %) y el arreglo terminaba otra vez en 175 %."""
+    es 300 %) y el arreglo terminaba otra vez en 175 %.
+
+    Con ``sana(numero)`` se comprueba que la barra de tareas quedó bien dibujada (True / False / None si no se
+    puede ver) y, si no, se prueba pasando por otras escalas (2026-12-20)."""
     import time
 
-    pantallas, _ = listar_pantallas(mapa)
-    pantalla = elegir_monitor_escalado(pantallas, numero, leer_escala)
-    escala = leer_escala(pantalla)
-    final = escala.recomendada if escala.recomendada in escala.posibles else escala.actual
-    intermedia = escala_intermedia(Escala(final, escala.recomendada, escala.posibles))
-    poner_escala(pantalla, intermedia, escala)
-    try:
-        (dormir or time.sleep)(ESPERA_ESCALADO)
-    finally:
-        poner_escala(pantalla, final, escala)  # siempre termina en la recomendada
-    logging.info("Escalado reajustado en el %s: %s %% → %s %% → %s %%.", pantalla.descripcion, escala.actual,
-                 intermedia, final)
+    esperar = dormir or time.sleep
+    with _candado_escalado:  # dos arreglos a la vez (el usuario y el vigilante) se pisarían la escala
+        pantallas, _ = listar_pantallas(mapa)
+        pantalla = elegir_monitor_escalado(pantallas, numero, leer_escala)
+        escala = leer_escala(pantalla)
+        final = escala.recomendada if escala.recomendada in escala.posibles else escala.actual
+        pasos = escalas_de_paso(final, escala)
+        quedo: bool | None = None
+        for intermedia in pasos:
+            try:
+                poner_escala(pantalla, intermedia, escala)
+                esperar(ESPERA_ESCALADO)
+            finally:
+                _poner_escala_segura(pantalla, final, mapa, esperar)  # siempre termina en la recomendada
+            quedo = None
+            if sana is not None:
+                for _ in range(int(ESPERA_REDIBUJO / 0.5)):
+                    esperar(0.5)
+                    if (quedo := sana(pantalla.numero)) is not False:
+                        break
+            logging.info("Escalado reajustado en el %s: %s %% → %s %% → %s %%%s.", pantalla.descripcion,
+                         escala.actual, intermedia, final,
+                         {True: " (la barra quedó bien)", False: " (la barra sigue mal)", None: ""}[quedo])
+            if quedo is not False:
+                break
+    if quedo is False:
+        raise ErrorPantalla(
+            f"Reajusté el escalado del {pantalla.descripcion} {len(pasos)} veces, pero Windows sigue dibujando mal "
+            "su barra de tareas. Lo que queda es reiniciar el Explorador de Windows desde el Administrador de tareas.")
     if final != escala.actual:
         return (f"Reajusté el escalado del {pantalla.descripcion}: estaba al {escala.actual} %, lo puse al "
                 f"{intermedia} % y lo dejé al {final} % (el recomendado).")
@@ -1029,150 +1078,3 @@ def barra_autoocultable() -> bool:
     shell32.SHAppBarMessage.restype = ctypes.c_size_t
     shell32.SHAppBarMessage.argtypes = [wintypes.DWORD, ctypes.POINTER(APPBARDATA)]
     return bool(shell32.SHAppBarMessage(4, ctypes.byref(datos)) & 1)  # ABM_GETSTATE, ABS_AUTOHIDE
-
-
-def monitor_de_barra_mal(
-    barras: list[tuple[int, int, int, int]],
-    monitores: list[tuple[int, tuple[int, int, int, int]]],
-) -> tuple[bool, int | None]:
-    """(¿hay una barra fuera de su sitio?, número del monitor donde está o None)."""
-    rects = [rect for _numero, rect in monitores]
-    for barra in barras:
-        if barra_bien_ubicada(barra, rects):
-            continue
-        cx, cy = (barra[0] + barra[2]) // 2, (barra[1] + barra[3]) // 2
-        for numero, (l, t, r, b) in monitores:
-            if l <= cx < r and t <= cy < b:
-                return True, numero
-        return True, None
-    return False, None
-
-
-def revisar_barras() -> tuple[bool, int | None]:
-    """Revisa las barras de tareas reales con la numeración fija de los monitores."""
-    import jarvis_vision
-
-    if barra_autoocultable():
-        return False, None
-    monitores = [
-        (m.numero, (m.x, m.y, m.x + m.ancho, m.y + m.alto)) for m in jarvis_vision.listar_monitores()
-    ]
-    return monitor_de_barra_mal(barras_de_tareas(), monitores)
-
-
-def numeros_monitores() -> set[int]:
-    """Los números (fijos) de los monitores activos ahora."""
-    import jarvis_vision
-
-    return {m.numero for m in jarvis_vision.listar_monitores()}
-
-
-class VigilanteBarras:
-    """Hilo que revisa cada ``intervalo`` s si alguna barra de tareas quedó mal.
-
-    2026-12-03: cuando la tele se enciende, Windows dibuja mal el contenido de su barra pero la ventana de
-    la barra queda en su lugar, así que la revisión de posición nunca saltaba (el usuario siempre tenía que
-    decir «arreglá el escalado»). Ahora, si se pasa ``monitores``, también avisa cuando aparece un monitor
-    nuevo y sigue ahí en la revisión siguiente (``taskbar_misplaced`` con su número).
-
-    Solo avisa (evento ``taskbar_misplaced``) si la barra sigue mal en dos
-    revisiones seguidas —durante un cambio de monitores es normal un instante—
-    y como mucho una vez cada ``pausa`` s, para no entrar en bucle si el
-    arreglo no funciona. ``despertar()`` adelanta la revisión (tras un cambio).
-    """
-
-    def __init__(
-        self,
-        eventos,
-        activo: Callable[[], bool],
-        *,
-        intervalo: float = 10.0,
-        pausa: float = 120.0,
-        revisar: Callable[[], tuple[bool, int | None]] = revisar_barras,
-        reloj: Callable[[], float] | None = None,
-        monitores: Callable[[], set[int]] | None = None,
-    ) -> None:
-        import threading
-        import time
-
-        self._eventos = eventos
-        self._activo = activo
-        self._intervalo = intervalo
-        self._pausa = pausa
-        self._revisar = revisar
-        self._reloj = reloj or time.monotonic
-        self._parar = threading.Event()
-        self._despertar = threading.Event()
-        self._sospecha = False
-        self._ultimo_aviso = -float("inf")
-        self._monitores = monitores
-        self._conocidos: set[int] | None = None
-        self._nuevo: int | None = None  # monitor recién aparecido, a confirmar en la próxima revisión
-        self._hilo = threading.Thread(target=self._bucle, name="JarvisBarrasTareas", daemon=True)
-
-    def start(self) -> None:
-        self._hilo.start()
-
-    def stop(self) -> None:
-        self._parar.set()
-        self._despertar.set()
-
-    def despertar(self) -> None:
-        self._despertar.set()
-
-    def _monitor_nuevo(self) -> int | None:
-        """El número de un monitor que apareció y sigue ahí una revisión después (o None)."""
-        if self._monitores is None:
-            return None
-        try:
-            actuales = set(self._monitores())
-        except Exception:
-            logging.debug("No se pudieron leer los monitores activos.", exc_info=True)
-            return None
-        anteriores, self._conocidos = self._conocidos, actuales
-        confirmado = self._nuevo if self._nuevo in actuales else None
-        self._nuevo = None
-        if anteriores is not None and (nuevos := actuales - anteriores):
-            self._nuevo = max(nuevos)  # se confirma en la próxima revisión
-        return confirmado
-
-    def revisar_una_vez(self) -> None:
-        if not self._activo():
-            self._sospecha = False
-            self._nuevo = None
-            self._conocidos = None
-            return
-        nuevo = self._monitor_nuevo()
-        if nuevo is not None:
-            self._ultimo_aviso = self._reloj()
-            self._sospecha = False
-            logging.info("Se encendió el monitor %s: se reajusta su escalado por la barra de tareas.", nuevo)
-            self._eventos.put(("taskbar_misplaced", nuevo))
-            return
-        try:
-            mal, numero = self._revisar()
-        except Exception:
-            logging.debug("No se pudieron revisar las barras de tareas.", exc_info=True)
-            return
-        if not mal:
-            self._sospecha = False
-            return
-        if not self._sospecha:
-            self._sospecha = True  # se confirma en la próxima revisión
-            return
-        if self._reloj() - self._ultimo_aviso < self._pausa:
-            return
-        self._ultimo_aviso = self._reloj()
-        self._sospecha = False
-        logging.info("Barra de tareas fuera de su sitio en el monitor %s.", numero)
-        self._eventos.put(("taskbar_misplaced", numero))
-
-    def _bucle(self) -> None:
-        while not self._parar.is_set():
-            despertado = self._despertar.wait(self._intervalo)
-            if self._parar.is_set():
-                return
-            if despertado:
-                self._despertar.clear()
-                self._parar.wait(4.0)  # que Windows termine de recolocar todo
-            self.revisar_una_vez()

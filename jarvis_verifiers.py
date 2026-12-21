@@ -19,13 +19,13 @@ Sin verificador a propósito:
   no hay nada que Jarvis pueda comprobar.
 """
 
+import re
 import time
 from collections.abc import Callable, Mapping
 from typing import Protocol
 
-import jarvis_displays
+import jarvis_barra_tareas
 import jarvis_media
-import jarvis_vision
 import jarvis_reminders
 import jarvis_routines
 from jarvis_actions import Verificacion, Verificador
@@ -55,19 +55,19 @@ def verificar_barras_de_tareas(
     *,
     espera: float = 1.5,
 ) -> Verificacion:
-    """Tras reajustar el escalado, cada barra de tareas debe quedar pegada a un borde."""
+    """Tras reajustar el escalado, cada barra debe estar en su borde y con el contenido a su medida."""
     time.sleep(espera)  # Explorer recoloca la barra unos instantes después
     try:
-        monitores = [(m.x, m.y, m.x + m.ancho, m.y + m.alto) for m in jarvis_vision.listar_monitores()]
-        barras = jarvis_displays.barras_de_tareas()
-    except OSError:
-        return Verificacion(None, "No pude leer la posición de las barras de tareas.")
-    if not barras:
-        return Verificacion(None, "No encontré barras de tareas visibles (¿ocultas automáticamente?).")
-    mal = [b for b in barras if not jarvis_displays.barra_bien_ubicada(b, monitores)]
-    if mal:
-        return Verificacion(False, f"{len(mal)} barra(s) de tareas siguen fuera de su sitio.")
-    return Verificacion(True, "Todas las barras de tareas están en su borde.")
+        revision = jarvis_barra_tareas.revisar()
+    except Exception:
+        return Verificacion(None, "No pude leer las barras de tareas.")
+    if revision.problemas:
+        return Verificacion(False, "; ".join(
+            f"la barra del monitor {p.numero} {p.motivo}" if p.numero else f"una barra {p.motivo}"
+            for p in revision.problemas) + ".")
+    if revision.ciegas or not revision.monitores:
+        return Verificacion(None, "No pude ver el contenido de las barras de tareas.")
+    return Verificacion(True, "Todas las barras de tareas se ven bien.")
 
 
 class VerifierHost(Protocol):
@@ -76,11 +76,15 @@ class VerifierHost(Protocol):
 
 def verificar_volumen(
     arguments: Mapping[str, object],
-    _result: object,
+    result: object,
     *,
     leer_volumen: Callable[[], int] = obtener_volumen_sistema,
 ) -> Verificacion:
-    esperado = int(arguments["percentage"])  # type: ignore[arg-type]
+    dicho = re.search(r"(\d+)%", str(result))  # «subí el volumen»: el nivel lo calculó la herramienta
+    esperado = arguments.get("percentage", int(dicho.group(1)) if dicho else None)
+    if esperado is None:
+        return Verificacion(None, "No hay un nivel que comprobar.")
+    esperado = int(esperado)  # type: ignore[call-overload]
     actual = leer_volumen()
     if abs(actual - esperado) <= TOLERANCIA_VOLUMEN:
         return Verificacion(True, f"Windows reporta el volumen en {actual}%.")

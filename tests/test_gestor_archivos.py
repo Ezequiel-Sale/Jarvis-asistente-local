@@ -1,6 +1,7 @@
 """Gestión de archivos, «ordená Descargas» y el portapapeles: en una carpeta temporal, sin la
 papelera real ni el portapapeles de Windows."""
 
+import banco_de_frases
 import os
 import tempfile
 import time
@@ -188,9 +189,8 @@ class AppTests(unittest.TestCase):
             JarvisApp._ruta_de_resultado(host, "#5")
 
     def test_routed_for_text_and_voice(self):
-        fuente = (Path(__file__).resolve().parent.parent / "jarvis_app_ordenes.py").read_text("utf-8")
-        self.assertIn("jarvis_gestor_archivos.detectar(text)", fuente)
-        self.assertIn("jarvis_gestor_archivos.detectar(transcript)", fuente)
+        with banco_de_frases.aparatos_inventados():  # lo escrito y lo dicho pasan por el mismo enrutador
+            self.assertEqual(banco_de_frases.ruta_de("ordená Descargas").herramienta, "organize_folder")
 
 
 if __name__ == "__main__":

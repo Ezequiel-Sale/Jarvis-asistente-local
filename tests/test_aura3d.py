@@ -252,6 +252,20 @@ class UbicacionesTests(unittest.TestCase):
         self.assertFalse(cambio)
         self.assertEqual(otra_vez, aparatos)
 
+    def test_el_nombre_y_el_lugar_son_los_de_la_vista_de_luces(self):
+        """2026-12-18 (lo notó el usuario): la tarjeta de la habitación decía «Foco del techo» y en Luces, «Cuarto»."""
+        import jarvis_aura3d
+
+        config = jarvis_aura3d.habitacion()
+        ubicaciones = {"f1": {"plantilla": "foco", "x": 0.0, "y": 1.5, "z": 1.5, "pared": "oeste"}}
+        plan = lambda lugar: jarvis_aura3d.plan_de_aparatos(
+            config, [{"id": "f1", "nombre": "Cuarto", "lugar": lugar}], [], ubicaciones)[0][0]
+        self.assertEqual((plan("cama")["nombre"], plan("cama")["lugar"]), ("Cuarto", "CAMA"))
+        self.assertEqual(plan("")["lugar"], "")  # lo movió del techo: no puede seguir diciendo TECHO
+        escena = (CARPETA / "escena.js").read_text(encoding="utf-8")
+        self.assertIn("ap.nombre = a.nombre || ap.nombre; ap.lugar = a.lugar ?? ap.lugar;", escena)
+        self.assertNotIn("if (!a.plantilla) { ap.nombre", escena)
+
     def test_mover_guarda_el_lugar_y_deja_de_ser_provisorio(self):
         ubicaciones = {}
         self.aura.plan_de_aparatos(self.config, [], [{"id": "e1"}, {"id": "e2"}], ubicaciones)

@@ -120,6 +120,14 @@ class AvisosDockerTests(unittest.TestCase):
         self.assertEqual(len(avisos), 1)
         self.assertIn("otro se detuvo solo (código 1)", avisos[0][1])
 
+    def test_detenido_o_en_pausa_no_esta_enfermo(self):
+        """Docker conserva la última salud: avisaba en cada arranque por uno apagado hacía dos días."""
+        for estado in ("exited", "paused"):
+            c = _c("ticketing-postgres-1", estado, salud="unhealthy", detalle="Exited (0) 2 days ago")
+            self.assertEqual(c.salud, "")
+            self._revisar(c)
+            self.assertEqual(self._revisar(c), [])
+
     def test_no_saludable_y_reinicios_necesitan_dos_revisiones(self):
         self._revisar(_c("jarvis-frigate"), _c("x"))
         self.assertEqual(self._revisar(_c("jarvis-frigate", salud="unhealthy"), _c("x", "restarting")), [])

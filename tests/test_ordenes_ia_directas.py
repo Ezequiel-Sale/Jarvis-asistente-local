@@ -179,7 +179,12 @@ class OrdenesDeLaIADirectasTests(unittest.TestCase):
 
     def test_bon_hdmi(self):
         self.assertEqual(jarvis_tv.detectar("Bon HDMI 2 en la tele"), ("tv_control", {"action": "hdmi2"}))
-        self.assertIsNone(jarvis_tv.detectar("Bon HDMI 12 en la tele"))  # ¿1 o 2? que decida la IA
+        # 2026-12-18: «dos en la tele» → «12 en…»; la IA puso HDMI 1 y hubo que repetir.
+        for frase in ("Bond HDMI 2 en la tele", "Bon HDMI 12 en la tele", "Bon HDMI 12 en Atelier"):
+            with self.subTest(frase=frase):
+                self.assertEqual(jarvis_tv.detectar(frase), ("tv_control", {"action": "hdmi2"}))
+        self.assertEqual(jarvis_tv.detectar("Bon HDMI 1 en la tele"), ("tv_control", {"action": "hdmi1"}))
+        self.assertIsNone(jarvis_tv.detectar("Bon HDMI 12"))  # ¿1 o 2? que decida la IA
 
     def test_luz_a_sol(self):
         from unittest.mock import patch
@@ -196,6 +201,35 @@ class OrdenesDeLaIADirectasTests(unittest.TestCase):
         for frase in ("Clima A C", "Clima hace", "Que climase?"):
             with self.subTest(frase=frase):
                 self.assertEqual(clima.detectar_comando(frase), ("get_weather", {}))
+
+    # 2026-12-18
+    def test_color_antes_de_la_luz(self):
+        from unittest.mock import patch
+
+        import jarvis_focos
+
+        focos = [jarvis_focos.Foco("Cuarto", "a", "", "k", 3.5, "techo"), jarvis_focos.Foco("PC", "b", "", "k", 3.5, "pc")]
+        with patch.object(jarvis_focos, "cargar", return_value=focos):
+            self.assertEqual(jarvis_focos.detectar("Coloca un color azul en la luz de la PC"),
+                             ("lights_control", {"action": "color", "light": "la pc", "color": "azul"}))
+            self.assertEqual(jarvis_focos.detectar("Poné rojo en todas las luces"),
+                             ("lights_control", {"action": "color", "light": "todas", "color": "rojo"}))
+            self.assertEqual(jarvis_focos.detectar("Coloca la luz de la PC en verde"),
+                             ("lights_control", {"action": "color", "light": "la pc", "color": "verde"}))
+            self.assertIsNone(jarvis_focos.detectar("Coloca un color azul en la luz de la cámara"))
+
+    def test_cable_y_luego_otra_orden(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        import jarvis_routines
+        from jarvis_app import JarvisApp
+
+        app = JarvisApp.__new__(JarvisApp)
+        texto = jarvis_commands.limpiar_transcripcion_voz("Desactiva el cable Ethernet y luego hable el navegador")
+        with patch.object(jarvis_routines, "buscar_rutina_por_frase",
+                          side_effect=lambda t: SimpleNamespace(steps=()) if t == "abre el navegador" else None):
+            self.assertEqual(app._split_orders(texto), ["Desactiva el cable Ethernet", "abre el navegador"])
 
 
 if __name__ == "__main__":

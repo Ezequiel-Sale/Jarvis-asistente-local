@@ -505,6 +505,7 @@ _TECLAS = {
     "izquierda": 0x25, "left": 0x25, "derecha": 0x27, "right": 0x27,
     "impr": 0x2C, "printscreen": 0x2C,
     "volumen+": 0xAF, "volumeup": 0xAF, "volumen-": 0xAE, "volumedown": 0xAE, "silencio": 0xAD, "mute": 0xAD,
+    "plus": 0xBB, "minus": 0xBD,
     "playpause": 0xB3, "play": 0xB3, "siguiente": 0xB0, "next": 0xB0, "anterior": 0xB1, "prev": 0xB1,
     **{f"f{n}": 0x6F + n for n in range(1, 25)},
     **{chr(c): ord(chr(c).upper()) for c in range(ord("a"), ord("z") + 1)},

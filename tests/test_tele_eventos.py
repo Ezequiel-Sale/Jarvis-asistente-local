@@ -150,6 +150,128 @@ class PreguntarEntradaTests(unittest.TestCase):
         self.assertEqual(self.preguntar(["hdmi2"], hay=False), ([], 0, 0))
 
 
+class UsoComoMonitorTests(unittest.TestCase):
+    """2026-12-20 (pedido del usuario): la tele solo cuenta como monitor en HDMI 2; en cualquier otra cosa (apagada, una
+    app, el inicio, otra entrada) tiene que saltar el cartel para desactivar esa pantalla."""
+
+    def setUp(self):
+        import jarvis_app_tv
+
+        prueba = self
+
+        class Reloj:
+            """``root.after`` a mano: ``pasar`` corre lo que ya venció."""
+
+            def __init__(self):
+                self.ahora, self.tareas, self.numero = 0, {}, 0
+
+            def after(self, ms, funcion):
+                self.numero += 1
+                self.tareas[self.numero] = (self.ahora + ms, funcion)
+                return self.numero
+
+            def after_cancel(self, numero):
+                self.tareas.pop(numero, None)
+
+            def pasar(self, ms):
+                self.ahora += ms
+                for numero, (cuando, funcion) in sorted(self.tareas.items()):
+                    if cuando <= self.ahora and self.tareas.pop(numero, None):
+                        funcion()
+
+        class Host(jarvis_app_tv.TvMixin):
+            def _tv_preguntar_entrada(self, recien):
+                pass  # ADB: lo contesta ``entrada`` a mano
+
+            def _tv_repasar_entrada(self):
+                pass
+
+            def _handle_device_event(self, disparador, detalle=""):
+                if disparador == rutinas.DISPARADOR_TELE_SIN_ENTRADA and rutinas.dejo_la_entrada(detalle, "HDMI 2"):
+                    prueba.carteles += 1
+
+        self.carteles = 0
+        self.host = Host()
+        self.host.root = self.reloj = Reloj()
+        self.host.tv = Mock()
+        self.host.tv.nombre_app = lambda paquete: paquete
+
+    def tele(self, encendida, app="", conectada=True):
+        self.host.tv.estado = Mock(encendida=encendida, app=app, conectada=conectada, vinculada=True)
+        self.host._tv_eventos()
+
+    def en_hdmi(self, entrada):
+        self.tele(True, PAQUETE_ENTRADA)
+        self.host._on_tv_entrada(entrada, True)
+        self.reloj.pasar(11_000)
+
+    def test_salta_al_dejar_hdmi_2_por_lo_que_sea(self):
+        for nombre, cambiar in (("apagarla", lambda: self.tele(False)), ("una app", lambda: self.tele(True, YOUTUBE)),
+                                ("el inicio", lambda: self.tele(True, "com.google.android.apps.tv.launcherx")),
+                                ("otra entrada", lambda: self.host._on_tv_entrada("hdmi1", False))):
+            with self.subTest(nombre):
+                self.setUp()
+                self.en_hdmi("hdmi2")
+                self.assertEqual(self.carteles, 0)
+                cambiar()
+                self.reloj.pasar(5_000)
+                self.assertEqual(self.carteles, 0)  # todavía puede estar cambiando
+                self.reloj.pasar(6_000)
+                self.assertEqual(self.carteles, 1)
+
+    def test_si_vuelve_enseguida_no_salta(self):
+        self.en_hdmi("hdmi2")
+        self.tele(True, YOUTUBE)
+        self.reloj.pasar(4_000)
+        self.en_hdmi("hdmi2")
+        self.reloj.pasar(60_000)
+        self.assertEqual(self.carteles, 0)
+
+    def test_una_vez_sola_aunque_siga_cambiando_de_app(self):
+        self.en_hdmi("hdmi2")
+        self.tele(True, YOUTUBE)
+        for app in (TWITCH, YOUTUBE, TWITCH):  # los avisos seguidos tampoco demoran el cartel
+            self.reloj.pasar(4_000)
+            self.tele(True, app)
+        self.reloj.pasar(60_000)
+        self.assertEqual(self.carteles, 1)
+
+    def test_al_abrir_jarvis_con_la_tele_en_otra_cosa(self):
+        for encendida, app in ((False, ""), (True, YOUTUBE)):
+            with self.subTest(encendida=encendida):
+                self.setUp()
+                self.tele(encendida, app)
+                self.reloj.pasar(11_000)
+                self.assertEqual(self.carteles, 1)
+        self.setUp()
+        self.en_hdmi("hdmi2")  # ya estaba en HDMI 2: se está usando
+        self.reloj.pasar(60_000)
+        self.assertEqual(self.carteles, 0)
+
+    def test_al_prenderla_se_mira_de_nuevo(self):
+        self.tele(False)
+        self.reloj.pasar(11_000)
+        self.tele(True, "com.google.android.apps.tv.launcherx")
+        self.reloj.pasar(11_000)
+        self.assertEqual(self.carteles, 2)
+
+    def test_apagada_del_todo_al_abrir_jarvis(self):
+        self.tele(None, conectada=False)
+        self.reloj.pasar(60_000)
+        self.assertEqual(self.carteles, 0)  # sin conexión no se sabe
+        self.host._tv_sin_conexion()
+        self.assertEqual(self.carteles, 1)
+        self.host._tv_sin_conexion()
+        self.assertEqual(self.carteles, 1)
+
+    def test_un_corte_de_wifi_no_salta(self):
+        self.en_hdmi("hdmi2")
+        self.tele(None, conectada=False)
+        self.host._tv_sin_conexion()
+        self.reloj.pasar(600_000)
+        self.assertEqual(self.carteles, 0)
+
+
 class CoincidenciaTests(unittest.TestCase):
     def test_app(self):
         self.assertTrue(rutinas.app_tele_coincide(f"YouTube|{YOUTUBE}", "youtube"))
@@ -205,6 +327,19 @@ class RutinasTeleTests(unittest.TestCase):
             self.crear("Mal", "tv_input", ["HDMI 9"])
         self.assertTrue(rutinas.hay_rutinas_activas(rutinas.DISPARADOR_TELE_ENTRADA))
         self.assertFalse(rutinas.hay_rutinas_activas(rutinas.DISPARADOR_TELE_PROTECTOR))
+
+    def test_al_dejar_la_entrada(self):
+        hdmi2 = self.crear("Sin monitor", "tv_left_input", ["HDMI 2"])
+        cualquiera = self.crear("Sin HDMI", "tv_left_input")
+        ids = lambda cambio: self.ids(rutinas.DISPARADOR_TELE_SIN_ENTRADA, cambio)
+        self.assertEqual(ids("|hdmi2"), [hdmi2, cualquiera])
+        self.assertEqual(ids("hdmi1|hdmi2"), [hdmi2])
+        self.assertEqual(ids("|?"), [hdmi2, cualquiera])
+        self.assertEqual(ids("hdmi2|?"), [])
+        self.assertEqual(ids("|hdmi1"), [cualquiera])
+        self.assertEqual(ids("hdmi2|hdmi1"), [])
+        self.assertEqual(rutinas.describir_disparador(rutinas.DISPARADOR_TELE_SIN_ENTRADA, "", (), ("HDMI 2",)),
+                         "cuando la tele deja HDMI 2 (apagada, una app u otra entrada)")
 
     def test_prender_apagar_y_textos(self):
         prender = self.crear("Al prender", "tv_on")

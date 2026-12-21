@@ -310,7 +310,8 @@ _LEER = re.compile(_PREFIJO + r"(?:lee|leeme|lei|leer|que\s+dice|que\s+me\s+(?:d
                    r"el\s+whatsapp\s+de\s+)?(?P<chat>.+?)(?:\s+(?:en|por)\s+(?:whatsapp|wasap))?$")
 _ENVIAR = re.compile(
     r"^(?:(?:hey|oye)\s+)?(?:jarvis[,\s]+)?(?:mand[aá]le|envi[aá]le|escrib[ií]le|dec[ií]le|mand[aá]les|escrib[ií]les)\s+"
-    r"(?:a\s+)?(?P<chat>.+?)(?:\s+por\s+(?:whats\s*app|wasap))?(?:\s+que\s+|\s+diciendo\s+que\s+|\s*:\s*)(?P<texto>.+)$",
+    # «mandale un mensaje a Juan diciendo que…» (2026-12-20: buscaba un chat llamado «un mensaje a Juan»)
+    r"(?:(?:un\s+)?(?:mensaje|whats\s*app|wasap|texto)\s+(?:por\s+whats\s*app\s+)?)?(?:a\s+)?(?P<chat>.+?)(?:\s+por\s+(?:whats\s*app|wasap))?(?:\s+que\s+|\s+diciendo\s+que\s+|\s*:\s*)(?P<texto>.+)$",
     re.IGNORECASE)
 
 
@@ -321,6 +322,11 @@ def detectar(texto: str) -> tuple[str, dict[str, object]] | None:
         return ("whatsapp_unread", {})
     if (m := _ENVIAR.match(original)) is not None:
         return ("whatsapp_send", {"chat": m.group("chat").strip(" ,")[:60], "text": m.group("texto").strip()[:1000]})
+    if re.fullmatch(_PREFIJO.lstrip("^") + r"(?:me\s+(?:escribio|hablo|mando\s+(?:un\s+)?mensaje)\s+alguien|alguien\s+me\s+escribio|tengo\s+mensajes(?:\s+nuevos)?)", consulta):
+        return ("whatsapp_unread", {})
+    if (m := re.fullmatch(_PREFIJO.lstrip("^") + r"(?:lee|leeme)\s+(?:los\s+(?:ultimos\s+)?mensajes|el\s+(?:ultimo\s+)?mensaje|lo\s+(?:ultimo\s+)?que\s+me\s+(?:mando|escribio))\s+(?:de\s+)?(?P<chat>.+)", consulta)) is not None \
+            and "whatsapp" not in consulta and "wasap" not in consulta:
+        return ("whatsapp_read", {"chat": _recortar_chat(original, m.group("chat"))[:60]})
     if "whatsapp" in consulta or "wasap" in consulta:
         if (m := _LEER.match(consulta)) is not None:
             return ("whatsapp_read", {"chat": _recortar_chat(original, m.group("chat"))[:60]})
