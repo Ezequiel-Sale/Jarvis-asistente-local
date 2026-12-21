@@ -52,6 +52,9 @@ FALLOS_PARA_RECONECTAR = 3
 # El foco cierra la conexión a los ~30 s sin recibir nada (medido 2026-12-18) y el envío siguiente se perdía sin
 # error: con un juego, que manda poco, las luces dejaban de responder. Con la conexión quieta se le manda un aviso.
 AVISO_DE_VIDA_S = 8
+COMPROBAR_S = 0.4  # después de apagarlo o prenderlo, cuánto se espera para preguntarle si hizo caso
+ESPERA_ESTADO_S = 1.5
+INTENTOS_LUZ = 5
 REPASO_S = 2  # y cada tanto se repite el último color, por si uno se perdió
 
 
@@ -229,6 +232,21 @@ class _Emisor(threading.Thread):
         self._valor: str | None = None
         self._encargos: list[dict] = []
         self._fin = False
+        self._a_oscuras = False  # lo que se quiere
+        self._oscuro = False  # lo que se le mandó
+        self._al_volver: str | None = None
+        self._comprobar: float | None = None  # cuándo preguntarle al foco si hizo caso
+        self._pedido_en, self._intentos = 0.0, 0
+
+    def a_oscuras(self, si: bool, al_volver: str | None = None) -> None:
+        """Apaga el foco un rato sin soltarlo y, al volver, lo prende con el último color mandado. ``al_volver``: el color
+        que va a tener casi seguro; se le deja puesto (al mínimo) justo antes de apagarlo, porque al prenderse muestra por un
+        instante el último que tuvo. Las dos cosas se comprueban preguntándole al foco (``_vigilar``)."""
+        with self._condicion:
+            self._al_volver = al_volver
+            if si != self._a_oscuras:
+                self._a_oscuras, self._destello = si, []
+                self._condicion.notify()
 
     def mandar(self, valor: str) -> None:
         with self._condicion:
@@ -243,7 +261,7 @@ class _Emisor(threading.Thread):
     def destellar(self, pasos: list[tuple[float, str]], duracion: float) -> None:
         """Una seguidilla de colores (segundos, valor del DP 28) y después vuelve a lo último que se mandó. Una nueva
         reemplaza a la que esté en curso; si el foco no está conectado, se pierde (no se guarda para después)."""
-        if not self.conectado:
+        if not self.conectado or self._a_oscuras:
             return
         ahora = time.monotonic()
         with self._condicion:
@@ -253,6 +271,8 @@ class _Emisor(threading.Thread):
     def _pendiente(self, ultimo: str | None) -> bool:
         if self._fin or self._encargos or self._destello and self._destello[0][0] <= time.monotonic():
             return True
+        if self._a_oscuras or self._oscuro:
+            return self._a_oscuras != self._oscuro
         return not self._destello and self._valor not in (None, ultimo)
 
     def cerrar(self) -> None:
@@ -276,7 +296,8 @@ class _Emisor(threading.Thread):
                 dispositivo.set_socketPersistent(True)  # desde acá, una sola conexión hasta el final
                 _con_paciencia(lambda: dispositivo.set_multiple_values(
                     {focos_mod._dp(dispositivo, "switch", "20"): True,
-                     focos_mod._dp(dispositivo, "mode", "21"): "colour"}), no_responde, lambda: self._fin)
+                     focos_mod._dp(dispositivo, "mode", "21"): "colour"} if not self._a_oscuras else {"20": False}),
+                    no_responde, lambda: self._fin)
             except Exception:
                 _cerrar(dispositivo)
                 raise
@@ -305,14 +326,20 @@ class _Emisor(threading.Thread):
                         self._condicion.wait_for(lambda: self._fin, REINTENTO_FOCO_S)
                     continue
                 self.error, ultimo, fallos, revisar, enviado = None, None, 0, time.monotonic() + 1, time.monotonic()
+                self._oscuro, self._comprobar = self._a_oscuras, None  # al conectar se prende, salvo que tenga que estar a oscuras
+                if self._oscuro:
+                    self._comprobar, self._pedido_en, self._intentos = time.monotonic(), time.monotonic(), 0
                 self._marcar(True)
             with self._condicion:
                 espera = max(0.0, self._destello[0][0] - time.monotonic()) if self._destello else 1
+                if self._comprobar is not None:
+                    espera = min(espera, max(0.0, self._comprobar - time.monotonic()))
                 self._condicion.wait_for(lambda: self._pendiente(ultimo), min(1, espera))
                 encargos, self._encargos = self._encargos, []
                 valor = None if self._destello else self._valor
                 while self._destello and self._destello[0][0] <= time.monotonic():
                     valor = self._destello.pop(0)[1] or self._valor  # atrasado, los pasos viejos se saltean
+                a_oscuras = self._a_oscuras
             if self._fin:
                 break
             ahora = time.monotonic()
@@ -325,7 +352,27 @@ class _Emisor(threading.Thread):
                     with self._condicion:
                         self._encargos = encargos + self._encargos
                     continue
-            if not encargos and valor == ultimo and not self._destello:
+            if a_oscuras or self._oscuro:
+                if a_oscuras != self._oscuro:
+                    if a_oscuras and self._al_volver:
+                        self._enviar(lambda: dispositivo.set_value(focos_mod._dp(dispositivo, "music", "28"),
+                                                                   "0" + self._al_volver[1:9] + "000a" + "0" * 8, nowait=True))
+                    encargos.append(self._orden_luz(a_oscuras, valor))
+                    ultimo, self._oscuro = None, a_oscuras
+                    self._pedido_en, self._intentos, self._comprobar = ahora, 0, ahora + COMPROBAR_S
+                if a_oscuras:
+                    valor = None
+            if self._comprobar is not None and ahora >= self._comprobar:
+                orden = self._vigilar(dispositivo, a_oscuras, valor)
+                if orden:
+                    encargos.append(orden)
+                if self._intentos >= INTENTOS_LUZ:
+                    logging.warning("Luces: «%s» no hace caso; vuelvo a abrir la conexión.", self.foco.nombre)
+                    _cerrar(dispositivo)
+                    dispositivo = None
+                    continue
+                ahora = time.monotonic()
+            if not encargos and valor == ultimo and not self._destello and not a_oscuras:
                 if ahora - enviado > REPASO_S and valor is not None:
                     ultimo = None
                 elif ahora - enviado > AVISO_DE_VIDA_S:
@@ -347,6 +394,46 @@ class _Emisor(threading.Thread):
                 dispositivo = None
         if dispositivo is not None:
             _cerrar(dispositivo)
+
+    @staticmethod
+    def _orden_luz(a_oscuras: bool, valor: str | None) -> dict:
+        """Al prender, el color va en la misma orden: si no, se prendía con el de antes."""
+        return {"20": False} if a_oscuras else {"20": True, "21": "colour", **({"24": valor[1:13]} if valor else {})}
+
+    def _vigilar(self, dispositivo, a_oscuras: bool, valor: str | None) -> dict | None:
+        """El vigilante [2026-12-21, pedido del usuario]: le pregunta al foco cómo está de verdad y, si no es lo pedido,
+        devuelve la orden para repetir. A oscuras sigue mirando cada ``REPASO_S``; ya prendido, con una vez alcanza."""
+        prendido = self._prendido(dispositivo)
+        ahora, que = time.monotonic(), "apagado" if a_oscuras else "prendido"
+        if prendido is (not a_oscuras):
+            if self._pedido_en:
+                logging.info("Luces: «%s» quedó %s (comprobado a los %.1f s%s).", self.foco.nombre, que, ahora - self._pedido_en,
+                             f", {self._intentos} intentos de más" if self._intentos else "")
+            self._pedido_en, self._intentos = 0.0, 0
+            self._comprobar = ahora + REPASO_S if a_oscuras else None
+            return None
+        self._intentos += 1
+        self._pedido_en = self._pedido_en or ahora
+        self._comprobar = ahora + COMPROBAR_S
+        logging.info("Luces: «%s» tendría que estar %s y %s; repito la orden.", self.foco.nombre, que,
+                     "no contesta" if prendido is None else "no lo está")
+        return self._orden_luz(a_oscuras, valor)
+
+    @staticmethod
+    def _prendido(dispositivo) -> bool | None:
+        """Lo que dice el foco por la misma conexión (no acepta otra). None: no contestó."""
+        _vaciar(dispositivo)  # los avisos viejos, para no confundirlos con la respuesta
+        for _ in range(2):  # la primera puede ser el aviso de otra orden, sin el encendido
+            try:
+                if getattr(dispositivo, "socket", None) is not None:
+                    dispositivo.socket.settimeout(ESPERA_ESTADO_S)
+                estado = (dispositivo.status() or {}).get("dps") or {}
+            except Exception:
+                logging.debug("Un foco no dijo cómo está.", exc_info=True)
+                return None
+            if "20" in estado:
+                return bool(estado["20"])
+        return None
 
     def _enviar(self, trabajo) -> bool:
         try:

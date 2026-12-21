@@ -9,6 +9,7 @@ import time
 import tkinter as tk
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -589,6 +590,188 @@ class JuegoTests(Base):
             lector.leer(self._pantalla(1.0, largo=370))
         self.assertAlmostEqual(lector.leer(self._pantalla(0.5, largo=370)), 0.5, delta=0.02)
 
+    # --- El diseño de diciembre de 2026 (medido en la grabación del usuario del 2026-12-21) ---
+    @staticmethod
+    def _rosa(vida, *, antes=None, fondo=(70, 80, 100), critica=False, claro=True, aparece=False, segunda=None):
+        """La barra nueva: ``antes`` es la vida de antes del golpe (lo recién perdido va en rojo vivo)."""
+        imagen = np.zeros((160, 480, 3), dtype=np.uint8)
+        imagen[:] = fondo
+        marco, ancho = (39, 38, 56), 242
+        if vida is not None:
+            queda = (255, 48, 64) if critica and claro else (156, 18, 18) if critica else (
+                217, 159, 179) if aparece else (254, 223, 255)
+            falta = (156, 18, 18) if critica else (178, 145, 156)
+            imagen[37:59, 82:328], fin = marco, 84 + round(ancho * vida)
+            imagen[39:57, 84:326], imagen[39:57, 84:fin] = falta, queda
+            if antes is not None:
+                hasta = 84 + round(ancho * antes)
+                imagen[39:57, fin + 1:hasta] = (255, 79, 89)
+                imagen[39:57, hasta:hasta + 1] = marco
+            if vida < 0.99:
+                imagen[39:57, fin:fin + 2] = marco
+            imagen[39:57, 202:208], imagen[39:57, 204:206] = marco, (251, 244, 248)
+        if segunda:
+            imagen[77:99, 82:256], imagen[79:97, 84:254] = marco, segunda
+        return imagen
+
+    def test_barra_nueva(self):
+        lector = juego.LectorRosa()
+        for fondo in ((70, 80, 100), (20, 18, 25), (225, 228, 235), (140, 60, 70)):
+            for vida in (1.0, 0.89, 0.72, 0.54, 0.46, 0.28, 0.19, 0.0):
+                with self.subTest(vida=vida, fondo=fondo):
+                    self.assertAlmostEqual(lector.leer(self._rosa(vida, fondo=fondo)), vida, delta=0.012)
+                    self.assertFalse(lector.rojo)
+            self.assertAlmostEqual(lector.leer(self._rosa(0.72, antes=0.8, fondo=fondo)), 0.72, delta=0.012)
+            self.assertTrue(lector.rojo)
+            self.assertIsNone(lector.leer(self._rosa(None, fondo=fondo)))
+
+    def test_con_poca_vida_late_y_la_vida_no_cambia(self):
+        lector = juego.LectorRosa()
+        for vida in (0.14, 0.045):
+            for claro in (True, False):  # lo que queda, igual de oscuro que lo perdido: solo la raya lo separa
+                self.assertAlmostEqual(lector.leer(self._rosa(vida, critica=True, claro=claro, fondo=(140, 40, 50))), vida, delta=0.01)
+                self.assertTrue(lector.critica)
+
+    def test_una_pelea_entera_con_la_barra_nueva(self):
+        """2026-12-21: 45 minutos de juego y ni un golpe, porque la barra cambió de diseño."""
+        ojo, marcador, ahora, golpes = juego.Ojo(juego.GTA6), juego.Marcador(), 0.0, 0
+        cuadros = [self._rosa(None)] * 20 + [self._rosa(1.0, aparece=True)] + [self._rosa(1.0)] * 10
+        antes = 1.0
+        for vida in (0.89, 0.8, 0.72, 0.6, 0.46, 0.28):
+            cuadros += [self._rosa(vida, antes=antes)] * 6 + [self._rosa(vida)] * 12
+            antes = vida
+        for vida in (0.14, 0.045):
+            cuadros += [self._rosa(vida, critica=True, claro=i % 6 < 3) for i in range(24)]
+        for imagen in cuadros:
+            vista = ojo.leer(imagen, 1440)
+            golpes += marcador.anotar(vista.vida, ahora, vista.combate, vista.rojo) > 0
+            ahora += 0.05
+        self.assertEqual(golpes, 8)
+        self.assertAlmostEqual(marcador.vida, 0.045, delta=0.01)
+        self.assertTrue(marcador.en_combate(ahora))
+        for _ in range(60):  # la barra se va unos segundos después del último golpe
+            marcador.anotar(ojo.leer(self._rosa(None), 1440).vida, ahora)
+            ahora += 0.05
+        self.assertTrue(marcador.muerto)
+
+    def test_reconoce_cada_diseno_y_no_se_confunde_cuando_aparece(self):
+        ojo = juego.Ojo(juego.GTA6)
+        self.assertIsNone(ojo.leer(self._rosa(1.0, aparece=True), 1440).vida)  # el lector viejo leía «vida 0»
+        self.assertIsNone(ojo._conocido)
+        for _ in range(3):
+            vista = ojo.leer(self._rosa(0.72), 1440)
+        self.assertAlmostEqual(vista.vida, 0.72, delta=0.012)
+        vieja = np.zeros((164, 490, 3), dtype=np.uint8) + 255
+        vieja[:130, :480] = self._pantalla(0.5)
+        ojo = juego.Ojo(juego.GTA6)
+        for _ in range(4):
+            vista = ojo.leer(vieja, 1409)
+        self.assertAlmostEqual(vista.vida, 0.5, delta=0.015)
+
+    def test_la_barra_nueva_en_otra_resolucion(self):
+        from PIL import Image
+
+        ojo, grande = juego.Ojo(juego.GTA6), self._rosa(0.6)
+        chica = np.asarray(Image.fromarray(grande).resize((360, 120), Image.Resampling.BILINEAR))  # 1080 px de alto
+        for _ in range(4):
+            vista = ojo.leer(chica, 1080)
+        self.assertAlmostEqual(vista.vida, 0.6, delta=0.02)
+
+    def test_la_pantalla_de_muerte(self):
+        rng = np.random.default_rng(3)
+        gris = rng.integers(20, 220, (72, 2560, 1)).astype(np.float32)
+        muerte = (gris * (1.0, 0.12, 0.16) + (30, 0, 0)).clip(0, 255).astype(np.uint8)
+        muerte[20:40, 900:1400] = 255  # algo blanco encima no la esconde
+        self.assertTrue(juego.pantalla_de_muerte(muerte))
+        poca_vida = (gris * (0.9, 0.75, 0.7)).astype(np.uint8)  # teñido, no rojo
+        poca_vida[:, :600] = muerte[:, :600]  # los bordes, sí
+        calle = rng.integers(0, 255, (72, 2560, 3)).astype(np.uint8)
+        for otra in (poca_vida, calle, np.zeros_like(calle), np.full_like(calle, 250)):
+            self.assertFalse(juego.pantalla_de_muerte(otra))
+
+    def test_morir_de_un_tiro_con_media_vida(self):
+        """2026-12-21: la barra se va sin mostrar el golpe final; con más del 35 % no se enteraba."""
+        m = juego.Marcador()
+        for i, vida in enumerate([0.6] * 20 + [None] * 40):
+            m.anotar(vida, i * 0.05)
+        self.assertFalse(m.muerto)  # se escondió: no dice nada
+        m.anotar(None, 3.0, muerte=True)
+        self.assertTrue(m.muerto)
+        self.assertEqual(juego.color_vida(m.vida, m.muerto), (0, 1000, juego.BRILLO_MINIMO))
+        for i in range(300):  # el cartel y la pantalla negra: muerto todo ese rato
+            m.anotar(None, 3.0 + i * 0.05, muerte=True)
+            self.assertTrue(m.muerto)
+        m.anotar(None, 18.0)  # se ve el juego otra vez: reapareció
+        self.assertEqual((m.muerto, m.vida), (False, 1.0))
+        for i in range(1000):  # si la pantalla se quedara así, el foco no queda apagado para siempre ni titila
+            m.anotar(None, 20.0 + i * 0.05, muerte=True)
+            self.assertEqual(m.muerto, i * 0.05 <= juego.ESPERA_TRAS_MORIR_S)
+        nuevo = juego.Marcador()  # en el menú, antes de ver la barra, una pantalla roja no es una muerte
+        nuevo.anotar(None, 0.0, muerte=True)
+        self.assertFalse(nuevo.muerto)
+
+    def test_la_muerte_se_nota_apenas_se_va_la_barra(self):
+        """2026-12-21: hasta que salía el cartel (~2 s) el techo seguía en el color de la vida (amarillo)."""
+        gris = np.random.default_rng(3).integers(20, 220, (72, 2560, 1)).astype(np.float32)
+        destenida = (gris * (1.0, 0.7, 0.75)).astype(np.uint8)
+        roja = (gris * (1.0, 0.12, 0.16) + (30, 0, 0)).clip(0, 255).astype(np.uint8)
+        calle = np.random.default_rng(4).integers(0, 255, (72, 2560, 3)).astype(np.uint8)
+        negra = np.zeros_like(calle)
+        reloj = [0.0]
+
+        def ver(pantalla, franja, segundos, sin_barra=1.0):
+            visto = []
+            for _ in range(round(segundos / 0.1)):
+                reloj[0] += 0.1
+                visto.append(pantalla.anotar(franja if isinstance(franja, list) else [franja] * 2, sin_barra, reloj[0]))
+            return visto
+
+        pantalla = juego.PantallaMuerte()
+        self.assertFalse(any(ver(pantalla, destenida, 1, sin_barra=60)))  # sin barra hace rato: un atardecer
+        self.assertFalse(any(ver(pantalla, [destenida, calle], 1)))  # solo la mitad
+        self.assertEqual(ver(pantalla, destenida, 0.3), [False, False, True])
+        # Lo que pasó de verdad: a los 0,7 s la imagen deja de parecer desteñida y recién a los 2 s llega el rojo.
+        for franja, segundos in ((calle, 1.5), (roja, 4), (calle, 0.5), (roja, 0.3), (negra, 8)):
+            self.assertTrue(all(ver(pantalla, franja, segundos)))
+        self.assertFalse(pantalla.barra(reloj[0]))  # un cuadro suelto leído como barra no la termina
+        self.assertTrue(all(ver(pantalla, calle, 0.9)))
+        self.assertFalse(ver(pantalla, calle, 0.5)[-1])
+        self.assertFalse(any(ver(pantalla, roja, 5)))  # ni empieza otra apenas reaparece
+        self.assertTrue(pantalla.barra(reloj[0]))  # con la barra a la vista, sí se puede volver a morir
+        self.assertTrue(ver(pantalla, roja, 0.5, sin_barra=90)[-1])  # el rojo pleno vale siempre
+        self.assertFalse(pantalla.barra(reloj[0]))
+        self.assertTrue(pantalla.barra(reloj[0] + 1))  # la barra que sigue ahí: reapareció
+        ver(pantalla, destenida, 0.5)
+        self.assertFalse(ver(pantalla, calle, 6)[-1])  # nunca llegó el rojo: no era una muerte
+
+    def test_la_barra_de_concentracion_sola_se_conoce(self):
+        imagen = self._rosa(None)
+        imagen[49:71, 82:270], imagen[51:69, 84:268] = (39, 38, 56), (208, 172, 255)
+        self.assertTrue(juego.LectorRosa().en_combate(imagen, None))
+        self.assertFalse(juego.barra_desconocida(imagen))
+
+    def test_correr_no_es_combate(self):
+        lector = juego.LectorRosa()
+        energia, concentracion = (150, 255, 255), (208, 172, 255)
+        self.assertFalse(lector.en_combate(self._rosa(1.0, segunda=energia), 1.0))
+        self.assertTrue(lector.en_combate(self._rosa(0.8, segunda=concentracion), 0.8))
+        self.assertTrue(lector.en_combate(self._rosa(0.8), 0.8))
+        self.assertFalse(lector.en_combate(self._rosa(None), None))
+
+    def test_una_barra_desconocida_se_guarda_una_vez(self):
+        otra = np.zeros((160, 480, 3), dtype=np.uint8) + 90
+        otra[37:59, 82:360], otra[39:57, 84:358] = (30, 30, 40), (120, 240, 120)
+        ojo = juego.Ojo(juego.GTA6)
+        guardadas = []
+        with patch.object(juego.Ojo, "_guardar", lambda self, _i: (guardadas.append(1), setattr(self, "_guardada", True))):
+            for _ in range(200):
+                ojo.leer(otra, 1440)
+            self.assertEqual(len(guardadas), 1)
+            ojo = juego.Ojo(juego.GTA6)
+            for _ in range(200):
+                ojo.leer(self._rosa(None), 1440)
+        self.assertEqual(len(guardadas), 1)
+
     def test_colores_de_la_vida(self):
         self.assertEqual([juego.color_vida(v)[0] for v in (1.0, 0.75, 0.5, 0.1, 0.0)], [120, 82, 45, 0, 0])
         self.assertEqual(juego.color_vida(0.3, muerto=True), (0, 1000, juego.BRILLO_MINIMO))
@@ -696,9 +879,9 @@ class JuegoTests(Base):
         marcador = juego.Marcador()
         marcador.anotar(None, 0.0)
         self.assertFalse(marcador.en_combate(0.0))
-        marcador.anotar(None, 0.05, concentracion=True)
+        marcador.anotar(None, 0.05, combate=True)
         self.assertFalse(marcador.en_combate(0.05))  # una lectura suelta no alcanza
-        marcador.anotar(None, 0.1, concentracion=True)
+        marcador.anotar(None, 0.1, combate=True)
         self.assertTrue(marcador.en_combate(0.1))
         marcador.anotar(None, 0.15)
         self.assertTrue(marcador.en_combate(4))
@@ -765,11 +948,67 @@ class JuegoTests(Base):
         self.assertGreaterEqual(rojos[0], 990)
         self.assertLess(rojos[-1], 60)  # se desvaneció
         mundo["vista"] = juego.Mirada(True, 0.0)
-        self._hasta(lambda: falsos["id0"].dps["28"] == musica.valor_control(0, 1000, juego.BRILLO_MINIMO, 1))
-        mundo["abierto"] = False
+        self._hasta(lambda: falsos["id0"].dps["20"] is False)  # murió: el techo se apaga, sin mandarle más colores
+        cuantas = len(falsos["id0"].ordenes)
+        time.sleep(0.3)
+        self.assertFalse([o for o in falsos["id0"].ordenes[cuantas:] if o[0] == "dp"])
+        self.assertTrue(falsos["id1"].dps["20"])
+        mundo["vista"] = juego.Mirada(True, 1.0)
+        self._hasta(lambda: falsos["id0"].dps["20"] is True)  # reapareció: se prende ya en verde, al 40 %
+        self.assertEqual(falsos["id0"].dps["24"], focos.hsv_a_hex(120, 1000, 400))
+        self._hasta(lambda: self._color(falsos["id0"]) == "10078")
+        mundo["vista"] = juego.Mirada(True, 0.0)
+        self._hasta(lambda: falsos["id0"].dps["20"] is False)
+        mundo["abierto"] = False  # cerrar el juego estando muerto: vuelven igual a como estaban
         self._hasta(lambda: not musica.SINCRO.activa)
         self.assertEqual((falsos["id0"].dps["20"], falsos["id0"].dps["21"]), (False, "white"))
         self.assertEqual((falsos["id1"].dps["20"], falsos["id1"].dps["21"], falsos["id1"].dps["25"]), (True, "scene", escena))
+
+    def _emisor(self, falso):
+        foco = focos.Foco("Techo", "id0", "", "k", 3.5, "techo")
+        sincro = SimpleNamespace(_anteriores={}, _sin_respuesta=set(), _avisar=lambda: None)
+        for objetivo, atributo, valor in ((focos, "_dispositivo", lambda _f: falso), (musica, "COMPROBAR_S", 0.03),
+                                          (musica, "REPASO_S", 0.1)):
+            parche = patch.object(objetivo, atributo, valor)
+            parche.start()
+            self.addCleanup(parche.stop)
+        emisor = musica._Emisor(sincro, foco)
+        self.addCleanup(lambda: (emisor.cerrar(), emisor.join(3)))
+        emisor.start()
+        self._hasta(lambda: emisor.conectado)
+        return emisor
+
+    def test_el_vigilante_insiste_hasta_que_el_foco_hace_caso(self):
+        falso, verde = FocoDeMusica(), musica.valor_control(120, 1000, 400, 1)
+        emisor = self._emisor(falso)
+        emisor.mandar(musica.valor_control(45, 1000, 400, 1))
+        self._hasta(lambda: falso.dps.get("28", "").startswith("1002d"))
+        falso.sordo = 2  # las dos primeras órdenes de apagar se pierden
+        with self.assertLogs(level="INFO") as registro:
+            emisor.a_oscuras(True, verde)
+            self._hasta(lambda: falso.dps["20"] is False)
+            self._hasta(lambda: any("quedó apagado" in linea for linea in registro.output))
+        self.assertTrue(any("no lo está; repito la orden" in linea for linea in registro.output))
+        self.assertEqual(falso.dps["28"], "0" + focos.hsv_a_hex(120, 1000, 10) + "0" * 8)  # ya no le queda el amarillo
+        falso.dps["20"] = True  # alguien (o el propio foco) lo prende en medio de la muerte
+        self._hasta(lambda: falso.dps["20"] is False)
+        falso.sordo = 1
+        emisor.mandar(verde)
+        emisor.a_oscuras(False, verde)
+        self._hasta(lambda: falso.dps["20"] is True and falso.dps["24"] == focos.hsv_a_hex(120, 1000, 400))
+        self._hasta(lambda: falso.dps["28"] == verde)
+
+    def test_si_se_reconecta_a_oscuras_no_se_prende(self):
+        falso = FocoDeMusica()
+        emisor = self._emisor(falso)
+        emisor.a_oscuras(True, musica.valor_control(120, 1000, 400, 1))
+        self._hasta(lambda: falso.dps["20"] is False)
+        cuantas = len(falso.ordenes)
+        with patch.object(musica, "_vaciar", side_effect=[False] + [True] * 10_000):  # el foco cerró la conexión
+            time.sleep(1.3)
+        self.assertTrue(emisor.conectado)
+        self.assertFalse([o for o in falso.ordenes[cuantas:] if o[0] == "varios" and o[1].get("20")])
+        self.assertIs(falso.dps["20"], False)
 
     def test_una_orden_a_mano_lo_corta_hasta_que_se_abre_de_nuevo(self):
         falsos, mundo = self._con_focos()
@@ -874,7 +1113,12 @@ class FocoDeMusica(FocoFalso):
         time.sleep(self.demora)
         return super().set_value(dp, valor, nowait)
 
+    sordo = 0  # cuántas órdenes de prender o apagar se pierden en el camino
+
     def set_multiple_values(self, valores, nowait=False):
+        if self.sordo and "20" in valores:
+            self.sordo -= 1
+            return None
         return super().set_multiple_values(valores)
 
     socket = None

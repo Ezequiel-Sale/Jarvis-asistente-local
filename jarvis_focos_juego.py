@@ -4,9 +4,14 @@ Empieza con GTA VI. La vida se lee de la pantalla: un rectángulo chico arriba a
 unas 20 veces por segundo y solo con el juego a la vista. No se tocan los archivos ni la memoria del juego. El mando
 no sirve como fuente: DSX deja mandarle colores y vibración, pero no leer lo que le manda el juego.
 
-La barra de GTA VI (medida en la grabación del usuario, ventana de 2560×1409): marco oscuro, lo que queda de vida en
+La barra de GTA VI tiene dos diseños conocidos, y ``Ojo`` prueba los dos. El de diciembre de 2026 (``LectorRosa``, medido
+el 2026-12-21 en 2560×1440): 242 px, lo que queda en rosa claro y lo perdido en malva; con cada golpe el pedazo perdido
+queda un momento en rojo vivo, y con poca vida **toda** la barra se pone roja y late: ahí la vida termina en la rayita
+oscura. El anterior (``LectorVida``, medido el 2026-12-18, ventana de 2560×1409): marco oscuro, lo que queda de vida en
 blanco, lo perdido en rosado y el daño recién recibido en rojo. Debajo (o en su lugar) va la de concentración, con el
-mismo marco y relleno lila. El juego la esconde cuando no hace falta: mientras tanto se mantiene el último color.
+mismo marco y relleno lila. Si aparece una barra que ninguno conoce (el juego cambió el diseño y las luces quedaron
+quietas 45 minutos sin que nada lo dijera), se guarda la imagen en ``logs/juego_barra_desconocida.png`` y se avisa en el
+registro. El juego la esconde cuando no hace falta: mientras tanto se mantiene el último color.
 
 - Techo (``vida``): verde al 100 %, amarillo a la mitad y rojo al final; al morir, el brillo baja al mínimo.
 - PC (``golpe``): verde; amarillo en combate (a la vista la barra de vida o la de concentración: el juego las muestra
@@ -24,7 +29,7 @@ import os
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -49,7 +54,10 @@ ROJO_NUEVO_S = 0.3  # el tramo rojo de la barra apareció de nuevo: otro golpe
 # Al morir el juego saca la barra de la pantalla, a veces antes de que llegue a cero: si desaparece justo después de
 # un golpe y quedaba poca vida, es eso. Pasada la espera se supone que reapareciste, con la vida llena.
 MUERTE_VIDA, MUERTE_TRAS_GOLPE_S, MUERTE_SIN_BARRA_S = 0.35, 1.5, 0.7
-ESPERA_TRAS_MORIR_S = 10
+MUERTE_CASI_SIN_VIDA = 0.12  # con tan poca, el juego no esconde la barra: si se va, moriste (tardó 3 s el 2026-12-21)
+FRANJAS_MUERTE = (0.60, 0.65), (0.22, 0.27)  # del alto de la ventana: debajo y arriba del cartel «MORISTE»
+MUERTE_SIN_PANTALLA_S = 4  # la barra se fue con poca vida, pero nunca se vio la pantalla de la muerte: no sería eso
+ESPERA_TRAS_MORIR_S = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +95,7 @@ class LectorVida:
 
     def __init__(self, perfil: Perfil) -> None:
         self.perfil = perfil
+        self.alto, self.zona = perfil.alto, perfil.zona
         self.largo = perfil.largo
         self._mas_larga = 0
         self.rojo = False  # en la última lectura se vio el tramo rojo: daño recién recibido
@@ -155,6 +164,172 @@ class LectorVida:
         return False
 
 
+    def en_combate(self, imagen: np.ndarray, vida: float | None) -> bool:
+        """El juego muestra la barra de vida o la de concentración al apuntar, pelear o recibir daño."""
+        return vida is not None or self.concentracion(imagen)
+
+
+class LectorRosa:
+    """La barra de diciembre de 2026. Mismo trato que ``LectorVida``: imagen → vida de 0 a 1, o None."""
+
+    alto, zona = 1440, (480, 160)
+    IZQUIERDA, LARGO = 84, 242
+    MARCO = ((36, 40), (56, 60))  # filas donde está la línea oscura de arriba y la de abajo
+    ADENTRO = (43, 53)
+    DIVISION = (117, 125)  # columnas de adentro: una marca blanca entre dos líneas, que no dice nada de la vida
+    VIDA, PERDIDA, TODA_ROJA = (254, 223, 255), (178, 145, 156), (156, 18, 18)
+    FILA_SOLA = (55, 65)  # sin la de vida, la de concentración queda un poco más abajo que ``ADENTRO``
+    FILA_SEGUNDA = (84, 92)  # la barra de abajo: energía (celeste) al correr, o concentración (lila) al apuntar
+
+    def __init__(self) -> None:
+        self.rojo = False
+        self.critica = False  # toda roja: queda muy poca vida
+        self._util = np.ones(self.LARGO, dtype=bool)
+        self._util[slice(*self.DIVISION)] = False
+
+    @staticmethod
+    def _cerca(columnas: np.ndarray, color: tuple[int, int, int], margen: int = 26) -> np.ndarray:
+        return np.abs(columnas - color).max(axis=1) <= margen
+
+    def leer(self, imagen: np.ndarray) -> float | None:
+        self.rojo = self.critica = False
+        barra = imagen[:, self.IZQUIERDA:self.IZQUIERDA + self.LARGO].astype(np.int16)
+        for desde, hasta in self.MARCO:
+            if (barra[desde:hasta].max(axis=2).min(axis=0) < 100).mean() < 0.85:
+                return None
+        columnas = np.median(barra[slice(*self.ADENTRO)], axis=0)
+        r, g, b = columnas[:, 0], columnas[:, 1], columnas[:, 2]
+        util = self._util
+        raya = columnas.max(axis=1) < 105
+        vida, perdida = self._cerca(columnas, self.VIDA), self._cerca(columnas, self.PERDIDA)
+        # Lo recién perdido: rojo vivo que se va apagando hasta el malva.
+        recien = (r >= 150) & (g >= 40) & (g < 146) & (r - g >= 30) & (b - g >= -10)
+        if (vida | perdida | recien | raya)[util].mean() >= 0.93 and (vida | perdida)[util].mean() >= 0.5:
+            self.rojo = int(((r >= 225) & (g <= 125) & recien)[util].sum()) >= 3
+            return self._hasta(~(vida | ~util)) if vida[:3].any() else 0.0
+        # Poca vida: lo que queda late entre rojo vivo y el mismo rojo de lo perdido; termina en la primera raya.
+        rojas = (r >= 110) & (g <= 90) & (b <= 100) & (r - g >= 60)
+        if (rojas | raya)[util].mean() < 0.93 or self._cerca(columnas, self.TODA_ROJA, 30)[util].mean() < 0.6:
+            return None
+        self.critica = True
+        rayas = np.flatnonzero(raya & util)
+        rayas = rayas[(rayas > 2) & (rayas < self.LARGO - 3)]
+        return float(rayas[0]) / self.LARGO if len(rayas) else 0.0
+
+    def _hasta(self, corta: np.ndarray) -> float:
+        """La vida llega hasta la primera columna que no lo es (los dos bordes suavizados cuentan)."""
+        cortes = np.flatnonzero(corta[2:]) + 2
+        fin = int(cortes[0]) if len(cortes) else self.LARGO
+        return 1.0 if fin >= self.LARGO - 3 else fin / self.LARGO
+
+    def _otra_barra(self, imagen: np.ndarray, filas: tuple[int, int]) -> str | None:
+        tramo = imagen[slice(*filas), self.IZQUIERDA + 3:self.IZQUIERDA + 14].astype(np.int16)
+        r, g, b = np.median(tramo.reshape(-1, 3), axis=0)
+        if tramo.std(axis=(0, 1)).max() > 9 or b < 235:
+            return None
+        return "energia" if g >= 235 and 125 <= r <= 190 else "concentracion" if 155 <= g <= 195 and 195 <= r <= 232 else None
+
+    def en_combate(self, imagen: np.ndarray, vida: float | None) -> bool:
+        """La vida a la vista, o la de concentración. Con la de energía no: se está corriendo o recién entrando."""
+        if self._otra_barra(imagen, self.FILA_SEGUNDA) == "energia":
+            return False
+        return vida is not None or any(self._otra_barra(imagen, filas) == "concentracion"
+                                       for filas in (self.ADENTRO, self.FILA_SOLA))
+
+
+def barra_desconocida(imagen: np.ndarray) -> bool:
+    """¿Hay algo con forma de barra (dos líneas oscuras y un relleno claro y parejo) arriba a la izquierda?"""
+    tramo = imagen[20:75, 92:190].astype(np.int16)
+    oscuras = (tramo.max(axis=2) < 100).mean(axis=1) > 0.95
+    for y in np.flatnonzero(oscuras):
+        for grosor in range(15, 27):
+            if y + grosor < len(oscuras) and oscuras[y + grosor]:
+                relleno = tramo[y + 5:y + grosor - 4]
+                if len(relleno) and relleno.std(axis=(0, 1)).max() < 8 and np.median(relleno, axis=(0, 1)).max() >= 170:
+                    r, g, b = np.median(relleno, axis=(0, 1))
+                    # La lila (concentración) y la celeste (energía) se conocen: aparecen solas al apuntar o correr.
+                    return not (b >= 235 and 125 <= r <= 232 and g >= 155)
+    return False
+
+
+def pantalla_de_muerte(franja: np.ndarray, apenas: bool = False) -> bool:
+    """«MORISTE»: el juego tiñe **toda** la pantalla de rojo (138 de rojo de más en la franja que se mira; con poca vida,
+    que solo tiñe los bordes, menos de 60). Vale también si te matan de un tiro: la barra se va sin mostrar esa baja.
+    ``apenas``: los ~2 s de antes, en los que la imagen ya no tiene otros colores pero el rojo es suave (34 a 43)."""
+    puntos = franja[::4, ::8].astype(np.int16)
+    r, g, b = puntos[..., 0], puntos[..., 1], puntos[..., 2]
+    rojo, parejo = (25, 0.97) if apenas else (75, 0.96)
+    return float((r - g).mean()) >= rojo and float(((np.abs(g - b) <= 30) & (r >= g - 4)).mean()) >= parejo
+
+
+class PantallaMuerte:
+    """Sigue la muerte de principio a fin: imagen desteñida → «MORISTE» → pantalla negra → otra vez el juego. Es una sola
+    muerte y va siempre en ese orden, para que el foco se apague una vez y se prenda una vez [2026-12-21: la imagen
+    desteñida cambia mucho y, a los 0,7 s, parecía que el juego ya había vuelto: el foco se prendía y se apagaba de nuevo]."""
+
+    VECES = 3  # lecturas seguidas para creerlo (cada una, ~0,1 s)
+    RECIEN_S = 3.0  # el rojo suave solo se busca apenas desaparece la barra
+    ESPERA_CARTEL_S = 5.0  # de la imagen desteñida al rojo pleno pasan ~2 s: si no llega, no era una muerte
+    VOLVIO_S = 1.0  # el juego (ni rojo ni negro) a la vista todo este rato: reapareció
+    VOLVIO_BARRA_S = 0.6  # o la barra de vida, que en la muerte no está
+    OTRA_MUERTE_S = 10.0  # después de reaparecer, no se vuelve a morir hasta ver la barra o que pase esto
+
+    def __init__(self) -> None:
+        self.activa = self.segura = False  # segura: se vio el rojo pleno
+        self._veces = 0
+        self._desde = self._volviendo = self._con_barra = None
+        self._bloqueada_hasta = -1e9
+        self._fases: list[tuple[str, float]] = []
+
+    def barra(self, ahora: float) -> bool:
+        """Se ve la barra de vida. Devuelve si vale: en medio de una muerte, un cuadro suelto no la termina."""
+        self._veces = 0
+        if not self.activa:
+            self._bloqueada_hasta = -1e9
+            return True
+        self._con_barra = self._con_barra or ahora
+        if ahora - self._con_barra < self.VOLVIO_BARRA_S:
+            return False
+        self._terminar("la barra de vida", ahora)
+        return True
+
+    def anotar(self, franjas: list[np.ndarray], sin_barra: float, ahora: float) -> bool:
+        """``franjas``: las de ``FRANJAS_MUERTE``. ``sin_barra``: segundos desde que se vio la barra."""
+        self._con_barra = None
+        plena = pantalla_de_muerte(franjas[0])
+        negra = all(float(franja[::4, ::8].mean()) < 8 for franja in franjas)
+        suave = not plena and not negra and all(pantalla_de_muerte(franja, apenas=True) for franja in franjas)
+        if not self.activa:
+            self._veces = self._veces + 1 if plena or suave and sin_barra <= self.RECIEN_S else 0
+            if self._veces < self.VECES or ahora < self._bloqueada_hasta:
+                return False
+            self.activa, self.segura, self._desde, self._volviendo, self._fases = True, plena, ahora, None, []
+        self.segura = self.segura or plena
+        self._fase("roja" if plena else "negra" if negra else "desteñida" if suave else "con colores", ahora)
+        if plena or negra or suave:
+            self._volviendo = None
+        elif self._volviendo is None:
+            self._volviendo = ahora
+        if self.segura:
+            if self._volviendo is not None and ahora - self._volviendo >= self.VOLVIO_S:
+                self._terminar("el juego", ahora)
+        elif ahora - self._desde >= self.ESPERA_CARTEL_S:
+            self._terminar("nada: no era una muerte", ahora)
+        return self.activa
+
+    def _fase(self, cual: str, ahora: float) -> None:
+        if (not self._fases or self._fases[-1][0] != cual) and len(self._fases) < 40:
+            self._fases.append((cual, ahora))
+
+    def _terminar(self, que: str, ahora: float) -> None:
+        self._fase(que, ahora)
+        logging.info("Juego: lo que se vio en la muerte: %s.", " → ".join(
+            f"{fase} {cuando - self._desde:.1f} s" for fase, cuando in self._fases))
+        self._bloqueada_hasta = ahora + self.OTRA_MUERTE_S
+        self.activa = self.segura = False
+        self._veces, self._con_barra = 0, None
+
+
 def _hasta_donde(blanco: np.ndarray) -> int:
     """Dónde termina lo blanco que empieza en la primera columna. Salta la marca de la división (hasta 4 px) si después
     sigue la vida; si lo que sigue es angosto, es la propia marca, que sobre la parte vacía se ve blanca."""
@@ -182,6 +357,9 @@ class Marcador:
     def __init__(self) -> None:
         self.vida: float | None = None
         self.muerto = False
+        self._pantalla = False  # la muerte se confirmó con la pantalla: dura lo que dure
+        self._muerto_hasta = -1e9
+        self.como_murio = ""  # para el registro
         self._sin_barra_desde: float | None = None
         self._cruda: float | None = None  # la lectura anterior, tal cual (None: no se veía la barra)
         self._paso = 0.0  # cuánto bajó la lectura anterior
@@ -195,28 +373,37 @@ class Marcador:
     def en_combate(self, ahora: float) -> bool:
         return ahora < self._combate_hasta
 
-    def anotar(self, vida: float | None, ahora: float, concentracion: bool = False, rojo: bool = False) -> float:
+    def anotar(self, vida: float | None, ahora: float, combate: bool | None = None, rojo: bool = False,
+               muerte: bool = False) -> float:
         """Anota una lectura y devuelve cuánta vida sacó el golpe (0 si no hubo). Vale cualquier daño: balas, caídas,
         choques, fuego. El tramo rojo de la barra alcanza, aunque la vida no haya bajado respecto de lo último que se
-        vio (si se curó con la barra escondida, una caída parecía una mejora)."""
-        self._seguidas = self._seguidas + 1 if vida is not None or concentracion else 0
+        vio (si se curó con la barra escondida, una caída parecía una mejora). ``combate``: lo que dice el lector; sin
+        decirlo, alcanza con que la barra esté a la vista. ``muerte``: se ve la pantalla de «MORISTE»."""
+        self._seguidas = self._seguidas + 1 if (vida is not None if combate is None else combate) else 0
         if self._seguidas >= 2:
             self._combate_hasta = ahora + COMBATE_S
         if vida is None:
             self._cruda = self._posible = None
             self._paso = 0.0
-            self._revisar_muerte(ahora)
+            self._revisar_muerte(ahora, muerte)
             return 0.0
-        self._sin_barra_desde = None
+        self._sin_barra_desde, self._pantalla = None, False
         if self._supuesta:
             self.vida, self._supuesta = vida, False
         antes = self._cruda if self._cruda is not None else 1.0 if self.vida is None else self.vida
         golpe = self._golpe(antes, vida, ahora, rojo)
         # Para bajar, la vida que se muestra espera una lectura: una suelta equivocada no cambia el color.
         self.vida = vida if golpe or self.vida is None else max(vida, min(antes, self.vida))
+        if self.vida < 0.01 and not self.muerto:
+            self.como_murio, self._muerto_hasta = "la barra quedó vacía", ahora + MUERTE_SIN_PANTALLA_S
         self.muerto = self.vida < 0.01
         self._cruda = vida
         return golpe
+
+    def sin_verse(self, ahora: float) -> None:
+        """El juego está tapado: si se murió justo antes, el foco no se queda apagado para siempre."""
+        if self.muerto and ahora > self._muerto_hasta:
+            self.vida, self.muerto, self._supuesta = 1.0, False, True
 
     def _golpe(self, antes: float, vida: float, ahora: float, rojo: bool) -> float:
         """La barra se desliza cada vez más lento: un golpe nuevo es cuando la baja arranca o vuelve a acelerar. Se
@@ -247,16 +434,23 @@ class Marcador:
             self._ultimo_golpe, self._goteo = ahora, 0.0
         return sacado
 
-    def _revisar_muerte(self, ahora: float) -> None:
+    def _revisar_muerte(self, ahora: float, pantalla: bool) -> None:
         if self._sin_barra_desde is None:
             self._sin_barra_desde = ahora
         sin_barra = ahora - self._sin_barra_desde
         if not self.muerto and self.vida is not None and not self._supuesta and sin_barra >= MUERTE_SIN_BARRA_S and (
-                self.vida < 0.02 or self.vida < MUERTE_VIDA
+                self.vida < MUERTE_CASI_SIN_VIDA or self.vida < MUERTE_VIDA
                 and self._sin_barra_desde - self._bajando <= MUERTE_TRAS_GOLPE_S):
-            self.muerto = True
-        if self.muerto and sin_barra > ESPERA_TRAS_MORIR_S:
-            self.vida, self.muerto, self._supuesta = 1.0, False, True
+            self.muerto, self.como_murio = True, "la barra desapareció con poca vida"
+            self._muerto_hasta = ahora + MUERTE_SIN_PANTALLA_S
+        if pantalla and self.vida is not None and (self.muerto or not self._pantalla):  # sin haber visto nunca la barra, todavía no se está jugando
+            if not self.muerto:
+                self.muerto, self.como_murio = True, "se vio la pantalla de «MORISTE»"
+            if not self._pantalla:
+                self._pantalla, self._muerto_hasta = True, ahora + ESPERA_TRAS_MORIR_S
+        if self.muerto and (self._pantalla and not pantalla or ahora > self._muerto_hasta):
+            self.vida, self.muerto, self._supuesta = 1.0, False, True  # reapareció
+        self._pantalla = self._pantalla and pantalla
 
 
 def pasos_latido(fuerza: float) -> list[tuple[float, int]]:
@@ -366,42 +560,118 @@ class Ventana:
 class Mirada:
     visible: bool = False  # la ventana del juego está a la vista
     vida: float | None = None  # None: la barra no está en pantalla
-    concentracion: bool = False
+    combate: bool | None = None  # None: alcanza con que la barra esté a la vista
     rojo: bool = False
+    muerte: bool = False  # se ve la pantalla de «MORISTE»
 
 
 class Ojo:
     """Captura la esquina de la ventana y la lee. Un ``Ojo`` por hilo (mss no se comparte entre hilos)."""
 
+    PARA_RECONOCER = 3
+    PROBAR_LOS_OTROS = 200  # lecturas sin barra (~10 s) para volver a mirar con todos los diseños
+
     def __init__(self, perfil: Perfil) -> None:
-        self.perfil, self.lector, self.ventana = perfil, LectorVida(perfil), Ventana(perfil)
+        self.perfil, self.ventana = perfil, Ventana(perfil)
+        self.lectores = [LectorRosa(), LectorVida(perfil)]
+        self._conocido = None  # el diseño que se reconoció en esta partida
+        self._veces: dict = {}
+        self._sin_barra = self._vueltas = self._raras = 0
+        self._muerte, self._barra_vista = PantallaMuerte(), -1e9
+        self._guardada = False
         self._mss = None
+
+    def leer(self, imagen: np.ndarray, alto: int) -> Mirada:
+        """``imagen``: la esquina de una ventana de ``alto`` px, a tamaño real."""
+        self._vueltas += 1
+        lectores = self.lectores if self._conocido is None or self._sin_barra > self.PROBAR_LOS_OTROS else [self._conocido]
+        for lector in lectores:
+            vista = _a_medida(imagen, alto, lector)
+            vida = lector.leer(vista)
+            if lector is not self._conocido:
+                # Un diseño nuevo se adopta después de verlo varias veces seguidas: mientras la barra rosa aparece, un
+                # cuadro suelto pasaba por la barra vieja vacía («murió», y de ahí en más se leía con el lector equivocado).
+                if vida is None:
+                    self._veces.pop(lector, None)
+                    continue
+                self._veces[lector] = self._veces.get(lector, 0) + 1
+                if self._veces[lector] < self.PARA_RECONOCER:
+                    continue
+                logging.info("Juego: reconocí la barra de vida (%s).", type(lector).__name__)
+                self._conocido = lector
+                self._veces.clear()
+            if vida is not None:
+                self._sin_barra = self._raras = 0
+            elif not lector.en_combate(vista, None):
+                continue
+            return Mirada(True, vida, lector.en_combate(vista, vida), lector.rojo)
+        self._sin_barra += 1
+        if not self._guardada and self._vueltas % 10 == 0 and barra_desconocida(_a_medida(imagen, alto, LectorRosa)):
+            self._raras += 1
+            if self._raras >= 8:  # sigue ahí: no es un cartel de paso ni la barra apareciendo
+                self._guardar(imagen)
+        return Mirada(True)
+
+    def _guardar(self, imagen: np.ndarray) -> None:
+        self._guardada = True
+        try:
+            import jarvis_core as core
+            from PIL import Image
+
+            destino = core.APP_DIR / "logs" / "juego_barra_desconocida.png"
+            destino.parent.mkdir(exist_ok=True)
+            Image.fromarray(np.ascontiguousarray(imagen)).save(destino)
+            logging.warning("Juego: hay una barra que no conozco (¿el juego cambió el diseño?): guardé cómo es en %s.",
+                            destino.name)
+        except Exception:
+            logging.warning("Juego: hay una barra que no conozco y no pude guardar cómo es.", exc_info=True)
 
     def mirar(self) -> Mirada:
         lugar = self.ventana.a_la_vista()
         if lugar is None:
             return Mirada()
         x, y, _ancho, alto = lugar
-        escala = alto / self.perfil.alto
-        ancho_zona, alto_zona = self.perfil.zona
         if self._mss is None:
             import mss
 
             self._mss = mss.mss()
-        cuadro = self._mss.grab({"left": x, "top": y, "width": round(ancho_zona * escala),
-                                 "height": round(alto_zona * escala)})
+        cuadro = self._mss.grab({"left": x, "top": y,
+                                 "width": max(round(lector.zona[0] * alto / lector.alto) for lector in self.lectores),
+                                 "height": max(round(lector.zona[1] * alto / lector.alto) for lector in self.lectores)})
         imagen = np.frombuffer(cuadro.bgra, dtype=np.uint8).reshape(cuadro.height, cuadro.width, 4)[:, :, 2::-1]
-        if (cuadro.width, cuadro.height) != self.perfil.zona:
-            from PIL import Image
+        vista = self.leer(imagen, alto)
+        ahora = time.monotonic()
+        if vista.vida is not None:
+            if not self._muerte.barra(ahora):
+                return replace(vista, vida=None, combate=False, rojo=False, muerte=True)
+            self._barra_vista = ahora
+            return vista
+        sin_barra = ahora - self._barra_vista
+        if self._vueltas % (2 if self._muerte.activa or sin_barra < 5 else 4) == 0:  # sin la barra: ¿moriste?
+            self._muerte.anotar([self._franja(lugar, *f) for f in FRANJAS_MUERTE], sin_barra, ahora)
+        return replace(vista, muerte=self._muerte.activa)
 
-            imagen = np.asarray(Image.fromarray(imagen).resize(self.perfil.zona, Image.Resampling.BILINEAR))
-        vida = self.lector.leer(imagen)
-        return Mirada(True, vida, self.lector.concentracion(imagen), self.lector.rojo)
+    def _franja(self, lugar: tuple[int, int, int, int], desde: float, hasta: float) -> np.ndarray:
+        x, y, ancho, alto = lugar
+        cuadro = self._mss.grab({"left": x, "top": y + round(alto * desde), "width": ancho,
+                                 "height": round(alto * (hasta - desde))})
+        return np.frombuffer(cuadro.bgra, dtype=np.uint8).reshape(cuadro.height, cuadro.width, 4)[:, :, 2::-1]
 
     def cerrar(self) -> None:
         if self._mss is not None:
             self._mss.close()
             self._mss = None
+
+
+def _a_medida(imagen: np.ndarray, alto: int, lector) -> np.ndarray:
+    """La zona que mira ``lector``, en el tamaño para el que se midió."""
+    ancho_zona, alto_zona = lector.zona
+    recorte = imagen[:round(alto_zona * alto / lector.alto), :round(ancho_zona * alto / lector.alto)]
+    if recorte.shape[:2] == (alto_zona, ancho_zona):
+        return recorte
+    from PIL import Image
+
+    return np.asarray(Image.fromarray(np.ascontiguousarray(recorte)).resize(lector.zona, Image.Resampling.BILINEAR))
 
 
 # --- Los focos ---------------------------------------------------------------------------------------------
@@ -448,7 +718,10 @@ class GuionJuego:
                 elif len(self._tardanzas) < 20_000:
                     self._tardanzas.append(time.monotonic() - inicio)
                 self._con_barra += vista.vida is not None
-                golpe = self.marcador.anotar(vista.vida, inicio, vista.concentracion, vista.rojo) if vista.visible else 0.0
+                golpe = self.marcador.anotar(vista.vida, inicio, vista.combate, vista.rojo,
+                                             vista.muerte) if vista.visible else 0.0
+                if not vista.visible:
+                    self.marcador.sin_verse(inicio)
                 self.pintar(sincro, emisores, golpe, inicio)
                 espera = 1 / (LECTURAS_POR_SEGUNDO if vista.visible else LECTURAS_EN_ESPERA)
                 detener.wait(max(0.005, espera - (time.monotonic() - inicio)))
@@ -465,7 +738,11 @@ class GuionJuego:
         combate = m.en_combate(ahora)
         self._golpes += bool(golpe)
         self._combates += combate and not self._en_combate
-        self._muertes += m.muerto and not self._muerto
+        if m.muerto and not self._muerto:
+            self._muertes += 1
+            logging.info("Juego: moriste (%s); el foco de la vida se apaga hasta que reaparezcas.", m.como_murio)
+        elif self._muerto and not m.muerto:
+            logging.info("Juego: reapareciste; vuelve la luz.")
         self._en_combate, self._muerto = combate, m.muerto
         colores = {"vida": color_vida(1.0 if m.vida is None else m.vida, m.muerto),
                    "golpe": (AMARILLO if combate else VERDE, 1000, BRILLO_PC)}
@@ -474,6 +751,7 @@ class GuionJuego:
             papel = self.papeles.get(foco_id, "vida")
             sincro.ultimos[foco_id] = colores[papel]
             emisor.mandar(musica.valor_control(*colores[papel], 1))
+            emisor.a_oscuras(m.muerto and papel == "vida", musica.valor_control(*color_vida(1.0), 0))  # pedido del usuario (2026-12-21): apagado, no al mínimo
             if golpe and (solo or papel == "golpe"):
                 emisor.destellar([(t, musica.valor_control(0, 1000, b, 0)) for t, b in pasos_latido(golpe)],
                                  DURACION_LATIDO_S)
