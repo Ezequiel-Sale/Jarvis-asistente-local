@@ -176,11 +176,15 @@ class Servidor:
 
             def do_POST(self) -> None:
                 ruta = self.path.split("?", 1)[0]
+                try:  # entero y antes de contestar: si queda algo sin leer, Windows puede cortar la conexión
+                    cuerpo = self.rfile.read(min(int(self.headers.get("Content-Length", "0")), 4096))
+                except ValueError:
+                    cuerpo = b""
                 if ruta not in ("/abrir", "/alternar", "/ubicar") or self.headers.get("X-Aura-Clave") != servidor.clave:
                     self._responder(403)
                     return
                 try:
-                    datos = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", "0")), 4096)) or b"{}")
+                    datos = json.loads(cuerpo or b"{}")
                     clave = str(datos.get("clave", ""))[:60]
                 except (ValueError, TypeError, AttributeError):
                     self._responder(400)

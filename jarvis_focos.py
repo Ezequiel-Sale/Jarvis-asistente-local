@@ -486,6 +486,11 @@ def _estado_crudo(dispositivo) -> dict:
             brillo = int(color_hex[8:12], 16) / 10
         except ValueError:
             pass
+    if modo == "escena" and not getattr(dispositivo, "brillo_aparte", False):
+        try:  # el brillo de una escena está en sus pasos
+            brillo = brillo_de_escena(str(dps.get(_dp(dispositivo, "scene", "25")) or ""))
+        except ValueError:
+            brillo = 100
     temporizador = dps.get(_dp(dispositivo, "timer", "26"))
     return {
         "encendida": bool(dps.get(_dp(dispositivo, "switch", "20"))),
@@ -530,6 +535,40 @@ def datos_escena(nombre: str, velocidad: int = 50, color: tuple[int, int, int] |
     return datos
 
 
+def _tope_escena(datos: str) -> int:
+    """El paso más brillante de una escena (0 a 1000)."""
+    pasos = [datos[i:i + 26] for i in range(2, len(datos) - 25, 26)]
+    return max((max(int(p[14:18], 16), int(p[18:22], 16)) for p in pasos), default=0)
+
+
+def brillo_de_escena(datos: str) -> int:
+    """El brillo de una escena, en % de como viene de fábrica."""
+    if not _tope_escena(datos):
+        return 100  # no trae pasos: no hay nada que medir
+    nombre = _escena_de(datos)
+    original = _tope_escena(datos_escena(nombre)) if nombre else 1000
+    return max(1, min(100, round(100 * _tope_escena(datos) / (original or 1000))))
+
+
+def escena_con_brillo(datos: str, nivel: int) -> str:
+    """La misma escena (colores, duraciones) más o menos brillante. [2026-12-21] Cambiarle el brillo a un foco en una escena
+    lo pasaba a blanco (así lo hace ``tinytuya``) y la escena se perdía."""
+    nivel = max(1, min(100, int(nivel)))
+    nombre = _escena_de(datos)
+    original = datos_escena(nombre) if nombre else ""
+    if len(original) == len(datos):  # los brillos, de la original: moviendo el control mucho, el redondeo se acumulaba
+        base, factor = original, nivel / 100
+    else:
+        base, factor = datos, nivel / brillo_de_escena(datos)
+    nuevos = datos[:2]
+    for i in range(2, len(datos) - 25, 26):
+        paso = datos[i:i + 26]
+        valores = [int(base[i + 14:i + 18], 16), int(base[i + 18:i + 22], 16)]
+        v, blanco = (max(10, min(1000, round(x * factor))) if x else 0 for x in valores)
+        nuevos += paso[:14] + "%04x%04x" % (v, blanco) + paso[22:]
+    return nuevos
+
+
 def _mezcla(a: str, b: str, cuanto: float) -> str:
     ra, ga, ba = (int(a[i:i + 2], 16) for i in (1, 3, 5))
     rb, gb, bb = (int(b[i:i + 2], 16) for i in (1, 3, 5))
@@ -559,6 +598,17 @@ def colores_escena(nombre: str, color: str | None = None) -> list[str]:
     return colores
 
 
+def _brillo(dispositivo, nivel: int):
+    nivel = max(1, min(100, nivel))
+    if not getattr(dispositivo, "brillo_aparte", False):
+        dps = (dispositivo.status() or {}).get("dps") or {}
+        datos = str(dps.get(_dp(dispositivo, "scene", "25")) or "")
+        if str(dps.get(_dp(dispositivo, "mode", "21"))).split("_")[0] == "scene" and len(datos) >= 28:
+            return dispositivo.set_multiple_values({_dp(dispositivo, "mode", "21"): "scene",
+                                                    _dp(dispositivo, "scene", "25"): escena_con_brillo(datos, nivel)})
+    return dispositivo.set_brightness_percentage(nivel)
+
+
 def _aplicar(dispositivo, accion: str, nivel: int | None, color: tuple[int, int, int] | None,
              temperatura: int | None, escena: str | None = None, velocidad: int | None = None,
              minutos: int | None = None, activado: bool | None = None):
@@ -581,9 +631,9 @@ def _aplicar(dispositivo, accion: str, nivel: int | None, color: tuple[int, int,
         if _error(actual):
             return actual
         paso = PASO_BRILLO if accion == "brighter" else -PASO_BRILLO
-        return dispositivo.set_brightness_percentage(max(1, min(100, actual["brillo"] + paso)))
+        return _brillo(dispositivo, actual["brillo"] + paso)
     if accion == "brightness":
-        return dispositivo.set_brightness_percentage(max(1, min(100, int(nivel or 100))))
+        return _brillo(dispositivo, int(nivel or 100))
     if accion == "color":
         h, s, v = rgb_a_hsv(*color)
         if nivel:

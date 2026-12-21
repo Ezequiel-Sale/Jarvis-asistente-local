@@ -244,6 +244,25 @@ class ControlarTests(Base):
             focos.controlar("dimmer")
         self.assertEqual(self.foco.ordenes[-1], ("brillo", 1))  # nunca baja a 0 (eso sería apagar)
 
+    def test_el_brillo_de_una_escena_no_la_corta(self):
+        """2026-12-21: cambiarle el brillo a un foco en una escena lo pasaba a blanco."""
+        focos.controlar("scene", "cuarto", escena="fuego", velocidad=80)
+        antes = self.foco.dps["25"]
+        self.assertEqual(focos.controlar("brightness", "cuarto", nivel=40), "Puse la luz «Foco Cuarto» al 40 %.")
+        self.assertEqual(self.foco.dps["21"], "scene")
+        estado = focos.estado(focos.cargar()[0])
+        self.assertEqual((estado["modo"], estado["escena"], estado["brillo"]), ("escena", "fuego", 40))
+        self.assertTrue(focos.comprobar({"action": "brightness", "light": "cuarto", "level": 40})[0])
+        self.assertEqual(self.foco.dps["25"][:14], antes[:14])  # mismas duraciones y color
+        focos.controlar("brighter", "cuarto")
+        self.assertEqual(focos.estado(focos.cargar()[0])["brillo"], 65)
+        focos.controlar("brightness", "cuarto", nivel=100)
+        self.assertEqual(self.foco.dps["25"], antes)  # ida y vuelta: queda igual
+        for nombre in focos.TODAS_LAS_ESCENAS:
+            datos = focos.datos_escena(nombre)
+            self.assertEqual(focos.brillo_de_escena(datos), 100, nombre)
+            self.assertAlmostEqual(focos.brillo_de_escena(focos.escena_con_brillo(datos, 30)), 30, delta=2, msg=nombre)
+
     def test_color_o_escena_desconocidos(self):
         with self.assertRaises(ValueError):
             focos.controlar("color", color="marrón")
@@ -1279,13 +1298,22 @@ class VistaTests(Base):
         self.root.update()
         self.assertEqual(vista.seleccion, "a")
         self.assertIn("●", vista.tarjetas_escena["fuego"][2].cget("text"))
-        textos = [w.cget("text") for w in vista.tarjetas.winfo_children()[0].winfo_children() if isinstance(w, tk.Label)]
-        self.assertIn("TODA LA CASA", " ".join(textos) + " ".join(
-            w.cget("text") for f in vista.tarjetas.winfo_children()[0].winfo_children() for w in f.winfo_children()
-            if isinstance(w, tk.Label)))
+        self.assertEqual({c: (f.nombre.cget("text"), f.detalle.cget("text")) for c, f in vista.filas.items()},
+                         {"todas": ("Todas las luces", "1 de 2 prendidas"), "a": ("Cuarto", "Fuego · 70 %"),
+                          "b": ("Living", "No responde")})
+        self.assertEqual((vista.lugar.cget("text"), vista.nombre.cget("text"), vista.detalle.cget("text")),
+                         ("HABITACIÓN", "Cuarto", "Escena Fuego · 70 % · se apaga en 25 min"))
+        self.assertEqual((vista.brillo.valor, vista.aro.lienzo.itemcget(vista.numero, "text")), (70, "70"))
         vista._escena("oceano")
         app._luces_ejecutar.assert_called_with({"action": "scene", "scene": "oceano", "speed": 50, "light": "a"})
+        vista.filas["a"].interruptor.jarvis_alternar()
+        app._luces_ejecutar.assert_called_with({"action": "off", "light": "a"})
+        self.assertIsNone(vista.filas["b"].interruptor.jarvis_alternar)  # no contesta: no hay qué alternar
+        vista.brillo.al_cambiar(35)  # el brillo es de lo que esté haciendo la luz, también de una escena
+        vista._escribir_pendiente()
+        app._luces_ejecutar.assert_called_with({"action": "brightness", "level": 35, "light": "a"})
         vista._elegir("todas")
+        self.assertEqual((vista.nombre.cget("text"), vista.ajustes.cget("text")), ("Todas las luces", ""))
         vista._ejecutar({"action": "timer", "minutes": 30})
         app._luces_ejecutar.assert_called_with({"action": "timer", "minutes": 30, "light": "todas"})
         for modo in ("blanco", "color", "escenas"):
@@ -1319,8 +1347,10 @@ class VistaTests(Base):
         suena = tuple(i / 11 for i in range(12))
         pasos = []
         with patch.object(musica.SincroMusica, "niveles", lambda _s: pasos.append(1) or suena):
+            fila = vista.filas["a"]
             for _ in range(8):
                 pintar(True)
+            self.assertIs(vista.filas["a"], fila)  # las filas se actualizan, no se rearman
             pasos.clear()
             inicio = time.monotonic()
             self._repintada()
@@ -1361,18 +1391,55 @@ class VistaTests(Base):
             vista = app._vista_luces
             vista.pintar({"focos": [{"id": "a", "nombre": "PC", "lugar": "", "estado": None, "error": None}],
                           "nube": True, "musica": {"activa": False, "focos": []}})
-            self.assertIn("ACTIVADO", menu(vista.tarjetas).entrycget("end", "label"))
-            menu(vista.tarjetas).invoke("end")
+            self.assertIn("ACTIVADO", menu(vista.caja_musica).entrycget("end", "label"))
+            menu(vista.caja_musica).invoke("end")
             self._repintada()
-            self.assertIn("APAGADO", menu(vista.tarjetas).entrycget("end", "label"))
+            self.assertIn("APAGADO", menu(vista.caja_musica).entrycget("end", "label"))
             self.assertEqual((guardadas, juego.VIGIA.querido), ({"juego_luces": "0"}, False))
             app._luces_ejecutar.assert_called_with({"action": "game", "enabled": False, "light": "a"})
-            menu(vista.tarjetas).invoke("end")
+            menu(vista.caja_musica).invoke("end")
             self._repintada()
             self.assertEqual((guardadas, juego.VIGIA.querido), ({"juego_luces": "1"}, True))
-            menu(vista.tarjetas).invoke(1)  # otro estilo: también redibuja la tarjeta
-            self._repintada()
+            vista.botones_estilo[musica.ESTILOS[1]].invoke()
             self.assertEqual(vista.estilo, musica.ESTILOS[1])
+            menu(vista.caja_musica).invoke(2)
+            self.assertEqual(vista.sensibilidad, 90)
+
+    def test_los_aros_muestran_lo_que_hace_cada_luz(self):
+        import jarvis_ui_luces
+
+        app = Mock()
+        app._ui_button = lambda padre, texto, comando, fg=None: tk.Button(padre, text=texto, command=comando)
+        pagina = tk.Frame(self.root)
+        pagina.pack(fill="both", expand=True)
+        jarvis_ui_luces.construir(app, pagina)
+        vista = app._vista_luces
+
+        def luz(id_, **estado):
+            return {"id": id_, "nombre": id_, "lugar": "", "error": None, "estado": {
+                "encendida": True, "modo": "color", "brillo": 100, "temperatura": 0, "color": "#ff0000", "escena": None,
+                "minutos_restantes": 0, "no_molestar": None, **estado}}
+
+        def pintar(*luces):
+            vista.pintar({"focos": list(luces), "nube": True, "musica": {"activa": False, "focos": []}})
+
+        def segmentos(aro):
+            return aro._pintado[1:]
+
+        pintar(luz("roja"), luz("tenue", brillo=10), luz("apagada", encendida=False))
+        self.assertEqual(set(segmentos(vista.filas["roja"].aro)), {(255, 0, 0)})
+        self.assertLess(segmentos(vista.filas["tenue"].aro)[0][0], 110)  # con menos brillo, más oscuro
+        self.assertEqual(len(set(segmentos(vista.filas["todas"].aro))), 3)  # una porción por luz
+        self.assertIsNone(vista._cuadro)  # nada se mueve: no se gasta en animar
+        pintar(luz("gira", modo="escena", escena="arcoiris"))
+        self.assertIsNotNone(vista._cuadro)
+        self.assertGreater(len(set(segmentos(vista.aro))), 8)
+        antes = segmentos(vista.aro)
+        with patch.object(jarvis_ui_luces.time, "monotonic", return_value=time.monotonic() + 2):
+            vista._pintar_aros()
+        self.assertNotEqual(segmentos(vista.aro), antes)
+        pintar(luz("quieta", modo="escena", escena="lectura"))
+        self.assertIsNone(vista._cuadro)
 
     def _repintada(self):
         limite = time.monotonic() + 0.2

@@ -533,6 +533,7 @@ class Dispositivo:
     """Los métodos de ``tinytuya.BulbDevice`` que usa Jarvis, sobre el ``Motor``."""
 
     bulb_configured = True
+    brillo_aparte = True  # el de una escena va en el DP 22, no en sus pasos
     socket = None
 
     def __init__(self, motor: Motor | None = None) -> None:
