@@ -30,6 +30,7 @@ import time
 import numpy as np
 
 import jarvis_focos as focos_mod
+import jarvis_ventiladores
 
 ESTILOS = ("ritmo", "espectro", "suave", "pulso")
 NOMBRES_ESTILO = {"ritmo": "Ritmo", "espectro": "Espectro", "suave": "Suave", "pulso": "Pulso"}
@@ -540,7 +541,7 @@ class SincroMusica:
         self._color = color or (0, 170, 255)
         self._arrancar()
         cuales = focos_mod._cuales(self.focos)
-        return f"{cuales[0].upper()}{cuales[1:]} sigue{'n' if len(self.focos) > 1 else ''} la música (estilo {NOMBRES_ESTILO[self.estilo].lower()})."
+        return f"{cuales[0].upper()}{cuales[1:]} sigue{'n' if len(self.focos) > 1 or self.focos[0].es_placa else ''} la música (estilo {NOMBRES_ESTILO[self.estilo].lower()})."
 
     def iniciar_guion(self, focos: list[focos_mod.Foco], guion) -> None:
         """Los focos siguen a ``guion`` (``nombre`` y ``correr(sincro, detener, emisores)``)."""
@@ -647,6 +648,7 @@ class SincroMusica:
                 guion.fallo = True
             logging.warning("Las luces dejaron de seguir %s: %s", self.que_sigue, error)
         finally:
+            self._ecualizar(False)
             for emisor in emisores.values():
                 emisor.cerrar()
             for emisor in emisores.values():
@@ -655,10 +657,17 @@ class SincroMusica:
                 self._volver_como_estaban()
             self._avisar()
 
+    def _ecualizar(self, si: bool) -> None:
+        """Los ventiladores de la PC pueden mostrar un color por LED: con la música, el ecualizador en cada aro."""
+        si = si and any(f.es_placa for f in self.focos)
+        jarvis_ventiladores.MOTOR.estilo = self.estilo
+        jarvis_ventiladores.MOTOR.niveles = self.niveles if si else None
+
     def _bucle(self, bloques, emisores: dict) -> None:
         cabecera = next(bloques)
         frecuencia, canales = int.from_bytes(cabecera[:4], "big"), int.from_bytes(cabecera[4:6], "big")
         analizador = Analizador(frecuencia, self.estilo, self.sensibilidad, self._color)
+        self._ecualizar(True)
         espectro, oido = Espectro(frecuencia), time.monotonic()
         necesarias = int(frecuencia * VENTANA_S)
         acumulado = np.zeros(0, dtype=np.float32)
@@ -669,6 +678,7 @@ class SincroMusica:
             if self._cambio:
                 self._cambio = False
                 analizador = Analizador(frecuencia, self.estilo, self.sensibilidad, self._color)
+                self._ecualizar(True)
             while not self._encargos.empty():
                 foco_id, valores = self._encargos.get_nowait()
                 if foco_id in emisores:

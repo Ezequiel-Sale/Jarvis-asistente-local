@@ -262,6 +262,39 @@ const ARMAR = {
       return on ? `Prendida · ${Math.round(brillo * 100)} %` : 'Apagada';
     } };
   },
+  // La torre de la PC (2026-12-21): lateral de vidrio hacia el cuarto (-x) y los ventiladores encendidos adentro.
+  torre(a) {
+    const g = grupo(a.x, a.y, a.z);
+    const ancho = 0.21, alto = 0.46, largo = 0.42, chapa = mat({ color: '#15171b', roughness: 0.45, metalness: 0.4 });
+    caja(g, ancho, 0.02, largo, chapa, 0, 0.02, 0, 0.004); caja(g, ancho, 0.02, largo, chapa, 0, alto, 0, 0.004);
+    caja(g, 0.012, alto - 0.02, largo, chapa, ancho / 2 - 0.006, alto / 2 + 0.01, 0);
+    for (const z of [-largo / 2 + 0.006, largo / 2 - 0.006]) caja(g, ancho, alto - 0.02, 0.012, chapa, 0, alto / 2 + 0.01, z);
+    caja(g, 0.02, 0.1, largo - 0.03, chapa, 0.02, 0.09, 0); // la tapa de la fuente
+    const luces = [];
+    const ventilador = (x, y, z, giro) => {
+      const f = new THREE.Group(); f.position.set(x, y, z); f.rotation.y = giro; g.add(f);
+      const aro = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.006, 12, 40), mat({ color: '#e9edf2', emissive: '#ffffff', emissiveIntensity: 2 }));
+      const centro = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 24), mat({ color: '#e9edf2', emissive: '#ffffff', emissiveIntensity: 1 }));
+      centro.rotation.x = Math.PI / 2; f.add(aro, centro); luces.push(aro, centro);
+      for (let i = 0; i < 7; i++) {
+        const aspa = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.034, 0.003), mat({ color: '#30343b', roughness: 0.6 })), v = i / 7 * Math.PI * 2;
+        aspa.position.set(Math.sin(v) * 0.031, Math.cos(v) * 0.031, 0); aspa.rotation.z = -v + 0.5; f.add(aspa);
+      }
+    };
+    for (const y of [0.2, 0.31, 0.42]) ventilador(-0.05, y - 0.02, -0.14, Math.PI / 2 - 0.5); // los del frente, apenas girados para que se vean
+    ventilador(-0.05, 0.32, 0.14, Math.PI / 2 + 0.5); // el de atrás
+    ventilador(-0.05, 0.31, 0.01, Math.PI / 2); // el del procesador
+    const vidrio = new THREE.Mesh(new THREE.PlaneGeometry(largo - 0.02, alto - 0.03), mat({ color: '#8fa3b8', roughness: 0.05, transparent: true, opacity: 0.12 }));
+    vidrio.rotation.y = -Math.PI / 2; vidrio.position.set(-ancho / 2, alto / 2 + 0.01, 0); g.add(vidrio);
+    const luz = new THREE.PointLight('#ffffff', 0.6, 1.6, 2); luz.position.set(-0.16, 0.28, 0); g.add(luz);
+    // dePared: como la luz ambiental, no cuenta para la luz general del cuarto.
+    return { objeto: marcar(g, a.id), dePared: true, mostrar(e) {
+      const on = !!e.encendida, brillo = (e.brillo ?? 100) / 100, color = new THREE.Color(e.color || '#ffffff');
+      luz.intensity = on ? 0.15 + 0.7 * brillo : 0; luz.color.copy(color);
+      for (const m of luces) { m.material.emissive.copy(color); m.material.emissiveIntensity = on ? 0.6 + 2.4 * brillo : 0.02; }
+      return on ? `Prendidos · ${Math.round(brillo * 100)} %` : 'Apagados';
+    } };
+  },
   enchufe(a) {
     const enPared = a.pared && GIRO_PARED[a.pared] != null;
     const g = grupo(a.x, a.y, a.z, enPared ? GIRO_PARED[a.pared] : 0);
@@ -458,7 +491,7 @@ lienzo.addEventListener('contextmenu', (e) => {
   const id = aparatoEn(e.clientX, e.clientY);
   if (!id || !SE_ALTERNA.has(APARATOS[id].fuente)) return;
   moviendo = id;
-  modo.textContent = `Hacé clic donde va «${APARATOS[id].nombre}»: el techo, una pared o una mesa (Esc cancela)`; modo.hidden = false;
+  modo.textContent = `Hacé clic donde va «${APARATOS[id].nombre}»: ${APARATOS[id].tipo === 'torre' ? 'el piso o una mesa' : 'el techo, una pared o una mesa'} (Esc cancela)`; modo.hidden = false;
 });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && moviendo) { moviendo = ''; modo.hidden = true; } });
 lienzo.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); // sin el desplazamiento automático
@@ -507,7 +540,7 @@ function abrir(id) {
 function elegir(lista, clave) { return (lista || []).find(x => x.id === clave) || (clave ? null : (lista || [])[0]); }
 // Fase 5 (2026-12-16): Jarvis manda dónde va cada foco y enchufe real (datos.aparatos). Los de habitacion.json
 // se atan a su aparato real; los nuevos se arman en su lugar (provisorio hasta que el usuario los mueva).
-function usaAltura(ap) { return ap.fuente !== 'luz' || !!ap.pared; } // el foco del techo cuelga a su altura fija
+function usaAltura(ap) { return ap.fuente !== 'luz' || !!ap.pared || ap.tipo === 'torre'; } // el foco del techo cuelga a su altura fija
 function moverAparato(ap, x, y, z) {
   const dy = usaAltura(ap) ? (y ?? 0) - (ap.y ?? 0) : 0;
   for (const o of [ap.objeto, ap.extra]) if (o) { o.position.x += x - ap.x; o.position.y += dy; o.position.z += z - ap.z; }
@@ -533,12 +566,14 @@ function ubicar(lista) {
       else if (Math.abs(ap.x - a.x) > 1e-3 || Math.abs(ap.z - a.z) > 1e-3 || (usaAltura(ap) && Math.abs((ap.y ?? 0) - (a.y ?? 0)) > 1e-3)) moverAparato(ap, a.x, a.y, a.z);
     }
     ap.clave = a.id; ap.provisorio = a.provisorio; ap.sinVincular = false;
+    if (ap.tipo === 'torre') ap.objeto.traverse(h => { h.visible = true; });
     ap.nombre = a.nombre || ap.nombre; ap.lugar = a.lugar ?? ap.lugar; // los que puso el usuario en Luces y Enchufes
   }
   // Un lugar de habitacion.json sin aparato real todavía (p. ej. la luz ambiental antes de sumarla): apagado.
   for (const ap of Object.values(APARATOS)) {
     if (!SE_ALTERNA.has(ap.fuente) || atadas.has(ap.id) || lista.some(a => a.id === ap.id)) continue;
     ap.sinVincular = true; ap.ultimo = null; ap.mostrar({ encendida: false, encendido: false }); ap.texto = 'Todavía no está en Jarvis';
+    if (ap.tipo === 'torre') ap.objeto.traverse(h => { h.visible = false; }); // sin luces que manejar, no se dibuja
   }
 }
 function dejarEn(px, py) {
@@ -549,15 +584,16 @@ function dejarEn(px, py) {
   rayo.setFromCamera(punto, camara);
   const golpe = rayo.intersectObjects(scene.children, true).find(h => h.object.visible && h.object.userData.id !== ap.id);
   if (!golpe) return;
-  const borde = 0.08;
+  const torre = ap.tipo === 'torre', borde = torre ? 0.23 : 0.08; // la torre se apoya: no cuelga ni va en la pared
   let x = Math.min(HAB.ancho - borde, Math.max(borde, golpe.point.x)), z = Math.min(HAB.fondo - borde, Math.max(borde, golpe.point.z));
   let y = Math.max(0, Math.min(HAB.alto - 0.1, golpe.point.y));
   // ¿Una pared? El aparato queda montado en ella (la cara de adentro).
   const pared = (Object.entries(paredes).find(([, m]) => m === golpe.object) || [''])[0];
-  const enPared = GIRO_PARED[pared] != null ? pared : '';
+  const enPared = GIRO_PARED[pared] != null && !torre ? pared : '';
   if (enPared === 'este') x = HAB.ancho; else if (enPared === 'oeste') x = 0;
   else if (enPared === 'norte') z = 0; else if (enPared === 'sur') z = HAB.fondo;
   if (enPared) y = Math.max(0.1, Math.min(HAB.alto - 0.15, y));
+  else if (torre) y = pared || y > 1.6 ? 0 : y; // sobre el piso o la mesa
   else if (ap.fuente === 'luz') y = 0; // en el techo, colgando
   if ((ap.pared || '') !== enPared) rearmar(ap, x, y, z, enPared); else moverAparato(ap, x, y, z);
   ap.provisorio = false;

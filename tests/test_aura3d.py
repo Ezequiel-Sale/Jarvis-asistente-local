@@ -35,7 +35,7 @@ class HabitacionTests(unittest.TestCase):
             self.assertIn(a["vista"], {"luces", "enchufes", "tele", "camaras"})
             self.assertIn(a["fuente"], {"luz", "enchufe", "tele", "camara"})
         # Pedido del usuario: tele, foco, enchufe y las dos cámaras se pueden tocar.
-        self.assertEqual({a["tipo"] for a in self.config["aparatos"]}, {"foco", "enchufe", "tele", "camara"})
+        self.assertEqual({a["tipo"] for a in self.config["aparatos"]}, {"foco", "torre", "enchufe", "tele", "camara"})
         self.assertEqual(sum(a["tipo"] == "camara" for a in self.config["aparatos"]), 2)
 
     def test_todo_adentro_de_la_casa_menos_las_camaras(self):

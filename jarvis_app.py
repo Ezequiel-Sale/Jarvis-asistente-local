@@ -436,6 +436,7 @@ class JarvisApp(
             self.metricas = None
         self.games_watcher = jarvis_games_watch.VigilanteJuegos(self.events)
         self.games_watcher.start()
+        self.root.after(1_000, self._restaurar_ventiladores)  # jarvis_app_focos
         self.root.after(5_000, self._vigilar_luces_de_juegos)
         threading.Thread(target=self._iniciar_alarmas_camaras, name="JarvisAlarmasInicio", daemon=True).start()
         reiniciar_docker = lambda: core.iniciar_servicios_docker(espera=120)  # noqa: E731
@@ -1408,6 +1409,10 @@ class JarvisApp(
                             )
                             continue
                         self.events.put(("plan_voice_decision", decision, transcript))
+                    elif event[0] == "microphone_missing":
+                        self._on_microphone_missing()
+                    elif event[0] == "microphone_back":
+                        self._on_microphone_back()
                     elif event[0] == "wakeword_error":
                         self.wakeword_detector = None
                         self._refresh_wakeword_indicator()
@@ -1587,10 +1592,12 @@ class JarvisApp(
         """(nombre, cómo se detiene) de todo lo que no toca la ventana: cada uno en su hilo y con tope."""
         import jarvis_focos_juego
         import jarvis_focos_musica
+        import jarvis_ventiladores
 
         def luces() -> None:  # en orden: los focos vuelven a como estaban antes del juego o de la música
             jarvis_focos_juego.VIGIA.apagar()
             jarvis_focos_musica.SINCRO.detener()
+            jarvis_ventiladores.MOTOR.cerrar()
 
         def atajo() -> None:
             self.global_hotkey_listener.stop()

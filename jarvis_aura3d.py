@@ -74,7 +74,15 @@ def habitacion(raiz: Path | None = None) -> dict:
 def plan_de_aparatos(config: dict, luces: list[dict], enchufes: list[dict], ubicaciones: dict) -> tuple[list[dict], bool]:
     """Cada foco y enchufe real con su lugar en la escena. ``luces`` y ``enchufes``: [{id, nombre, lugar}].
     Devuelve (aparatos, si cambió ``ubicaciones``: hay que guardarlo)."""
+    import jarvis_ventiladores
+
     plantillas = {a["id"]: a for a in config.get("aparatos", []) if a.get("fuente") in FUENTES_QUE_SE_ALTERNAN}
+
+    def sirve(plantilla: dict, real: dict, fuente: str) -> bool:
+        """La torre de la PC es solo para las luces de sus ventiladores, y ellas no van en el lugar de un foco."""
+        return (plantilla["fuente"] == fuente
+                and (plantilla.get("tipo") == "torre") == (real["id"] == jarvis_ventiladores.ID))
+
     tomadas = {u["plantilla"] for u in ubicaciones.values() if isinstance(u, dict) and u.get("plantilla")}
     cambio = False
     aparatos: list[dict] = []
@@ -84,7 +92,7 @@ def plan_de_aparatos(config: dict, luces: list[dict], enchufes: list[dict], ubic
         for real in reales:
             u = ubicaciones.get(real["id"])
             if not isinstance(u, dict) or (u.get("plantilla") and u["plantilla"] not in plantillas):
-                libre = next((p for p in plantillas.values() if p["fuente"] == fuente and p["id"] not in tomadas), None)
+                libre = next((p for p in plantillas.values() if sirve(p, real, fuente) and p["id"] not in tomadas), None)
                 if libre is not None:
                     u = {"plantilla": libre["id"]}
                     tomadas.add(libre["id"])
@@ -102,7 +110,7 @@ def plan_de_aparatos(config: dict, luces: list[dict], enchufes: list[dict], ubic
             base = plantillas.get(u.get("plantilla") or "")
             if base is not None:
                 # Sin lugar puesto por el usuario, el de la plantilla; si lo movió de ahí, ese ya no es cierto.
-                item.update(plantilla=base["id"], lugar=item["lugar"] or ("" if "x" in u else base.get("lugar", "")))
+                item.update(plantilla=base["id"], tipo=base.get("tipo", tipo), lugar=item["lugar"] or ("" if "x" in u else base.get("lugar", "")))
             for eje in ("x", "y", "z", "pared"):
                 if eje in u:
                     item[eje] = u[eje]

@@ -27,7 +27,8 @@ class Anfitrion(OrdenesMixin, RutinasMixin, HerramientasMixin):
 @contextlib.contextmanager
 def aparatos_inventados():
     focos = [jarvis_focos.Foco("Cuarto", "a", "10.0.0.1", "k", 3.5, "Cama"),
-             jarvis_focos.Foco("PC", "b", "10.0.0.2", "k", 3.5, "pc")]
+             jarvis_focos.Foco("PC", "b", "10.0.0.2", "k", 3.5, "pc"),
+             jarvis_focos.Foco("Ventiladores PC", "ventiladores-pc", "", "usb", 1.0, "Torre")]
     enchufes = [jarvis_enchufes.Enchufe("Velador", "c", "10.0.0.3", "k", 3.5, "velador")]
     camaras = [{"ip": "10.0.0.77", "nombre": "GEOTEK 77", "label": "GEOTEK 77"},
                {"ip": "10.0.0.91", "nombre": "GEOTEK 91", "label": "GEOTEK 91"}]

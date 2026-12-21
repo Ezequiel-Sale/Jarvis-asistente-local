@@ -308,6 +308,12 @@ class DetectorPalabraActivacion(threading.Thread):
         # (una vez por episodio, aunque la escucha se reabra).
         self._microfono_amd = False
         self._vigia = jarvis_supresion.VigiaSilencio()
+        self._modelo = None  # se carga una vez, no en cada intento de abrir el micrófono
+        self._escuchando_desde: float | None = None
+        self._falta_desde: float | None = None  # desde cuándo no se puede escuchar
+        self._con_calma = False
+        self._probado = ""  # el último micrófono de Windows con el que ya se intentó
+        self.sin_microfono = False  # ya se avisó que falta: lo lee la ventana
 
     def _leer(self, stream) -> bytes:
         """Lee un bloque y actualiza ``nivel`` (también mientras Jarvis no escucha órdenes: el orbe muestra si
@@ -339,15 +345,19 @@ class DetectorPalabraActivacion(threading.Thread):
     def stop(self) -> None:
         self._stop_event.set()
 
-    REINTENTOS_MICROFONO = 30  # seguidos sin lograr escuchar (~1 min): ahí sí se avisa del error
     ESPERA_REINTENTO = 2.0
-    ESTABLE_DESDE = 30.0  # s escuchando bien para volver a contar los fallos desde cero
+    INSISTIR_RAPIDO = 60.0  # s sin micrófono probando cada ESPERA_REINTENTO; después, con calma
+    MIRAR_MICROFONO = 5.0  # s entre consultas a Windows por si apareció un micrófono (no abre nada)
+    INSISTIR_CADA = 30.0  # s: aunque Windows no diga nada nuevo, se prueba igual
+    AVISAR_TRAS = 10.0  # s sin poder escuchar para avisar (los cortes al cambiar de dispositivo duran menos)
+    ESTABLE_DESDE = 3.0  # s escuchando bien para dar el micrófono por recuperado
+    ERRORES_SEGUIDOS = 5  # errores que no son del micrófono: ahí sí se avisa y se termina
 
     def run(self) -> None:
-        """Escucha; si el micrófono se cae (2026-11-23: al conectar los auriculares Windows cerró el
-        stream, «Stream not open», y la escucha quedaba muerta hasta reiniciar Jarvis) lo vuelve a
-        abrir, con PyAudio nuevo para que vea los dispositivos de ahora."""
-        fallos = 0
+        """Escucha; si no hay micrófono o se cae, lo vuelve a abrir, con PyAudio nuevo para que vea los dispositivos de
+        ahora. **Sin micrófono no se rinde nunca** [2026-12-21]: la PC se encendió con el receptor de los auriculares
+        desenchufado, la escucha se rindió al minuto (30 intentos) y, al enchufarlo 4 minutos después, ya no volvió."""
+        errores = 0
         while not self._stop_event.is_set():
             self._escuchando_desde = None
             try:
@@ -355,30 +365,66 @@ class DetectorPalabraActivacion(threading.Thread):
                 return
             except MicrofonoCambiado:
                 logging.info("Windows cambió el micrófono predeterminado: vuelvo a abrir la escucha.")
-                continue
             except OSError as error:
-                desde = getattr(self, "_escuchando_desde", None)
-                if desde is not None and time.monotonic() - desde >= self.ESTABLE_DESDE:
-                    fallos = 0
-                fallos += 1
-                if fallos >= self.REINTENTOS_MICROFONO:
-                    logging.exception("La palabra de activación dejó de funcionar.")
+                errores = 0
+                self._sin_poder_escuchar(error)
+                self._esperar_microfono()
+            except Exception as error:
+                errores = 1 if self._lleva_escuchando() >= 60 else errores + 1
+                logging.exception("La palabra de activación falló (%d de %d).", errores, self.ERRORES_SEGUIDOS)
+                if errores >= self.ERRORES_SEGUIDOS:
                     self.events.put(("wakeword_error", str(error)))
                     return
-                logging.warning("Se perdió el micrófono (%s); lo vuelvo a abrir en %.0f s (intento %s).",
-                                error, self.ESPERA_REINTENTO, fallos)
-                self._stop_event.wait(self.ESPERA_REINTENTO)
-            except Exception as error:
-                logging.exception("La palabra de activación dejó de funcionar.")
-                self.events.put(("wakeword_error", str(error)))
+                self._stop_event.wait(self.ESPERA_REINTENTO * errores)
+
+    def _lleva_escuchando(self) -> float:
+        return 0.0 if self._escuchando_desde is None else time.monotonic() - self._escuchando_desde
+
+    def _sin_poder_escuchar(self, error: OSError) -> None:
+        """Una línea en el registro al empezar y otra al pasar a insistir con calma: no una por intento."""
+        ahora = time.monotonic()
+        self.nivel = 0.0
+        if self._falta_desde is None:
+            self._falta_desde, self._con_calma, self._probado = ahora, False, ""
+            logging.warning("Se perdió el micrófono (%s); lo vuelvo a abrir apenas se pueda.", error)
+        falta = ahora - self._falta_desde
+        if falta >= self.AVISAR_TRAS and not self.sin_microfono:
+            self.sin_microfono = True
+            self.events.put(("microphone_missing",))
+        if falta >= self.INSISTIR_RAPIDO and not self._con_calma:
+            self._con_calma = True
+            logging.warning("Sigo sin micrófono (%s): miro cada %.0f s si aparece uno.", error, self.MIRAR_MICROFONO)
+
+    def _esperar_microfono(self) -> None:
+        """Hasta el próximo intento: enseguida al principio; con calma, apenas Windows tenga otro micrófono."""
+        if not self._con_calma:
+            self._stop_event.wait(self.ESPERA_REINTENTO)
+            return
+        limite = time.monotonic() + self.INSISTIR_CADA
+        while time.monotonic() < limite:
+            antes, self._probado = self._probado, self.microfono_actual()
+            if self._probado and self._probado != antes:
                 return
+            if self._stop_event.wait(self.MIRAR_MICROFONO):
+                return
+
+    def _recuperado(self) -> None:
+        logging.info("Volvió el micrófono: escucho de nuevo (faltó %.0f s).", self._escuchando_desde - self._falta_desde)
+        self._falta_desde = None
+        if self.sin_microfono:
+            self.sin_microfono = False
+            self.events.put(("microphone_back",))
 
     def _escuchar(self) -> None:
         import numpy as np
         import pyaudio
-        from openwakeword.model import Model
 
-        modelo = Model(wakeword_models=[MODELO], inference_framework="onnx")
+        if self._modelo is None:
+            from openwakeword.model import Model
+
+            self._modelo = Model(wakeword_models=[MODELO], inference_framework="onnx")
+        modelo = self._modelo
+        modelo.reset()
         audio = pyaudio.PyAudio()
         try:
             stream = audio.open(
@@ -412,6 +458,8 @@ class DetectorPalabraActivacion(threading.Thread):
                 if self._cambio_el_microfono():  # solo entre frases: nunca corta una grabación
                     raise MicrofonoCambiado()
                 bloque = self._leer(stream)
+                if self._falta_desde is not None and self._lleva_escuchando() >= self.ESTABLE_DESDE:
+                    self._recuperado()
                 if not self.puede_escuchar() or time.monotonic() < bloqueado_hasta:
                     modelo.reset()
                     previos.clear()

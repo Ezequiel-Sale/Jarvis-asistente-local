@@ -512,17 +512,11 @@ class MicrofonoCaidoTests(unittest.TestCase):
         self.assertEqual(len(intentos), 3)
         self.assertTrue(eventos.empty())  # sin «dejó de funcionar»
 
-    def test_gives_up_and_warns_after_many_failures(self) -> None:
-        detector, eventos = self.detector()
-        detector.REINTENTOS_MICROFONO = 3
-        detector._escuchar = Mock(side_effect=OSError("Invalid input device"))
-        detector.run()
-        self.assertEqual(detector._escuchar.call_count, 3)
-        self.assertEqual(eventos.get_nowait()[0], "wakeword_error")
-
     def test_other_errors_still_stop(self) -> None:
         detector, eventos = self.detector()
         detector._escuchar = Mock(side_effect=RuntimeError("modelo roto"))
-        detector.run()
-        self.assertEqual(detector._escuchar.call_count, 1)
+        with self.assertLogs(level="ERROR"):
+            detector.run()
+        self.assertEqual(detector._escuchar.call_count, detector.ERRORES_SEGUIDOS)
         self.assertEqual(eventos.get_nowait(), ("wakeword_error", "modelo roto"))
+        self.assertTrue(eventos.empty())

@@ -115,9 +115,13 @@ def _en_la_red() -> dict[str, dict]:
 
 def buscar_nuevos(*, archivo_focos: Path | None = None, archivo_nube: Path | None = None,
                   archivo_enchufes: Path | None = None) -> str:
-    """Suma a Jarvis las luces y los enchufes de la cuenta de Tuya. Devuelve el texto para el usuario."""
+    """Suma a Jarvis las luces y los enchufes de la cuenta de Tuya, y las luces de los ventiladores si la placa madre las
+    maneja. Devuelve el texto para el usuario."""
+    placa = jarvis_focos.sumar_placa(archivo_focos)
     datos = credenciales(archivo_nube)
     if datos is None:
+        if placa is not None:
+            return f"Agregué «{placa.nombre}»."
         raise NubeNoConfigurada("Primero cargá el Access ID y el Secret de Tuya (botón «Cuenta de Tuya»).")
     aparatos = _aparatos_de_la_nube(datos)
     red = _en_la_red()
@@ -133,8 +137,8 @@ def buscar_nuevos(*, archivo_focos: Path | None = None, archivo_nube: Path | Non
     enchufes = [a for a in aparatos if a.get("category") in jarvis_enchufes.CATEGORIAS_ENCHUFE]
     logging.info("Tuya: %d aparatos, %d luces, %d enchufes, %d nuevos, %d actualizados.", len(aparatos), len(luces),
                  len(enchufes), len(nuevos), len(actualizados))
-    if nuevos:
-        texto = "Agregué " + ", ".join(f"«{f.nombre}»" for f in nuevos) + "."
+    if nuevos or placa is not None:
+        texto = "Agregué " + ", ".join(f"«{f.nombre}»" for f in [*nuevos, *([placa] if placa else [])]) + "."
         sin_ip = [f.nombre for f in nuevos if not f.ip]
         if sin_ip:
             texto += " No encontré en la red a " + ", ".join(sin_ip) + ": revisá que esté prendido."

@@ -29,6 +29,7 @@ import jarvis_focos as focos
 import jarvis_core as core
 import jarvis_focos_juego as luces_juego
 import jarvis_focos_musica as musica
+import jarvis_ventiladores
 import jarvis_theme as t
 import jarvis_ui_kit as kit
 
@@ -790,9 +791,13 @@ class DialogoFoco:
             campo.insert(0, valor)
             campo.pack(fill="x", ipady=4, pady=(2, 10))
             self.campos[clave] = campo
-        kit.nota(v, "Con el lugar «cuarto», «apagá la luz del cuarto» apaga todos los focos de ese lugar.").pack(fill="x")
+        self.es_placa = item["id"] == jarvis_ventiladores.ID
+        kit.nota(v, "Para la voz son «los ventiladores». Si dejan de hacer caso, apretá «On M/B» en el control remoto de la "
+                    "controladora." if self.es_placa else
+                 "Con el lugar «cuarto», «apagá la luz del cuarto» apaga todos los focos de ese lugar.").pack(fill="x")
         fila = tk.Frame(v, bg=t.PANEL)
-        fila.pack(fill="x", pady=(12, 0))
+        if not self.es_placa:  # «no molestar» es para después de un corte de luz
+            fila.pack(fill="x", pady=(12, 0))
         no_molestar = (item.get("estado") or {}).get("no_molestar")
         self.no_molestar = no_molestar
         kit.interruptor(fila, no_molestar, self._alternar_no_molestar).pack(side="left")
@@ -817,8 +822,10 @@ class DialogoFoco:
     def _quitar(self) -> None:
         from tkinter import messagebox
 
-        if messagebox.askyesno("Quitar foco", f"¿Quitar «{self.item['nombre']}» de Jarvis? El foco sigue en Smart "
-                               "Life; lo podés volver a sumar con «Buscar focos nuevos».", parent=self.ventana):
+        sigue = "" if self.es_placa else "El foco sigue en Smart Life; "
+        volver = "lo podés volver a sumar con «Buscar focos nuevos»."
+        if messagebox.askyesno("Quitar foco", f"¿Quitar «{self.item['nombre']}» de Jarvis? "
+                               + (sigue + volver if sigue else volver.capitalize()), parent=self.ventana):
             self.vista.app._luces_quitar(self.item["id"])
             self.ventana.destroy()
 

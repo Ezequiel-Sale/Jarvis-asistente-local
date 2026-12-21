@@ -1415,7 +1415,7 @@ def crear_registro_herramientas(
     registry.register(
         "lights_control",
         (
-            "Controla los focos inteligentes de la casa (Wi-Fi, Tuya): on/off/toggle (prender, apagar, "
+            "Controla los focos inteligentes de la casa (Wi-Fi, Tuya) y las luces de los ventiladores de la PC: on/off/toggle (prender, apagar, "
             "alternar), brightness (level 1-100; 0 apaga), brighter/dimmer (subir o bajar el brillo), color "
             "(color: " + ", ".join(jarvis_focos.COLORES) + " o «#rrggbb»; level opcional), white (blanco; "
             "temperature 0 cálido a 100 frío, level opcional), scene (scene: " + ", ".join(jarvis_focos.TODAS_LAS_ESCENAS)
@@ -1423,7 +1423,7 @@ def crear_registro_herramientas(
             "do_not_disturb (enabled), music (enabled: seguir la música que suena en la PC; style "
             + "/".join(jarvis_focos_musica.ESTILOS) + ", level = sensibilidad), game (enabled: las luces siguen GTA VI: la vida en el techo y un destello rojo en "
             "la de la PC con cada golpe; solo funciona con el juego abierto). light es el nombre o lugar del foco "
-            "(«cuarto») o «todas»; vacío si hay uno solo. No es la luz nocturna de Windows ni la luz de las cámaras."
+            "(«cuarto»; «ventiladores» para las luces de los ventiladores de la PC) o «todas»; vacío si hay uno solo. No es la luz nocturna de Windows ni la luz de las cámaras."
         ),
         {
             "type": "object",

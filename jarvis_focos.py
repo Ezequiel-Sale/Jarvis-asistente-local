@@ -13,6 +13,10 @@ Cada foco está en ``focos.json``, junto a Jarvis y fuera de git porque tiene la
 ``python -m tinytuya wizard``. Si un foco no responde, se lo busca de nuevo en la red por su id (el router pudo
 cambiarle la IP) y se guarda la IP nueva.
 
+Las luces de los ventiladores de la PC (``jarvis_ventiladores``, 2026-12-21) son un foco más de ``focos.json``, con id
+``ventiladores-pc`` y sin red: ``_dispositivo`` devuelve uno que entiende las mismas órdenes. Se nombran «ventiladores»,
+en plural: «la luz de la PC» es otro foco y «el ventilador», un enchufe.
+
 Las órdenes directas («prendé la luz», «luz azul», «poné la luz del cuarto al 30 %», «escena lectura»,
 «apagá la luz en 30 minutos», «sincronizá la luz con la música») solo se reconocen si hay focos configurados y
 el lugar nombrado es uno de ellos: así «prendé la luz de la cámara 91» sigue yendo a las cámaras y «desactivá
@@ -32,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import jarvis_core
+import jarvis_ventiladores
 
 ACCIONES = ("on", "off", "toggle", "brightness", "brighter", "dimmer", "color", "white", "scene", "timer",
             "do_not_disturb", "music", "game")
@@ -115,6 +120,11 @@ class Foco:
     version: float = 3.5
     lugar: str = ""
 
+    @property
+    def es_placa(self) -> bool:
+        """Las luces de los ventiladores: van por la placa madre, no por la red."""
+        return self.id == jarvis_ventiladores.ID
+
 
 _lock = threading.Lock()
 _candados: dict[str, threading.Lock] = {}
@@ -192,6 +202,16 @@ def combinar(encontrados: list[dict], archivo: Path | None = None) -> tuple[list
     return nuevos, actualizados
 
 
+def sumar_placa(archivo: Path | None = None) -> Foco | None:
+    """Suma las luces de los ventiladores si la placa madre las maneja y todavía no están. None: nada nuevo."""
+    focos = cargar(archivo)
+    if any(f.es_placa for f in focos) or not jarvis_ventiladores.presente():
+        return None
+    foco = Foco(jarvis_ventiladores.NOMBRE, jarvis_ventiladores.ID, "", "usb", 1.0, jarvis_ventiladores.LUGAR)
+    guardar([*focos, foco], archivo)
+    return foco
+
+
 def importar_asistente(dispositivos: Path, archivo: Path | None = None) -> list[Foco]:
     """Pasa las luces del ``devices.json`` de ``tinytuya wizard`` a ``focos.json``. Devuelve todos los focos."""
     combinar(json.loads(Path(dispositivos).read_text(encoding="utf-8")), archivo)
@@ -231,6 +251,18 @@ def _palabras(texto: str) -> set[str]:
     return palabras - {"el", "la", "los", "las", "de", "del", "luz", "luces", "foco", "focos", "lampara"}
 
 
+_DE_LA_PC = r"(?:pc|equipo|gabinete|torre|compu|computadora)"
+_VENTILADORES = re.compile(r"\b(?:ventiladores|coolers)\b(?: (?:(?:de|del|en) )?(?:(?:la|el|mi) )?" + _DE_LA_PC + r"\b)?")
+_NOMBRES_DE_LA_PC = {"pc", "equipo", "compu", "computadora"}
+
+
+def _nombra(foco: Foco, buscadas: set[str], ventiladores: bool) -> bool:
+    propias = _palabras(foco.nombre) | _palabras(foco.lugar)
+    if foco.es_placa:  # «la luz de la PC» no son los ventiladores, aunque se llamen «Ventiladores PC»
+        return ventiladores or bool(buscadas & (propias - _NOMBRES_DE_LA_PC))
+    return bool(buscadas & propias)
+
+
 def elegir(nombre: str | None, focos: list[Foco]) -> list[Foco]:
     """«cuarto» → los focos cuyo nombre o lugar lo dice; «todas» → todos; sin nombre → el único que hay."""
     if not focos:
@@ -243,8 +275,9 @@ def elegir(nombre: str | None, focos: list[Foco]) -> list[Foco]:
     exacto = [f for f in focos if f.id == nombre]
     if exacto:
         return exacto
-    buscadas = _palabras(consulta)
-    elegidos = [f for f in focos if buscadas and buscadas & (_palabras(f.nombre) | _palabras(f.lugar))]
+    ventiladores = any(f.es_placa for f in focos) and _VENTILADORES.search(consulta) is not None
+    buscadas = _palabras(_VENTILADORES.sub(" ", consulta) if ventiladores else consulta)
+    elegidos = [f for f in focos if _nombra(f, buscadas, ventiladores)]
     if not elegidos:
         raise FocoNoEncontrado(f"No tengo ninguna luz «{nombre}». Tengo: " + ", ".join(f.nombre for f in focos) + ".")
     return elegidos
@@ -253,6 +286,8 @@ def elegir(nombre: str | None, focos: list[Foco]) -> list[Foco]:
 # --- Hablar con el foco --------------------------------------------------------------------------------
 
 def _dispositivo(foco: Foco):
+    if foco.es_placa:
+        return jarvis_ventiladores.Dispositivo()
     import tinytuya
 
     dispositivo = tinytuya.BulbDevice(dev_id=foco.id, address=foco.ip or "0.0.0.0", local_key=foco.clave,
@@ -343,8 +378,21 @@ def _buscar_ip(foco: Foco) -> str | None:
     return buscar_en_la_red(probar, conocidas={f.ip for f in cargar() if f.ip}, nombre=f"el foco «{foco.nombre}»")
 
 
+def _en_la_placa(foco: Foco, operacion):
+    """``jarvis_ventiladores`` ya reintenta solo; acá se comprueba que la placa haya aceptado la orden."""
+    with candado(foco.id):
+        dispositivo = _dispositivo(foco)
+        respuesta = operacion(dispositivo)
+        problema = _error(respuesta) or _error(dispositivo.status())
+    if problema:
+        raise RuntimeError(f"Las luces de «{foco.nombre}» no responden: {problema}.")
+    return respuesta
+
+
 def _con_reintento(foco: Foco, operacion, *, focos: list[Foco] | None = None, archivo: Path | None = None):
     """Hace ``operacion(dispositivo)``. Si el foco no contesta, lo busca en la red por si cambió de IP."""
+    if foco.es_placa:
+        return _en_la_placa(foco, operacion)
     with candado(foco.id):
         try:
             respuesta = operacion(_dispositivo(foco))
@@ -608,6 +656,10 @@ def controlar(accion: str, luz: str | None = None, *, nivel: int | None = None, 
     elegidos = elegir(luz or ("todas" if accion == "music" else None), focos)
     import jarvis_focos_musica
 
+    if accion == "do_not_disturb":  # es para después de un corte de luz: los ventiladores no lo tienen
+        elegidos = [f for f in elegidos if not f.es_placa]
+        if not elegidos:
+            raise ValueError("Los ventiladores no tienen «no molestar».")
     if accion == "music":
         if activado is False:
             return jarvis_focos_musica.SINCRO.detener()
@@ -627,7 +679,7 @@ def controlar(accion: str, luz: str | None = None, *, nivel: int | None = None, 
 
 def _cuales(focos: list[Foco]) -> str:
     if len(focos) == 1:
-        return f"la luz «{focos[0].nombre}»"
+        return f"{'las luces de' if focos[0].es_placa else 'la luz'} «{focos[0].nombre}»"
     return "las luces " + ", ".join(f"«{f.nombre}»" for f in focos)
 
 
@@ -652,7 +704,8 @@ def _texto(accion: str, focos: list[Foco], *, nivel, color, temperatura, escena,
     if accion == "timer":
         if not minutos:
             return f"Cancelé el apagado programado de {cuales}."
-        return f"{cuales[0].upper()}{cuales[1:]} se va a apagar en {minutos} minutos."
+        van = "van" if len(focos) > 1 or focos[0].es_placa else "va"
+        return f"{cuales[0].upper()}{cuales[1:]} se {van} a apagar en {minutos} minutos."
     if accion == "do_not_disturb":
         return f"{'Activé' if activado else 'Desactivé'} «no molestar» en {cuales}."
     tono = {0: "cálido", 100: "frío"}.get(50 if temperatura is None else temperatura, "neutro")
@@ -671,18 +724,19 @@ def describir_estado(luz: str | None = None, *, archivo: Path | None = None) -> 
         except RuntimeError as error:
             partes.append(str(error))
             continue
+        fem, esta = ("as", "están") if foco.es_placa else ("a", "está")
         if not datos["encendida"]:
-            texto = f"«{foco.nombre}» está apagada."
+            texto = f"«{foco.nombre}» {esta} apagad{fem}."
         elif jarvis_focos_musica.SINCRO.activa_en(foco.id):
-            texto = f"«{foco.nombre}» está siguiendo {jarvis_focos_musica.SINCRO.que_sigue}."
+            texto = f"«{foco.nombre}» {esta} siguiendo {jarvis_focos_musica.SINCRO.que_sigue}."
         elif datos["modo"] == "escena" and datos["escena"]:
-            texto = f"«{foco.nombre}» está prendida en la escena {NOMBRES_ESCENA[datos['escena']]}."
+            texto = f"«{foco.nombre}» {esta} prendid{fem} en la escena {NOMBRES_ESCENA[datos['escena']]}."
         elif datos["modo"] == "color":
-            texto = f"«{foco.nombre}» está prendida en color, al {datos['brillo']} %."
+            texto = f"«{foco.nombre}» {esta} prendid{fem} en color, al {datos['brillo']} %."
         else:
-            texto = f"«{foco.nombre}» está prendida en blanco, al {datos['brillo']} %."
+            texto = f"«{foco.nombre}» {esta} prendid{fem} en blanco, al {datos['brillo']} %."
         if datos["minutos_restantes"]:
-            texto += f" Se apaga en {datos['minutos_restantes']} min."
+            texto += f" Se apaga{'n' if foco.es_placa else ''} en {datos['minutos_restantes']} min."
         partes.append(texto)
     return " ".join(partes)
 
@@ -764,6 +818,12 @@ _ESTADO = re.compile(r"(?:(?:esta|estan) (?:prendid|encendid|apagad)\w*|(?:como|
                      + _LUZ + _LUGAR)
 
 
+# «Prendé los ventiladores», «las luces de los ventiladores en azul»: se leen como «la luz de ventiladores». En singular
+# no: «apagá el ventilador» es el enchufe que tiene un ventilador.
+_LUZ_VENTILADORES = re.compile(r"(?:(?:tod[ao]s )?(?:(?:la|las|el|los) )?(?:luz|luces|leds?|rgb) (?:de |en )(?:(?:los|mis) )?|(?:todos )?(?:los |mis )?)"
+                               + _VENTILADORES.pattern)
+
+
 def detectar(texto: str, *, archivo: Path | None = None) -> tuple[str, dict] | None:
     """«Prendé la luz», «apagá todas las luces», «poné la luz del cuarto al 30 %», «luz azul», «luz cálida»,
     «escena lectura», «modo fiesta», «apagá la luz en 30 minutos», «sincronizá la luz con la música»,
@@ -772,7 +832,8 @@ def detectar(texto: str, *, archivo: Path | None = None) -> tuple[str, dict] | N
     consulta = re.sub(r"^(?:jarvis )?(?:por favor )?", "", consulta)
     if "nocturna" in consulta:
         return None
-    menciona_luz = re.search(r"\b(?:luz|luces|foco|focos|lampara|lamparas)\b", consulta)
+    ventiladores = _VENTILADORES.search(consulta)
+    menciona_luz = ventiladores or re.search(r"\b(?:luz|luces|foco|focos|lampara|lamparas)\b", consulta)
     menciona_escena = re.search(r"\b(?:escena|efecto|modo)\b", consulta) and re.search(_ESCENA, consulta)
     menciona_musica = re.search(r"\b(?:sincronizacion|sincro)\b", consulta)
     if not (menciona_luz or menciona_escena or menciona_musica):
@@ -780,6 +841,8 @@ def detectar(texto: str, *, archivo: Path | None = None) -> tuple[str, dict] | N
     focos = cargar(archivo)
     if not focos:
         return None
+    if ventiladores and any(f.es_placa for f in focos):
+        consulta = " ".join(_LUZ_VENTILADORES.sub(" la luz de ventiladores ", consulta).split())
     coincidencia = _ESTADO.fullmatch(consulta)
     if coincidencia:
         argumentos = _lugar(coincidencia, consulta, focos)
@@ -827,7 +890,7 @@ def _solo_focos(lugar: str, focos: list[Foco]) -> bool:
     más: «apaga la luz del cuarto a las 23:30» la apagaba en el momento."""
     conocidas = {"mi", "ahora", "ya", "smart", "inteligente"}
     for foco in focos:
-        conocidas |= _palabras(foco.nombre) | _palabras(foco.lugar)
+        conocidas |= _palabras(foco.nombre) | _palabras(foco.lugar) | ({"ventiladores"} if foco.es_placa else set())
     for n, parte in enumerate(re.split(r"\s+(?:y|e)\s+", lugar)):
         if n and _EQUIPO.fullmatch(parte):
             return False  # «… y la pc», sin «de»: es la computadora

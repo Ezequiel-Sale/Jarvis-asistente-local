@@ -676,9 +676,12 @@ def _a_medida(imagen: np.ndarray, alto: int, lector) -> np.ndarray:
 
 # --- Los focos ---------------------------------------------------------------------------------------------
 def repartir(focos: list[focos_mod.Foco]) -> dict[str, str]:
-    """{id: «vida» | «golpe»}: la vida en el del techo y los golpes en el de la PC; con uno solo, los dos papeles."""
+    """{id: «vida» | «golpe»}: la vida en el del techo y los golpes en el de la PC; con uno solo, los dos papeles. Las luces
+    de los ventiladores hacen lo mismo que el de la PC (pedido del usuario, 2026-12-21)."""
+    ventiladores = {f.id: "golpe" for f in focos if f.es_placa}
+    focos = [f for f in focos if not f.es_placa]
     if not focos:
-        return {}
+        return ventiladores
 
     def con(*palabras: str) -> focos_mod.Foco | None:
         return next((f for f in focos if set(palabras) & set(re.findall(
@@ -691,7 +694,7 @@ def repartir(focos: list[focos_mod.Foco]) -> dict[str, str]:
     papeles = {vida.id: "vida"}
     if golpe is not None:
         papeles[golpe.id] = "golpe"
-    return papeles
+    return {**papeles, **ventiladores}
 
 
 class GuionJuego:

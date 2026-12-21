@@ -83,6 +83,9 @@ class Base(unittest.TestCase):
             parche = patch.object(objetivo, "ruta", return_value=ruta)
             parche.start()
             self.addCleanup(parche.stop)
+        parche = patch("jarvis_ventiladores.presente", return_value=False)  # nunca la placa madre de verdad
+        parche.start()
+        self.addCleanup(parche.stop)
         self.addCleanup(musica.SINCRO.detener, False)
         for objetivo in (focos, musica):
             parche = patch.object(objetivo, "ESPERA_REINTENTO_S", 0)

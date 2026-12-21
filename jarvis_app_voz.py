@@ -335,15 +335,30 @@ class VozMixin:
         detector = getattr(self, "wakeword_detector", None)
         return detector is not None and detector.is_alive()
 
+    def _microphone_missing(self) -> bool:
+        """La escucha está activada, pero no hay ningún micrófono que abrir."""
+        return self._wakeword_active() and self.wakeword_detector.sin_microfono is True
+
+    def _on_microphone_missing(self) -> None:
+        self._refresh_wakeword_indicator()
+        self._add_message("assistant", "No encuentro ningún micrófono, así que no te escucho. Revisá que los auriculares o "
+                          "su receptor USB estén enchufados: apenas aparezca uno, vuelvo a escuchar solo.")
+        self._set_status("SIN MICRÓFONO", ERROR)
+
+    def _on_microphone_back(self) -> None:
+        self._refresh_wakeword_indicator()
+        self._add_message("assistant", "Volvió el micrófono: ya te escucho de nuevo.")
+        self._set_status(self._listening_status(), CYAN)
+
     def _refresh_wakeword_indicator(self) -> None:
         """Botón «HEY JARVIS ON/OFF» junto a «AUDIO ON»: siempre muestra si escucha."""
         boton = getattr(self, "wakeword_button", None)
         if boton is None:
             return
-        activo = self._wakeword_active()
+        activo, falta = self._wakeword_active(), self._microphone_missing()
         boton.configure(
-            text="HEY JARVIS ON" if activo else "HEY JARVIS OFF",
-            fg=CYAN if activo else MUTED,
+            text="SIN MICRÓFONO" if falta else "HEY JARVIS ON" if activo else "HEY JARVIS OFF",
+            fg=ERROR if falta else CYAN if activo else MUTED,
         )
         self._refresh_continuous_button()
 
@@ -585,6 +600,8 @@ class VozMixin:
     def _listening_status(self) -> str:
         if not self._wakeword_active():
             return "F9 PARA HABLAR"
+        if self._microphone_missing():
+            return "SIN MICRÓFONO"
         return "TE ESCUCHO SIEMPRE" if self._continuous_listening() else "ESCUCHANDO «HEY JARVIS»"
 
     def _on_continuous_utterance(self, audio_path: str, cortada: bool = False) -> None:

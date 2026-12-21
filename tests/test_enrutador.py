@@ -15,7 +15,7 @@ from jarvis_app_ordenes import RUTAS_DE_ORDENES, OrdenesMixin
 CONJUGACIONES = {
     "abre abrí abra abrir abro abren": ("una pestaña nueva", "Netflix en la tele", "la calculadora"),
     "cierra cerrá cierre cerrar cierro cierran": ("Discord", "la pestaña", "la pestaña número 11"),
-    "apaga apagá apague apagar apago apagan": ("la tele", "la luz", "la luz del cuarto", "la pc", "el velador", "el monitor 3"),
+    "apaga apagá apague apagar apago apagan": ("la tele", "la luz", "la luz del cuarto", "los ventiladores", "la pc", "el velador", "el monitor 3"),
     "prende prendé prenda prender prendo prenden": ("la tele", "la luz", "la luz de la cámara 77"),
     "pon poné ponga poner pongo ponen": ("HDMI 2", "HDMI 2 en la tele", "pausa", "el volumen al 20", "pantalla completa",
                                          "el monitor 1 como principal", "un temporizador de 10 minutos", "modo cine"),
@@ -142,6 +142,15 @@ class VariasTests(ConBanco):
         self.assertEqual(self.partes("Prendé la tele y abrí Netflix")[1], ("tv_open_app", {"app": "netflix"}))
         self.assertEqual(self.partes("Poné la tele en HDMI 1 y subile el volumen")[1], ("tv_control", {"action": "volume_up", "steps": 5}))
         self.assertEqual(self.partes("Prendé la tele y abrí Steam")[1], ("game_action", ("Steam",)))
+
+    def test_pc_fans_are_a_light(self) -> None:
+        """«Los ventiladores» son sus luces; «la luz de la PC», el foco; «el ventilador», un enchufe (o la IA)."""
+        self.directa("poné los ventiladores en rojo", "lights_control", {"light": "ventiladores", "action": "color", "color": "rojo"})
+        self.directa("apagá las luces de los ventiladores de la PC", "lights_control", {"light": "ventiladores", "action": "off"})
+        self.assertNotEqual(banco.ruta_de("apagá el ventilador").herramienta, "lights_control")
+        for frase in ("apagá la luz del cuarto y los ventiladores", "poné la luz de la pc en azul y los ventiladores en rojo"):
+            ruta = banco.ruta_de(frase)
+            self.assertIn("ventiladores", str([p.argumentos for p in ruta.partes] or ruta.argumentos), banco.en_una_linea(ruta))
 
     def test_the_other_light(self) -> None:
         self.assertEqual(self.partes("apagá la luz de la pc y prendé la del cuarto")[1], ("lights_control", {"light": "cuarto", "action": "on"}))

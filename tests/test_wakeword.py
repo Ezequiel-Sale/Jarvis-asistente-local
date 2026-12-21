@@ -1,6 +1,11 @@
 """Palabra de activación. No abre el micrófono ni carga el modelo."""
 
+import logging
+import queue
 import struct
+import sys
+import time
+import types
 import unittest
 from unittest.mock import Mock, patch
 
@@ -271,6 +276,129 @@ class WakewordCommandRoutingTests(unittest.TestCase):
         limpiar.assert_called_once_with("orden.wav")
 
 
+class SinMicrofonoTests(unittest.TestCase):
+    """2026-12-21: la PC se encendió con el receptor de los auriculares desenchufado; la escucha se rindió al minuto y al
+    enchufarlo ya no volvió. PyAudio y el modelo son falsos: no se abre nada."""
+
+    def setUp(self) -> None:
+        self.hay = False  # ¿está enchufado?
+        self.guid = "{g533}"
+        self.abiertas = 0  # intentos de abrir el micrófono
+        self.modelos = 0
+        prueba = self
+
+        class Audio:
+            def open(self, **_opciones):
+                prueba.abiertas += 1
+                if not prueba.hay:
+                    raise OSError(-9996, "Invalid input device (no default output device)")
+                return types.SimpleNamespace(read=self.leer, stop_stream=lambda: None, close=lambda: None)
+
+            def leer(self, muestras, **_opciones):
+                if not prueba.hay:
+                    raise OSError(-9999, "Unanticipated host error")
+                time.sleep(0.002)
+                return _bloque(0, muestras)
+
+            def get_default_input_device_info(self):
+                return {"name": "Microphone (G533)"}
+
+            def terminate(self):
+                pass
+
+        class Modelo:
+            def __init__(self, **_opciones):
+                prueba.modelos += 1
+
+            reset = lambda self: None
+            predict = lambda self, _muestras: {ww.MODELO: 0.0}
+
+        for nombre, modulo in (("pyaudio", types.SimpleNamespace(PyAudio=Audio, paInt16=8)),
+                               ("openwakeword", types.ModuleType("openwakeword")),
+                               ("openwakeword.model", types.SimpleNamespace(Model=Modelo))):
+            parche = patch.dict(sys.modules, {nombre: modulo})
+            parche.start()
+            self.addCleanup(parche.stop)
+        self.eventos: queue.Queue = queue.Queue()
+        self.detector = ww.DetectorPalabraActivacion(self.eventos, lambda: True,
+                                                     microfono_actual=lambda: self.guid if self.hay else "")
+        for nombre, valor in (("ESPERA_REINTENTO", 0.005), ("INSISTIR_RAPIDO", 0.05), ("MIRAR_MICROFONO", 0.01),
+                              ("INSISTIR_CADA", 60), ("AVISAR_TRAS", 0.03), ("ESTABLE_DESDE", 0.03)):
+            setattr(self.detector, nombre, valor)
+
+    def _escuchar(self) -> None:
+        self.detector.start()
+        self.addCleanup(self.detector.join, 3)
+        self.addCleanup(self.detector.stop)
+
+    def _hasta(self, condicion) -> None:
+        limite = time.monotonic() + 5
+        while not condicion():
+            self.assertLess(time.monotonic(), limite)
+            time.sleep(0.002)
+
+    def _avisos(self) -> list[str]:
+        return [e[0] for e in list(self.eventos.queue) if e[0] != "wakeword_ready"]
+
+    def test_starts_without_microphone_and_it_appears_later(self) -> None:
+        with self.assertLogs(level=logging.INFO) as registro:
+            self._escuchar()
+            self._hasta(lambda: self.detector._con_calma)
+            self.assertEqual(self._avisos(), ["microphone_missing"])
+            time.sleep(0.1)
+            intentos = self.abiertas
+            time.sleep(0.1)
+            self.assertEqual(self.abiertas, intentos)  # con calma solo se le pregunta a Windows, no se abre nada
+            self.hay = True  # se enchufa el receptor
+            self._hasta(lambda: "microphone_back" in self._avisos())
+        self.assertEqual(self._avisos(), ["microphone_missing", "microphone_back"])
+        self.assertFalse(self.detector.sin_microfono)
+        self.assertTrue(self.detector.is_alive())
+        self.assertEqual(self.modelos, 1)  # el modelo se carga una sola vez
+        self.assertEqual(sum("micrófono" in linea and "WARNING" in linea
+                             for linea in registro.output), 2)  # no una línea por intento
+
+    def test_unplugged_and_back_more_than_once(self) -> None:
+        self.hay = True
+        self._escuchar()
+        self._hasta(lambda: self.detector._escuchando_desde is not None)
+        for vuelta in (1, 2):
+            self.hay = False
+            self._hasta(lambda: self.detector._con_calma and self.detector.sin_microfono)
+            self.hay = True  # el mismo de antes: también cuenta
+            self._hasta(lambda: self._avisos().count("microphone_back") == vuelta)
+        self.assertEqual(self._avisos(), ["microphone_missing", "microphone_back"] * 2)
+
+    def test_a_short_cut_is_not_announced(self) -> None:
+        self.hay, self.detector.AVISAR_TRAS = True, 5
+        self._escuchar()
+        self._hasta(lambda: self.detector._escuchando_desde is not None)
+        self.hay = False
+        self._hasta(lambda: self.detector._falta_desde is not None)
+        self.hay = True
+        self._hasta(lambda: self.detector._falta_desde is None)
+        self.assertEqual(self._avisos(), [])
+
+    def test_windows_says_nothing_new_but_it_still_tries(self) -> None:
+        """Si no se puede leer el micrófono de Windows, igual se prueba cada tanto."""
+        self.detector.microfono_actual, self.detector.INSISTIR_CADA = lambda: "", 0.03
+        self._escuchar()
+        self._hasta(lambda: self.detector._con_calma)
+        intentos = self.abiertas
+        self._hasta(lambda: self.abiertas > intentos + 2)
+        self.hay = True
+        self._hasta(lambda: "microphone_back" in self._avisos())
+
+    def test_never_appears_and_can_be_stopped(self) -> None:
+        self._escuchar()
+        self._hasta(lambda: self.detector._con_calma)
+        self.assertTrue(self.detector.is_alive())
+        self.detector.stop()
+        self.detector.join(2)
+        self.assertFalse(self.detector.is_alive())
+        self.assertEqual(self._avisos(), ["microphone_missing"])
+
+
 class IndicatorTests(unittest.TestCase):
     def _host(self, vivo: bool | None) -> Mock:
         host = Mock()
@@ -279,6 +407,9 @@ class IndicatorTests(unittest.TestCase):
         else:
             host.wakeword_detector.is_alive.return_value = vivo
         host._wakeword_active = lambda: JarvisApp._wakeword_active(host)
+        host._microphone_missing = lambda: JarvisApp._microphone_missing(host)
+        host._listening_status = lambda: JarvisApp._listening_status(host)
+        host._refresh_wakeword_indicator = lambda: JarvisApp._refresh_wakeword_indicator(host)
         return host
 
     def test_indicator_text(self) -> None:
@@ -287,6 +418,19 @@ class IndicatorTests(unittest.TestCase):
                 host = self._host(vivo)
                 JarvisApp._refresh_wakeword_indicator(host)
                 self.assertEqual(host.wakeword_button.configure.call_args.kwargs["text"], texto)
+
+    def test_without_a_microphone(self) -> None:
+        host = self._host(True)
+        host.wakeword_detector.sin_microfono = True
+        JarvisApp._on_microphone_missing(host)
+        self.assertEqual(host.wakeword_button.configure.call_args.kwargs["text"], "SIN MICRÓFONO")
+        self.assertIn("vuelvo a escuchar solo", host._add_message.call_args.args[1])
+        self.assertEqual(host._listening_status(), "SIN MICRÓFONO")
+        host.wakeword_detector.sin_microfono = False
+        host._continuous_listening.return_value = True
+        JarvisApp._on_microphone_back(host)
+        self.assertEqual(host.wakeword_button.configure.call_args.kwargs["text"], "HEY JARVIS ON")
+        self.assertEqual(host._set_status.call_args.args[0], "TE ESCUCHO SIEMPRE")
 
     def test_button_toggles(self) -> None:
         host = self._host(None)

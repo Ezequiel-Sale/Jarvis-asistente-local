@@ -15,6 +15,7 @@ import jarvis_focos
 import jarvis_focos_juego
 import jarvis_focos_musica
 import jarvis_focos_nube
+import jarvis_ventiladores
 
 
 class FocosMixin:
@@ -47,6 +48,16 @@ class FocosMixin:
         if callable(refrescar_enchufes):
             refrescar_enchufes()
         return texto
+
+    def _restaurar_ventiladores(self) -> None:
+        """Al arrancar: las luces de los ventiladores como quedaron la última vez (la placa vuelve a las de fábrica cada
+        vez que se apaga la PC)."""
+        try:
+            if any(f.es_placa for f in jarvis_focos.cargar()):
+                jarvis_ventiladores.MOTOR.al_cambiar = self._luces_refrescar_vista
+                jarvis_ventiladores.MOTOR.restaurar()
+        except Exception:
+            logging.warning("No se pudieron reponer las luces de los ventiladores.", exc_info=True)
 
     # --- Vista AURA → Luces ----------------------------------------------------------------------------
     def _luces_refrescar_vista(self) -> None:

@@ -11,6 +11,7 @@
   "aparatos": [
     {"id": "foco", "tipo": "foco", "nombre": "Foco del techo", "lugar": "TECHO", "x": 2.0, "z": 1.5, "vista": "luces", "fuente": "luz", "clave": ""},
     {"id": "foco-ambiental", "tipo": "foco", "nombre": "Luz ambiental", "lugar": "DETRÁS DE LOS MONITORES", "pared": "este", "x": 4.0, "y": 1.05, "z": 1.6, "vista": "luces", "fuente": "luz", "clave": ""},
+    {"id": "torre-pc", "tipo": "torre", "nombre": "Ventiladores PC", "lugar": "TORRE", "x": 3.72, "y": 0.0, "z": 0.32, "vista": "luces", "fuente": "luz", "clave": ""},
     {"id": "enchufe", "tipo": "enchufe", "nombre": "Velador", "lugar": "MESA DE LUZ", "x": 0.42, "y": 0.5, "z": 2.56, "vista": "enchufes", "fuente": "enchufe", "clave": "", "carga": {"tipo": "velador", "x": 0.2, "z": 2.5}},
     {"id": "tele", "tipo": "tele", "nombre": "Tele", "lugar": "PARED ESTE", "x": 3.97, "y": 1.85, "z": 1.5, "rot": 180, "vista": "tele", "fuente": "tele"},
     {"id": "cam-frente", "tipo": "camara", "nombre": "Cámara del frente", "lugar": "AFUERA · NORTE", "x": 0.9, "y": 2.86, "z": -0.18, "rot": 0, "vista": "camaras", "fuente": "camara", "clave": "frente"},
