@@ -52,6 +52,9 @@ class Temperaturas:
     gpu_mem_total: float | None = None  # MB
     gpu_nombre: str = ""
     cpu_nombre: str = ""
+    # Vatios (2026-12-22, AURA → Energía): «Package» de la CPU (necesita PawnIO, como la temperatura) y de la GPU.
+    cpu_potencia: float | None = None
+    gpu_potencia: float | None = None
 
 
 def _carpeta() -> Path:
@@ -82,6 +85,8 @@ def interpretar(lecturas: list[tuple[str, str, str, str, float | None]]) -> Temp
                 datos.setdefault("cpu", valor)
             elif tipo == "Load" and nombre == "CPU Total":
                 datos["cpu_carga"] = valor
+            elif tipo == "Power" and nombre in ("Package", "CPU Package"):
+                datos["cpu_potencia"] = valor
         elif tipo_hw.startswith("Gpu"):
             datos.setdefault("gpu_nombre", nombre_hw)
             if nombre_hw != datos["gpu_nombre"]:
@@ -104,6 +109,8 @@ def interpretar(lecturas: list[tuple[str, str, str, str, float | None]]) -> Temp
                 datos["gpu_memoria"] = valor
             elif tipo == "Load" and nombre == "GPU Core":
                 datos["gpu_carga"] = valor
+            elif tipo == "Power" and nombre in ("GPU Package", "GPU Power"):
+                datos.setdefault("gpu_potencia", valor)
     d3d_usada, d3d_total = datos.pop("d3d_usada", None), datos.pop("d3d_total", None)
     if "gpu_mem_usada" not in datos or "gpu_mem_total" not in datos:
         datos["gpu_mem_usada"], datos["gpu_mem_total"] = d3d_usada, d3d_total

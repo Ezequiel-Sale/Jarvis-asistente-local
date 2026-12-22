@@ -324,6 +324,7 @@ class AuraBadge(context: Context, private val active: Boolean = false, private v
                 "tv" -> TvActivity::class.java
                 "cameras" -> CamerasActivity::class.java
                 "plugs" -> PlugsActivity::class.java
+                "energy" -> EnergyActivity::class.java
                 "lights" -> LightsActivity::class.java
                 else -> RoomActivity::class.java
             }
@@ -461,6 +462,7 @@ object Tabs {
                             "tv" -> TvActivity::class.java
                             "cameras" -> CamerasActivity::class.java
                             "plugs" -> PlugsActivity::class.java
+                "energy" -> EnergyActivity::class.java
                             "lights" -> LightsActivity::class.java
                             else -> RoomActivity::class.java
                         }

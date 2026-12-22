@@ -89,6 +89,7 @@ from jarvis_app_ajustes import AjustesMixin
 from jarvis_app_juego import JuegoMixin
 from jarvis_app_tv import TvMixin
 from jarvis_app_enchufes import EnchufesMixin
+from jarvis_app_energia import EnergiaMixin
 from jarvis_app_habitacion import HabitacionMixin
 from jarvis_app_focos import FocosMixin
 from jarvis_app_herramientas import HerramientasMixin
@@ -125,6 +126,7 @@ class JarvisApp(
     TvMixin,
     FocosMixin,
     EnchufesMixin,
+    EnergiaMixin,
     HabitacionMixin,
     HerramientasMixin,
     GestosMixin,
@@ -273,6 +275,7 @@ class JarvisApp(
             tele_accion=self._tv_action_from_mobile,
             luces=(self._lights_for_mobile, self._lights_action_from_mobile),
             enchufes=(self._plugs_for_mobile, self._plugs_action_from_mobile),
+            energia=self._energy_for_mobile,
             aura3d=self._aura3d_for_mobile,
             atajos=self._shortcuts_for_mobile,
             atajo_accion=self._shortcut_from_mobile,
@@ -435,6 +438,7 @@ class JarvisApp(
             logging.exception("No se pudo abrir el historial del equipo.")
             self.metricas = None
         self._iniciar_consumo()  # jarvis_app_enchufes
+        self._iniciar_energia()  # jarvis_app_energia: PC, monitores, tele y focos
         self.games_watcher = jarvis_games_watch.VigilanteJuegos(self.events)
         self.games_watcher.start()
         self.root.after(1_000, self._restaurar_ventiladores)  # jarvis_app_focos
@@ -1065,6 +1069,8 @@ class JarvisApp(
                         self._on_luces_evento(event)
                     elif event[0] in ("enchufes_refrescar", "enchufes_datos", "enchufes_info", "enchufes_error"):
                         self._on_enchufes_evento(event)
+                    elif event[0] in ("energia_datos", "energia_info", "energia_error"):
+                        self._on_energia_evento(event)
                     elif event[0] == "aura3d_abrir":
                         self._on_aura3d_abrir(event[1], event[2])
                     elif event[0] == "aura3d_alternar":

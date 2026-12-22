@@ -74,7 +74,8 @@ class Fila:
 
 
 class Consola:
-    texto_buscar = "＋  Buscar aparatos nuevos"
+    texto_buscar: str | None = "＋  Buscar aparatos nuevos"  # None: sin ese botón (AURA → Energía)
+    con_cuenta = True  # «☁ CUENTA DE TUYA» en la cabecera
 
     def __init__(self, app, page: tk.Frame) -> None:
         self.app, self.page = app, page
@@ -97,7 +98,8 @@ class Consola:
 
         cabecera = tk.Frame(marco, bg=t.BG)
         cabecera.pack(fill="x", pady=(0, round(8 * e)))
-        app._ui_button(cabecera, "☁  CUENTA DE TUYA", self._cuenta, fg=t.MUTED).pack(side="right", padx=(8, 0))
+        if self.con_cuenta:
+            app._ui_button(cabecera, "☁  CUENTA DE TUYA", self._cuenta, fg=t.MUTED).pack(side="right", padx=(8, 0))
         app._ui_button(cabecera, "⟳", self.entrar, fg=t.MUTED).pack(side="right")
         textos = tk.Frame(cabecera, bg=t.BG)
         textos.pack(side="left", fill="x", expand=True, padx=(0, 12))
@@ -111,8 +113,9 @@ class Consola:
         self.caja_lista = tk.Frame(self.cuerpo, bg=t.BG)
         self.lista = tk.Frame(self.caja_lista, bg=t.BG)
         self.lista.pack(fill="x")
-        kit.boton(self.caja_lista, self.texto_buscar, self._buscar, fondo="PANEL", pady=round(9 * e), anchor="w",
-                  font=("Segoe UI", 10)).pack(fill="x", pady=(0, round(10 * e)))
+        if self.texto_buscar:
+            kit.boton(self.caja_lista, self.texto_buscar, self._buscar, fondo="PANEL", pady=round(9 * e), anchor="w",
+                      font=("Segoe UI", 10)).pack(fill="x", pady=(0, round(10 * e)))
         self.panel = tk.Frame(self.cuerpo, bg=t.PANEL, highlightthickness=1, highlightbackground=t.BORDER,
                               padx=round(18 * e), pady=round(16 * e))
         self.pie = tk.Frame(self.cuerpo, bg=t.PANEL, highlightthickness=1, highlightbackground=t.BORDER,

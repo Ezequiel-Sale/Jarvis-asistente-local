@@ -78,6 +78,11 @@
             android:exported="false"
             android:screenOrientation="portrait" />
         <activity
+            android:name=".EnergyActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
             android:name=".PlugsActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:exported="false"

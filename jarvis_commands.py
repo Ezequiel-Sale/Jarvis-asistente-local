@@ -1586,6 +1586,8 @@ SECCIONES = {
     "habitacion": ("habitacion", "mi habitacion", "la habitacion", "habitacion 3d", "aura", "aura 3d", "el cuarto en 3d"),
     "luces": ("luces", "focos", "mis luces", "las luces de la casa"),
     "enchufes": ("enchufes", "tomacorrientes", "mis enchufes", "los enchufes"),
+    "energia": ("energia", "la energia", "consumo", "el consumo", "mi consumo", "consumo de energia", "consumo electrico",
+                "consumo de la casa", "gasto de luz"),
     "tele": ("tele", "television", "televisor", "tv", "control de la tele", "control remoto"),
     "camaras": ("camaras", "camara", "camaras de seguridad", "seguridad", "sentinel"),
     "sonido": ("sonido", "ecualizador", "ecualizacion", "equalizer", "equalizer apo"),

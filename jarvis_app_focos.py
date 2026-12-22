@@ -9,6 +9,7 @@ habla con los focos corre en otro hilo; los resultados vuelven como eventos ``lu
 
 import logging
 import threading
+import time
 
 import jarvis_core as core
 import jarvis_focos
@@ -186,6 +187,7 @@ class FocosMixin:
 
             jarvis_ui_aura.pintar_insignias(self, evento[1].get("focos") or [])
             self._luces_ultimos = evento[1]  # también los pinta la habitación en 3D
+            self._luces_ultimos_momento = time.time()  # y AURA → Energía los usa si son recientes
             pintar_habitacion = getattr(self, "_habitacion_pintar_estado", None)
             if callable(pintar_habitacion):
                 pintar_habitacion()

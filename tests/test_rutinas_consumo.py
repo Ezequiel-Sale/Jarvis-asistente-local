@@ -92,7 +92,7 @@ class FrasesTests(Base):
     def test_pasos(self) -> None:
         avisos, ordenes = rutinas.pasos_de_consumo(rutinas.DISPARADOR_CONSUMO_BAJO, "Cargador · menos de 2 W · 3 min", "apagalo y avisame")
         self.assertEqual(ordenes, ["apagá el Cargador"])
-        self.assertEqual([p["tool"] for p in avisos], ["say_text", "notify_phone"])
+        self.assertEqual([p["tool"] for p in avisos], ["say_text"])
         self.assertEqual(avisos[0]["arguments"]["text"], "«Cargador» terminó de cargar (ya casi no consume).")
 
     def test_la_app_arma_la_rutina(self) -> None:
@@ -100,10 +100,10 @@ class FrasesTests(Base):
 
         # La segunda, tal como la escribió la voz el 2026-12-22 (con tilde y sin coma): iba a la IA.
         for dicha, herramientas in (("cuando el cargador termine de cargar, apagalo y avisame",
-                                     ["plugs_control", "say_text", "notify_phone"]),
+                                     ["plugs_control", "say_text"]),
                                     ("Cuando el cargador termine de cargar apágalo", ["plugs_control"]),
                                     ("cuando el cargador termine de cargar, apágalo y avísame",
-                                     ["plugs_control", "say_text", "notify_phone"])):
+                                     ["plugs_control", "say_text"])):
             with self.subTest(frase=dicha):
                 frase = banco.limpiar_transcripcion_voz(dicha)
                 with banco.aparatos_inventados(), patch.object(enchufes, "cargar", lambda *_a, **_k: ENCHUFES):

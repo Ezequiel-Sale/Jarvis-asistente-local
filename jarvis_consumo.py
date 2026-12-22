@@ -25,8 +25,17 @@ from pathlib import Path
 import jarvis_enchufes
 
 DIAS = 30
+DIAS_TOTALES = 800  # los kWh de cada día (``energia_dia``): para comparar con las boletas, más de dos años
 INTERVALO = 60.0
 ESPERA_MEDIDOR_S = 1.5  # el medidor refresca cuando se lo pide la primera lectura: el valor llega en la siguiente
+
+
+def dia_de(momento: float) -> str:
+    """«AAAA-MM-DD» local (en Windows ``localtime`` no acepta momentos negativos: los de los relojes de prueba)."""
+    try:
+        return time.strftime("%Y-%m-%d", time.localtime(momento))
+    except (OSError, OverflowError, ValueError):
+        return "1970-01-01"
 
 
 class Consumo:
@@ -42,6 +51,15 @@ class Consumo:
             columnas = {fila[1] for fila in db.execute("PRAGMA table_info(consumo)")}
             if "encendido" not in columnas:  # la tabla de la primera versión (2026-12-21) no lo tenía
                 db.execute("ALTER TABLE consumo ADD COLUMN encendido INTEGER NOT NULL DEFAULT 1")
+            # AURA → Energía (2026-12-22): los kWh de cada aparato por día. Cada lectura vale un minuto. La primera
+            # vez se arma con las lecturas que ya había.
+            nueva = not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'energia_dia'").fetchone()
+            db.execute("CREATE TABLE IF NOT EXISTS energia_dia (aparato TEXT NOT NULL, dia TEXT NOT NULL, kwh REAL NOT NULL, "
+                       "minutos INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (aparato, dia))")
+            if nueva:
+                db.execute("INSERT INTO energia_dia (aparato, dia, kwh, minutos) SELECT enchufe, "
+                           "date(momento, 'unixepoch', 'localtime'), SUM(vatios) / 60000.0, COUNT(*) FROM consumo "
+                           "GROUP BY enchufe, date(momento, 'unixepoch', 'localtime')")
 
     @contextlib.contextmanager
     def _conexion(self):
@@ -53,9 +71,47 @@ class Consumo:
             conexion.close()  # «with sqlite3.connect()» no la cierra: en Windows el archivo quedaba tomado
 
     def guardar(self, enchufe_id: str, vatios: float, momento: float | None = None, encendido: bool = True) -> None:
+        """Una lectura (vale un minuto). ``enchufe_id`` es el id del enchufe o, para AURA → Energía, el de otro
+        aparato («pc», «monitores», «tele», «foco:<id>»)."""
+        momento = self._reloj() if momento is None else momento
+        dia = dia_de(momento)
         with self._lock, self._conexion() as db:
+            anterior = db.execute("SELECT vatios FROM consumo WHERE enchufe = ? AND momento = ?", (enchufe_id, momento)).fetchone()
             db.execute("INSERT OR REPLACE INTO consumo (enchufe, momento, vatios, encendido) VALUES (?, ?, ?, ?)",
-                       (enchufe_id, self._reloj() if momento is None else momento, float(vatios), int(bool(encendido))))
+                       (enchufe_id, momento, float(vatios), int(bool(encendido))))
+            # La misma lectura otra vez se corrige, sin sumar otro minuto al día.
+            suma, minutos = (float(vatios) - anterior[0], 0) if anterior else (float(vatios), 1)
+            db.execute("INSERT INTO energia_dia (aparato, dia, kwh, minutos) VALUES (?, ?, ?, ?) ON CONFLICT (aparato, dia) "
+                       "DO UPDATE SET kwh = kwh + excluded.kwh, minutos = minutos + excluded.minutos",
+                       (enchufe_id, dia, suma / 60000.0, minutos))
+
+    def ultimos(self, max_edad: float = 3 * INTERVALO) -> dict[str, float]:
+        """Los vatios de la lectura más nueva de cada aparato, si es de hace menos de ``max_edad`` segundos."""
+        ahora = self._reloj()
+        with self._lock, self._conexion() as db:
+            filas = db.execute("SELECT enchufe, vatios, MAX(momento) FROM consumo WHERE momento > ? GROUP BY enchufe",
+                               (ahora - max_edad,)).fetchall()
+        return {aparato: vatios for aparato, vatios, _m in filas}
+
+    def kwh_por_hora(self, desde: float) -> dict[str, list[float]]:
+        """kWh de cada aparato en cada una de las 24 horas desde ``desde`` (la medianoche)."""
+        with self._lock, self._conexion() as db:
+            filas = db.execute("SELECT enchufe, momento, vatios FROM consumo WHERE momento >= ? AND momento < ?",
+                               (desde, desde + 86400)).fetchall()
+        horas: dict[str, list[float]] = {}
+        for aparato, momento, vatios in filas:
+            hora = min(23, int((momento - desde) // 3600))
+            horas.setdefault(aparato, [0.0] * 24)[hora] += vatios / 60000.0
+        return horas
+
+    def kwh_por_dia(self, desde_dia: str) -> dict[str, dict[str, float]]:
+        """{aparato: {«AAAA-MM-DD»: kWh}} desde ese día (incluido)."""
+        with self._lock, self._conexion() as db:
+            filas = db.execute("SELECT aparato, dia, kwh FROM energia_dia WHERE dia >= ?", (desde_dia,)).fetchall()
+        dias: dict[str, dict[str, float]] = {}
+        for aparato, dia, kwh in filas:
+            dias.setdefault(aparato, {})[dia] = kwh
+        return dias
 
     def ventana(self, enchufe_id: str, minutos: int) -> list[tuple[float, float, bool]]:
         """(momento, vatios, encendido) de los últimos ``minutos``."""
@@ -81,6 +137,7 @@ class Consumo:
 
     def recortar(self) -> int:
         with self._lock, self._conexion() as db:
+            db.execute("DELETE FROM energia_dia WHERE dia < ?", (dia_de(self._reloj() - DIAS_TOTALES * 86400),))
             return db.execute("DELETE FROM consumo WHERE momento < ?", (self._reloj() - DIAS * 86400,)).rowcount
 
 

@@ -375,8 +375,8 @@ def pasos_de_consumo(trigger: str, condicion: str, resto: str) -> tuple[list[dic
         if not parte:
             continue
         if _AVISO_CONSUMO.match(parte):
-            avisos = [{"tool": "say_text", "arguments": {"text": mensaje}},
-                      {"tool": "notify_phone", "arguments": {"text": mensaje}}]
+            # «Decir un mensaje» ya avisa en el chat, por voz y al celular: con «Avisar al celular» llegaba dos veces.
+            avisos = [{"tool": "say_text", "arguments": {"text": mensaje}}]
             continue
         pronombre = _PRONOMBRE_ENCHUFE.match(normalizar_frase(parte))
         ordenes.append(f"{'apagá' if pronombre.group('verbo').casefold() == 'apag' else 'prendé'} el {nombre}"

@@ -67,6 +67,12 @@ class VentanaTests(ConVentana):
         jarvis_ui_aura.pintar_insignias(self.vista, FOCOS)
         self.vista._vista_luces.pintar({"focos": FOCOS, "nube": True, "musica": {"activa": False, "focos": []}})
         self.vista._vista_enchufes.pintar({"enchufes": ENCHUFES, "nube": True})
+        aparato = lambda id_, nombre, tipo, w: {"id": id_, "nombre": nombre, "tipo": tipo, "ahora": w, "hoy": 12.345, "mes": 312.5,
+                                                "horas": [0.2] * 24, "dias7": [3.0] * 7, "dias30": [3.0] * 30}
+        self.vista._vista_energia.pintar({"aparatos": [aparato("pc", "PC", "medido + estimado", 486.0),
+                                                        aparato("e1", "Luz del escritorio grande", "estimado", 9.0)],
+                                          "ahora": 495.0, "hoy": 24.69, "mes": 625.0, "dia_del_mes": 22, "dias": ["2026-12-22"] * 30,
+                                          "precio_kwh": 235.4})  # «$ 147.125» y «235 $/kWh» tienen que entrar
 
     def _revisar(self, ancho, alto, paginas):
         self.root.geometry(f"{ancho}x{alto}+0+0")

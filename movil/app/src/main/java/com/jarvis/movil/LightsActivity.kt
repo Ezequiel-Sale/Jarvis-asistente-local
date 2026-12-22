@@ -651,15 +651,17 @@ class LightsActivity : JarvisActivity() {
 }
 
 /** Selector de arriba de AURA: HABITACIÓN · LUCES · ENCHUFES · TELE · CÁMARAS (cada una es su pantalla; se recuerda la última). */
-fun auraBar(activity: android.app.Activity, current: String): LinearLayout {
+fun auraBar(activity: android.app.Activity, current: String): View {
+    // Seis pestañas (2026-12-22: ENERGÍA): si no entran, la barra se desliza de costado.
     val bar = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         setBackgroundColor(activity.getColor(R.color.panel))
-        setPadding(activity.dp(10), 0, activity.dp(10), 0)
+        setPadding(activity.dp(6), 0, activity.dp(6), 0)
     }
     for ((key, label, target) in listOf(Triple("room", "HABITACIÓN", RoomActivity::class.java),
             Triple("lights", "LUCES", LightsActivity::class.java),
-            Triple("plugs", "ENCHUFES", PlugsActivity::class.java), Triple("tv", "TELE", TvActivity::class.java), Triple("cameras", "CÁMARAS", CamerasActivity::class.java))) {
+            Triple("plugs", "ENCHUFES", PlugsActivity::class.java), Triple("energy", "ENERGÍA", EnergyActivity::class.java),
+            Triple("tv", "TELE", TvActivity::class.java), Triple("cameras", "CÁMARAS", CamerasActivity::class.java))) {
         val active = key == current
         val item = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -674,11 +676,17 @@ fun auraBar(activity: android.app.Activity, current: String): LinearLayout {
         item.addView(activity.monoLabel(label, activity.getColor(if (active) R.color.cyan else R.color.muted), 10.5f).apply {
             maxLines = 1
             gravity = Gravity.CENTER
-            setPadding(0, activity.dp(12), 0, activity.dp(10))
+            setPadding(activity.dp(10), activity.dp(12), activity.dp(10), activity.dp(10))
         })
         item.addView(View(activity).apply { setBackgroundColor(if (active) activity.getColor(R.color.cyan) else 0) },
             LinearLayout.LayoutParams(-1, activity.dp(2)))
-        bar.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+        bar.addView(item, LinearLayout.LayoutParams(-2, -2, 1f))
     }
-    return bar
+    return android.widget.HorizontalScrollView(activity).apply {
+        isFillViewport = true
+        isHorizontalScrollBarEnabled = false
+        setBackgroundColor(activity.getColor(R.color.panel))
+        addView(bar, android.widget.FrameLayout.LayoutParams(-1, -2))
+        if (current == "tv" || current == "cameras") post { fullScroll(View.FOCUS_RIGHT) }
+    }
 }
