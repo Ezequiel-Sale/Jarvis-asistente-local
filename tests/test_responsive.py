@@ -72,6 +72,8 @@ class VentanaTests(ConVentana):
         self.vista._vista_energia.pintar({"aparatos": [aparato("pc", "PC", "medido + estimado", 486.0),
                                                         aparato("e1", "Luz del escritorio grande", "estimado", 9.0)],
                                           "ahora": 495.0, "hoy": 24.69, "mes": 625.0, "dia_del_mes": 22, "dias": ["2026-12-22"] * 30,
+                                          "analisis": [{"titulo": "Contra la semana pasada", "texto": "un 18 % más"},
+                                                       {"titulo": "A este ritmo, un mes", "texto": "1.312 kWh ($ 308.845)"}],
                                           "precio_kwh": 235.4})  # «$ 147.125» y «235 $/kWh» tienen que entrar
 
     def _revisar(self, ancho, alto, paginas):

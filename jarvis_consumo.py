@@ -3,7 +3,8 @@ por consumo).
 
 Sin Tkinter. ``Registrador`` lee cada enchufe una vez por minuto (aunque la vista esté cerrada) y guarda sus vatios en la
 tabla ``consumo`` de ``metricas.db``, la misma base del historial del equipo; se guardan ``DIAS`` días. Un enchufe que no
-contesta deja un hueco (no un cero) y no se lo sale a buscar por la red: eso lo hace la vista o una orden.
+contesta deja un hueco (no un cero). Si falla ``FALLAS_PARA_BUSCAR`` veces seguidas se lo busca en la red, porque el router
+puede haberle dado otra IP (2026-12-22: el del ventilador quedó 19 minutos sin anotar hasta que se abrió la vista).
 
 ``Vigia`` revisa, después de cada lectura, las rutinas de consumo (``jarvis_routines.DISPARADORES_CONSUMO``): «cuando el
 cargador termine de cargar», «cuando el ventilador lleve prendido 2 horas». Cada una salta **una vez**, cuando su condición
@@ -27,6 +28,8 @@ import jarvis_enchufes
 DIAS = 30
 DIAS_TOTALES = 800  # los kWh de cada día (``energia_dia``): para comparar con las boletas, más de dos años
 INTERVALO = 60.0
+FALLAS_PARA_BUSCAR = 5  # minutos seguidos sin contestar: puede haber cambiado de IP
+PAUSA_BUSQUEDA = 1800.0  # s entre dos búsquedas del mismo enchufe (desenchufado, no aparece)
 ESPERA_MEDIDOR_S = 1.5  # el medidor refresca cuando se lo pide la primera lectura: el valor llega en la siguiente
 
 
@@ -60,6 +63,9 @@ class Consumo:
                 db.execute("INSERT INTO energia_dia (aparato, dia, kwh, minutos) SELECT enchufe, "
                            "date(momento, 'unixepoch', 'localtime'), SUM(vatios) / 60000.0, COUNT(*) FROM consumo "
                            "GROUP BY enchufe, date(momento, 'unixepoch', 'localtime')")
+            # Los ratos sin lecturas (la PC apagada) que ya se completaron (jarvis_energia_huecos, 2026-12-22).
+            db.execute("CREATE TABLE IF NOT EXISTS energia_huecos (aparato TEXT NOT NULL, desde REAL NOT NULL, hasta REAL NOT NULL, "
+                       "kwh REAL NOT NULL DEFAULT 0, PRIMARY KEY (aparato, desde))")
 
     @contextlib.contextmanager
     def _conexion(self):
@@ -84,6 +90,55 @@ class Consumo:
             db.execute("INSERT INTO energia_dia (aparato, dia, kwh, minutos) VALUES (?, ?, ?, ?) ON CONFLICT (aparato, dia) "
                        "DO UPDATE SET kwh = kwh + excluded.kwh, minutos = minutos + excluded.minutos",
                        (enchufe_id, dia, suma / 60000.0, minutos))
+
+    def huecos(self, aparato: str, desde: float, minimo: float) -> list[tuple[float, float]]:
+        """(última lectura antes, primera después) de cada rato de más de ``minimo`` s sin lecturas y sin revisar."""
+        with self._lock, self._conexion() as db:
+            return db.execute(
+                "SELECT antes, momento FROM (SELECT momento, LAG(momento) OVER (ORDER BY momento) AS antes FROM consumo "
+                "WHERE enchufe = ? AND momento > ?) WHERE momento - antes > ? AND NOT EXISTS (SELECT 1 FROM energia_huecos h "
+                "WHERE h.aparato = ? AND h.desde <= antes AND h.hasta >= momento) ORDER BY momento",
+                (aparato, desde, minimo, aparato)).fetchall()
+
+    def completar(self, aparato: str, desde: float, hasta: float, filas: list[tuple[float, float, bool]]) -> float:
+        """Guarda los minutos recuperados de un hueco y lo marca como revisado, todo junto. Devuelve los kWh."""
+        dias: dict[str, list[float]] = {}
+        for momento, vatios, _encendido in filas:
+            dias.setdefault(dia_de(momento), []).append(vatios)
+        kwh = sum(v for _m, v, _e in filas) / 60000.0
+        with self._lock, self._conexion() as db:
+            db.executemany("INSERT INTO consumo (enchufe, momento, vatios, encendido) VALUES (?, ?, ?, ?)",
+                           [(aparato, m, float(v), int(bool(e))) for m, v, e in filas])
+            db.executemany("INSERT INTO energia_dia (aparato, dia, kwh, minutos) VALUES (?, ?, ?, ?) ON CONFLICT (aparato, dia) "
+                           "DO UPDATE SET kwh = kwh + excluded.kwh, minutos = minutos + excluded.minutos",
+                           [(aparato, dia, sum(v) / 60000.0, len(v)) for dia, v in dias.items()])
+            db.execute("INSERT OR REPLACE INTO energia_huecos (aparato, desde, hasta, kwh) VALUES (?, ?, ?, ?)",
+                       (aparato, desde, hasta, kwh))
+        return kwh
+
+    def lectura_en(self, aparato: str, momento: float) -> tuple[float, bool]:
+        """(vatios, encendido) de la última lectura hasta ese momento; (0, False) si no hay."""
+        with self._lock, self._conexion() as db:
+            fila = db.execute("SELECT vatios, encendido FROM consumo WHERE enchufe = ? AND momento <= ? ORDER BY momento DESC "
+                              "LIMIT 1", (aparato, momento)).fetchone()
+        return (float(fila[0]), bool(fila[1])) if fila else (0.0, False)
+
+    def ultima_prendida(self, aparato: str, hasta: float, mas_de: float) -> float | None:
+        """Los vatios de la última lectura con más de ``mas_de`` W."""
+        with self._lock, self._conexion() as db:
+            fila = db.execute("SELECT vatios FROM consumo WHERE enchufe = ? AND momento <= ? AND vatios > ? ORDER BY momento DESC "
+                              "LIMIT 1", (aparato, hasta, mas_de)).fetchone()
+        return float(fila[0]) if fila else None
+
+    def primer_dia(self, aparato: str) -> str | None:
+        with self._lock, self._conexion() as db:
+            return db.execute("SELECT MIN(dia) FROM energia_dia WHERE aparato = ?", (aparato,)).fetchone()[0]
+
+    def kwh_en_huecos(self, desde_dia: str, aparatos: list[str]) -> float:
+        """Lo recuperado de esos aparatos en los huecos que terminaron desde ese día."""
+        with self._lock, self._conexion() as db:
+            filas = db.execute("SELECT aparato, hasta, kwh FROM energia_huecos").fetchall()
+        return sum(k for a, hasta, k in filas if a in aparatos and dia_de(hasta) >= desde_dia)
 
     def ultimos(self, max_edad: float = 3 * INTERVALO) -> dict[str, float]:
         """Los vatios de la lectura más nueva de cada aparato, si es de hace menos de ``max_edad`` segundos."""
@@ -137,6 +192,7 @@ class Consumo:
 
     def recortar(self) -> int:
         with self._lock, self._conexion() as db:
+            db.execute("DELETE FROM energia_huecos WHERE hasta < ?", (self._reloj() - DIAS * 86400,))
             db.execute("DELETE FROM energia_dia WHERE dia < ?", (dia_de(self._reloj() - DIAS_TOTALES * 86400),))
             return db.execute("DELETE FROM consumo WHERE momento < ?", (self._reloj() - DIAS * 86400,)).rowcount
 
@@ -199,6 +255,8 @@ class Registrador:
         self.consumo = consumo
         self.vigia = vigia
         self._detener = threading.Event()
+        self._fallas: dict[str, int] = {}
+        self._buscado: dict[str, float] = {}
 
     def iniciar(self) -> None:
         threading.Thread(target=self._bucle, name="JarvisConsumo", daemon=True).start()
@@ -211,6 +269,10 @@ class Registrador:
         anotados = 0
         for enchufe in jarvis_enchufes.cargar():
             estado = jarvis_enchufes.estado_rapido(enchufe)
+            if estado is None:
+                estado = self._buscar(enchufe)
+            else:
+                self._fallas.pop(enchufe.id, None)
             if estado is not None and estado["encendido"]:
                 if self._detener.wait(ESPERA_MEDIDOR_S):
                     break
@@ -221,6 +283,21 @@ class Registrador:
                                  encendido=estado["encendido"])
             anotados += 1
         return anotados
+
+    def _buscar(self, enchufe) -> dict | None:
+        """El enchufe no contestó: después de varias seguidas, se lo busca en la red (guarda la IP nueva)."""
+        fallas = self._fallas[enchufe.id] = self._fallas.get(enchufe.id, 0) + 1
+        ahora = time.monotonic()
+        if fallas < FALLAS_PARA_BUSCAR or ahora - self._buscado.get(enchufe.id, -PAUSA_BUSQUEDA) < PAUSA_BUSQUEDA:
+            return None
+        self._buscado[enchufe.id] = ahora
+        try:
+            estado = jarvis_enchufes.estado(enchufe)
+        except RuntimeError:
+            return None  # desenchufado o sin Wi-Fi
+        self._fallas.pop(enchufe.id, None)
+        logging.info("Consumo: «%s» volvió a contestar después de buscarlo en la red.", enchufe.nombre)
+        return estado
 
     def _bucle(self) -> None:
         vueltas = 0

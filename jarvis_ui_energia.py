@@ -163,6 +163,15 @@ class VistaEnergia(consola.Consola):
         self.datos: dict = {"aparatos": [], "ahora": 0, "hoy": 0, "mes": 0, "dias": []}
         self.rango = "hoy"
         super().__init__(app, page)
+        # El análisis (2026-12-22), a todo el ancho debajo de lo demás.
+        e = self.e
+        self.caja_analisis = tk.Frame(self.cuerpo.master, bg=t.PANEL, highlightthickness=1, highlightbackground=t.BORDER,
+                                      padx=round(18 * e), pady=round(12 * e))
+        tk.Label(self.caja_analisis, text="Análisis", bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 11, "bold"), anchor="w",
+                 padx=0, bd=0).pack(fill="x")
+        self.renglones = tk.Frame(self.caja_analisis, bg=t.PANEL)
+        self.renglones.pack(fill="x")
+        self._analisis: list[dict] | None = None
         self._pintar()
 
     # --- Armado ----------------------------------------------------------------------------------------
@@ -293,11 +302,29 @@ class VistaEnergia(consola.Consola):
             self.plata_precio.configure(text="")
             self.plata.configure(text="Falta la boleta", fg=t.VIOLET)
         self._pintar_grafico(lista, color)
+        self._pintar_analisis(self.datos.get("analisis") or [])
         elegido = next((a for a in lista if a["id"] == self.seleccion), None)
         self.elegido_texto.configure(text=f"{elegido['nombre']} · este mes" if elegido else "")
         dinero = energia.pesos(elegido["mes"], precio) if elegido else None
         self.elegido_valor.configure(text=(energia.kwh(elegido["mes"]) + (f" · {energia.plata(dinero)}" if dinero is not None else ""))
                                      if elegido else "")
+
+    def _pintar_analisis(self, analisis: list[dict]) -> None:
+        if analisis == self._analisis:
+            return
+        self._analisis = analisis
+        for hijo in self.renglones.winfo_children():
+            hijo.destroy()
+        for renglon in analisis:
+            fila = tk.Frame(self.renglones, bg=t.PANEL)
+            fila.pack(fill="x", pady=(round(6 * self.e), 0))
+            tk.Label(fila, text=renglon["texto"], bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 10, "bold"), padx=0, bd=0).pack(side="right")
+            tk.Label(fila, text=renglon["titulo"], bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 10), anchor="w", padx=0, bd=0).pack(
+                side="left", fill="x", expand=True)
+        if analisis:
+            self.caja_analisis.pack(fill="x", pady=(round(consola.SEPARACION * self.e), 0))
+        else:
+            self.caja_analisis.pack_forget()
 
     def _pintar_grafico(self, lista: list[dict], color: dict[str, str]) -> None:
         self.titulo_grafico.configure(text=TITULOS[self.rango])
@@ -355,7 +382,8 @@ class DialogoPotencias:
     """⚙: las potencias con que se estiman los aparatos sin medidor."""
 
     CAMPOS = (("precio_kwh", "PRECIO DEL kWh CON IMPUESTOS ($, DE LA BOLETA)"), ("tele", "TELE PRENDIDA (W)"), ("foco", "UN FOCO AL 100 % (W)"), ("foco_reposo", "UN FOCO APAGADO (W)"),
-              ("pc_resto", "PC SIN CPU NI GPU: PLACA, DISCOS, VENTILADORES (W)"), ("monitor", "UN MONITOR SIN DATO (W)"))
+              ("pc_resto", "PC SIN CPU NI GPU: PLACA, DISCOS, VENTILADORES (W)"), ("monitor", "UN MONITOR SIN DATO (W)"),
+              ("pc_apagada", "PC APAGADA (W)"), ("monitor_reposo", "UN MONITOR EN REPOSO (W)"))
 
     def __init__(self, padre: tk.Misc, vista: VistaEnergia) -> None:
         self.vista = vista
@@ -401,7 +429,7 @@ class DialogoPotencias:
                 datos["monitores"][clave.split(":", 1)[1]] = valor
             else:
                 datos[clave] = valor
-        guardar = {clave: datos[clave] for clave in ("tele", "foco", "foco_reposo", "pc_resto", "monitor", "monitores",
+        guardar = {clave: datos[clave] for clave in ("tele", "foco", "foco_reposo", "pc_resto", "monitor", "monitores", "pc_apagada", "monitor_reposo",
                                                      "precio_kwh", "boleta")}
         self.vista.app._energia_guardar_potencias(guardar)
         self.ventana.destroy()

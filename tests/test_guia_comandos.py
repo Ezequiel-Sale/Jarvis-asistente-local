@@ -77,7 +77,7 @@ class FilterTests(unittest.TestCase):
 
     def test_section_title_shows_the_whole_section(self) -> None:
         energia = next(s for s in g.CATALOGO if s.titulo == "Energía")
-        self.assertEqual(g.filtrar(g.CATALOGO, "energia"), [energia])
+        self.assertEqual(g.filtrar(g.CATALOGO, "energia")[0], energia)  # entera; después, las demás que la nombran
 
     def test_empty_search_and_no_match(self) -> None:
         self.assertEqual(g.filtrar(g.CATALOGO, "  "), list(g.CATALOGO))

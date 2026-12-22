@@ -103,9 +103,9 @@ TEMAS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
     ),
     # 2026-12-15 (AURA): los focos inteligentes, solo si se habla de luces.
     LUCES: (
-        frozenset({"lights_control", "lights_status", "lights_discover", "plugs_control", "plugs_status"}),
+        frozenset({"lights_control", "lights_status", "lights_discover", "plugs_control", "plugs_status", "energy_report"}),
         re.compile(r"\b(?:luz|luces|focos?|lamparas?|ventiladores|brillo|ilumin\w*|oscur\w*|cuarto|habitacion|pieza|escena|efecto|"
-                   r"sincroniz\w*|aura|enchufes?|tomacorrientes?|consum\w*)\b"),
+                   r"sincroniz\w*|aura|enchufes?|tomacorrientes?|consum\w*|gast\w*|energia|electricidad)\b"),
     ),
     # 2026-12-20: consultas cortas de la PC, adelantar un video, mover el mouse y reiniciar Jarvis.
     PC: (

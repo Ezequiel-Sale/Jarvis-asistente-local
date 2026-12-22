@@ -17,6 +17,7 @@ import jarvis_ecualizador
 import jarvis_homelab
 import jarvis_supresion
 import jarvis_enchufes
+import jarvis_energia_analisis
 import jarvis_focos
 import jarvis_frases
 import jarvis_idm
@@ -281,6 +282,7 @@ class OrdenesMixin:
             con("phrase_routine", self._find_phrase_routine if rutinas else lambda _texto: None),
             con("phrase_routine", jarvis_routines.rutina_a_ejecutar),  # «ejecutá la rutina Inicio»
             con("navigate", detectar_navegacion),  # «Jarvis rutinas», «ve a ajustes»
+            directa(jarvis_energia_analisis.detectar),  # «¿cuánto gasté esta semana?», «¿qué gasta más?»
             directa(jarvis_tv.detectar),  # antes que volumen/multimedia: «… de la tele»
             directa(jarvis_actualizar.detectar),  # «actualizá Jarvis»: antes que winget
             directa(jarvis_docker.detectar),  # «reiniciá Frigate», «¿qué contenedores están andando?»
@@ -1106,6 +1108,7 @@ class OrdenesMixin:
         {
             "get_current_datetime",
             "morning_briefing",
+            "energy_report",
             "show_commands_help",
             "undo_last_action",
             "tv_status",
@@ -1127,6 +1130,7 @@ class OrdenesMixin:
         "lights_status": "MIRANDO LAS LUCES…",
         "plugs_control": "AJUSTANDO LOS ENCHUFES…",
         "plugs_status": "MIRANDO LOS ENCHUFES…",
+        "energy_report": "SACANDO CUENTAS…",
         "set_system_volume": "AJUSTANDO VOLUMEN…",
         "autopilot": "🧭 MANEJANDO LA PC · ESC O MOVER EL MOUSE LO FRENA",
         "ask_document": "LEYENDO EL DOCUMENTO…",

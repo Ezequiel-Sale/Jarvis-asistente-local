@@ -517,6 +517,7 @@ class JarvisApp(
         self._vectors_synced = False
         self.root.after(30000, self._check_learning)
         self.root.after(20000, self._check_morning_brief)
+        self.root.after(240000, self._check_energy_week)  # jarvis_app_energia
         self.root.after(60000, self._check_tv_connection)
         self.root.after(self._TV_ESPERA_SIN_CONEXION_MS, self._tv_sin_conexion)
         self.root.after(8000, self._check_lights)  # la insignia de AURA (jarvis_app_focos)
@@ -1069,7 +1070,7 @@ class JarvisApp(
                         self._on_luces_evento(event)
                     elif event[0] in ("enchufes_refrescar", "enchufes_datos", "enchufes_info", "enchufes_error"):
                         self._on_enchufes_evento(event)
-                    elif event[0] in ("energia_datos", "energia_info", "energia_error"):
+                    elif event[0] in ("energia_datos", "energia_info", "energia_error", "energia_refrescar"):
                         self._on_energia_evento(event)
                     elif event[0] == "aura3d_abrir":
                         self._on_aura3d_abrir(event[1], event[2])

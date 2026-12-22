@@ -39,7 +39,7 @@ ICONOS = {
     "pc_details": "📊", "move_pointer": "🖱", "media_seek": "⏩", "restart_jarvis": "🔄",
     "get_current_datetime": "🕒", "morning_briefing": "☀", "undo_last_action": "↶",
     "show_commands_help": "?", "find_files": "🔎", "open_file": "📄",
-    "tv_control": "📺", "tv_open_app": "📺", "tv_status": "📺", "lights_control": "💡", "lights_status": "💡", "plugs_control": "🔌", "plugs_status": "🔌", "press_window_button": "🖱", "routine_wait": "⏳", "say_text": "🗣", "notify_phone": "📱",
+    "tv_control": "📺", "tv_open_app": "📺", "tv_status": "📺", "lights_control": "💡", "lights_status": "💡", "plugs_control": "🔌", "plugs_status": "🔌", "energy_report": "⚡", "press_window_button": "🖱", "routine_wait": "⏳", "say_text": "🗣", "notify_phone": "📱",
     "close_program": "✖", "get_jarvis_diagnostics": "🩺",
 }
 ORIGENES = {"directo": "directo", "agente": "IA", "rutina": "rutina", "frase": "frase", "pantalla": "pantalla",

@@ -42,6 +42,7 @@ class EnergyActivity : JarvisActivity() {
     private lateinit var chosenText: TextView
     private lateinit var chosenValue: TextView
     private lateinit var rows: LinearLayout
+    private lateinit var analysis: LinearLayout
     private val axis = mutableListOf<TextView>()
     private val rangeChips = mutableMapOf<String, TextView>()
 
@@ -194,6 +195,10 @@ class EnergyActivity : JarvisActivity() {
         panel.addView(View(this).apply { setBackgroundColor(getColor(R.color.border)) },
             LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(12) })
         panel.addView(chosen)
+
+        // El análisis (lo arma la PC): la semana, sin la PC, el ritmo del mes y lo gastado con la PC apagada.
+        analysis = card()
+        list.addView(analysis, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
 
         // Los aparatos.
         rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -365,6 +370,7 @@ class EnergyActivity : JarvisActivity() {
             kwh(it.optDouble("month", 0.0)) + if (price > 0) " · " + money(it.optDouble("month", 0.0) * price) else ""
         } ?: ""
 
+        renderAnalysis(answer.optJSONArray("analysis") ?: JSONArray())
         rows.removeAllViews()
         val top = maxOf(1.0, list.maxOfOrNull { nowOf(it) ?: 0.0 } ?: 1.0)
         list.forEachIndexed { i, device ->
@@ -392,6 +398,36 @@ class EnergyActivity : JarvisActivity() {
             })
             rows.addView(consolaRow(small, device.optString("name"), if (kind == "medido + estimado") "medido + est." else kind,
                 id == selected, values) { selected = id; render() })
+        }
+    }
+
+    private fun renderAnalysis(lines: JSONArray) {
+        analysis.removeAllViews()
+        analysis.visibility = if (lines.length() == 0) View.GONE else View.VISIBLE
+        analysis.addView(TextView(this).apply {
+            text = "Análisis"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(getColor(R.color.text))
+        })
+        for (i in 0 until lines.length()) {
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8), 0, 0)
+            }
+            line.addView(TextView(this).apply {
+                text = lines.getJSONObject(i).optString("title")
+                textSize = 13f
+                setTextColor(getColor(R.color.muted))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            line.addView(TextView(this).apply {
+                text = lines.getJSONObject(i).optString("text")
+                textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(getColor(R.color.text))
+            })
+            analysis.addView(line)
         }
     }
 

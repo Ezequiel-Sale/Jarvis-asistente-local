@@ -272,6 +272,10 @@ CATALOGO: tuple[Seccion, ...] = (
        ("¿Qué hora es? / ¿Qué día es hoy?", "Dice la hora o la fecha."),
        ("¿Cómo está el equipo?", "Uso de CPU, memoria, discos y temperaturas."),
        ("¿Qué aplicaciones tengo abiertas?", "Lista los programas abiertos."),
+       ("¿Cuánto gasté esta semana? / ¿Cuánto gastó la tele este mes?", "Los kWh y los pesos de hoy, ayer, la semana o el mes, "
+        "de todo o de un aparato (también con la PC apagada)."),
+       ("¿Qué gasta más?", "El aparato que más electricidad gastó en la semana."),
+       ("Desactivá el resumen semanal de energía", "Deja de contarte los lunes cuánto gastaste."),
        ("¿Qué consume más memoria?", "Muestra los programas que más gastan."),
        ("¿Qué tiempo hace? / Clima en Córdoba", "Dice el clima de tu ciudad o de otra."),
        ("Mi ciudad es Córdoba", "Guarda tu ciudad para el clima."),

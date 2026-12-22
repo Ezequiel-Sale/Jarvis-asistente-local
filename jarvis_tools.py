@@ -44,6 +44,8 @@ class ToolEventHost(Protocol):
     def _tool_plugs_control(self, **argumentos) -> str: ...
     def _tool_plugs_status(self, plug: str | None = None) -> str: ...
 
+    def _tool_energy_report(self, period: str = "week", device: str | None = None, weekly_summary: bool | None = None) -> str: ...
+
     def _tool_pause_listening(self, seconds: int = 60) -> str: ...
 
     def _tool_fix_jarvis_scaling(self) -> str: ...
@@ -1523,6 +1525,25 @@ def crear_registro_herramientas(
         lambda **argumentos: host._tool_plugs_status(**argumentos),
         label="Estado de los enchufes",
         timeout_seconds=30,
+    )
+    registry.register(
+        "energy_report",
+        "Solo lectura. Cuánta electricidad gastaron los equipos de la casa (PC, monitores, tele, luces y enchufes) en un período, "
+        "en kWh y en pesos, y cuál gastó más. device: solo ese aparato. Para lo que consume un enchufe en este momento, plugs_status. "
+        "weekly_summary activa o desactiva el aviso de los lunes.",
+        {
+            "type": "object",
+            "properties": {
+                "period": {"type": "string", "enum": ["today", "yesterday", "week", "last_week", "month", "last_month"]},
+                "device": {"type": "string", "maxLength": 60},
+                "weekly_summary": {"type": "boolean"},
+            },
+            "required": [],
+            "additionalProperties": False,
+        },
+        lambda **argumentos: host._tool_energy_report(**argumentos),
+        label="Consumo de energía",
+        timeout_seconds=15,
     )
     registry.register(
         "show_commands_help",

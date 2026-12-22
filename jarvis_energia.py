@@ -40,6 +40,7 @@ POTENCIAS: dict[str, object] = {
     "cpu_reposo": 20.0, "cpu_maximo": 90.0,  # para estimar la CPU por su carga si no hay sensor
     "gpu_reposo": 20.0, "gpu_maximo": 300.0,
     "monitor": 25.0,  # W de un monitor sin potencia propia
+    "pc_apagada": 3.0, "monitor_reposo": 0.5,  # W con la PC apagada (la fuente sigue enchufada) y de cada monitor en reposo
     "monitores": {},  # {"nombre del monitor (EDID)": W}
     # La boleta (2026-12-22): lo que suma cada kWh de más, con impuestos y tasas (cargo de energía × lo que agregan
     # IVA, alumbrado público y demás en esa boleta). 0 = todavía no se cargó. El cargo fijo por disponibilidad de red se

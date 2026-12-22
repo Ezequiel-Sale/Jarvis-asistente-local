@@ -101,6 +101,13 @@ class OrdenesNuevasTests(ConBanco):
             "googleá recetas de pizza": ("navigate_browser", {"url": "https://www.google.com/search?q=recetas+de+pizza", "new_tab": True}),
             "buscá documentos que hablen de la garantía": ("search_documents", {"query": "la garantia"}),
             "colocá los valores predeterminados de la placa de video": ("reset_gpu_defaults", {}),
+            "¿Cuánto gasté esta semana?": ("energy_report", {"period": "week"}),
+            "¿cuánta luz gasté hoy?": ("energy_report", {"period": "today"}),
+            "¿cuánto gastó la tele este mes?": ("energy_report", {"period": "month", "device": "tele"}),
+            "¿qué gasta más?": ("energy_report", {"period": "week"}),
+            "¿qué consume más memoria?": ("list_top_processes", None),
+            "dame el resumen de energía de la semana pasada": ("energy_report", {"period": "last_week"}),
+            "desactivá el resumen semanal de energía": ("energy_report", {"weekly_summary": False}),
         }
         for frase, (herramienta, argumentos) in casos.items():
             with self.subTest(frase=frase):

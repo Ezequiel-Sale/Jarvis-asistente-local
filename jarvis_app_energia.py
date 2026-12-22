@@ -6,11 +6,15 @@ enchufes lo anota ``jarvis_consumo`` (``EnchufesMixin._iniciar_consumo``) en la 
 hilo y vuelve como evento ``energia_datos`` (``_on_energia_evento``), sin tocar Tk desde el hilo.
 """
 
+import datetime as dt
 import logging
 import threading
 import time
 
+import jarvis_core as core
 import jarvis_energia
+import jarvis_energia_analisis as analisis
+import jarvis_energia_huecos
 import jarvis_enchufes
 import jarvis_focos
 import jarvis_ventiladores
@@ -46,6 +50,60 @@ class EnergiaMixin:
         except Exception:
             logging.exception("No se pudo arrancar el registro de la energía.")
             self.energia_registrador = None
+        try:  # lo que se consumió con la PC apagada
+            self.energia_recuperador = jarvis_energia_huecos.Recuperador(
+                consumo, self._energia_para_recuperar,
+                monitores=lambda: sum(not jarvis_energia.es_tele(p.nombre) for p in jarvis_displays.listar_pantallas()[0]),
+                al_recuperar=lambda: self.events.put(("energia_refrescar",)))
+            self.energia_recuperador.iniciar()
+        except Exception:
+            logging.exception("No se pudo arrancar la recuperación del consumo con la PC apagada.")
+
+    def _energia_para_recuperar(self) -> list[dict]:
+        """Lo que se puede completar: PC y monitores (Windows) y los enchufes y focos (la nube de Tuya)."""
+        return [{"id": jarvis_energia.APARATO_PC, "clase": "pc"}, {"id": jarvis_energia.APARATO_MONITORES, "clase": "monitores"},
+                *({"id": e.id, "clase": "enchufe", "tuya": e.id, "escala": e.escala("cur_power")} for e in jarvis_enchufes.cargar()),
+                *({"id": jarvis_energia.PREFIJO_FOCO + f.id, "clase": "foco", "tuya": f.id}
+                  for f in jarvis_focos.cargar() if not f.es_placa)]
+
+    # --- El análisis: preguntas, herramienta y resumen de los lunes --------------------------------------
+    def _tool_energy_report(self, period: str = "week", device: str | None = None, weekly_summary: bool | None = None) -> str:
+        if weekly_summary is not None:
+            core.guardar_preferencia(analisis.PREFERENCIA_SEMANAL, "1" if weekly_summary else "0")
+            return ("Listo: los lunes te cuento cuánto gastaste en la semana." if weekly_summary
+                    else "Listo: ya no doy el resumen semanal de energía. Lo podés pedir cuando quieras.")
+        consumo = self.__dict__.get("consumo")
+        if consumo is None:
+            raise RuntimeError("El registro del consumo no está disponible.")
+        return analisis.informe(consumo, self._energia_aparatos(), period, device,
+                                float(jarvis_energia.cargar_potencias()["precio_kwh"]))
+
+    INTERVALO_SEMANAL_MS = 300_000
+
+    def _check_energy_week(self) -> None:
+        """Una vez por semana, desde el lunes a las 10 y con la PC en uso: el resumen de la semana que terminó."""
+        if getattr(self, "_closing", False):
+            return
+        self.root.after(self.INTERVALO_SEMANAL_MS, self._check_energy_week)
+        vigilante = getattr(self, "games_watcher", None)
+        if self.busy or self.__dict__.get("consumo") is None or (vigilante is not None and vigilante.jugando):
+            return
+        import jarvis_buenos_dias
+
+        try:
+            ahora = dt.datetime.now()
+            if not analisis.toca_semanal(ahora, core.obtener_preferencia(analisis.PREFERENCIA_ULTIMA),
+                                         core.obtener_preferencia(analisis.PREFERENCIA_SEMANAL), jarvis_buenos_dias.segundos_inactivo()):
+                return
+            texto = analisis.resumen_semanal(self.consumo, self._energia_aparatos(),
+                                             float(jarvis_energia.cargar_potencias()["precio_kwh"]), ahora.date())
+            core.guardar_preferencia(analisis.PREFERENCIA_ULTIMA, analisis.semana_de(ahora.date()))
+        except Exception:
+            logging.exception("No se pudo armar el resumen semanal de energía.")
+            return
+        if texto:
+            logging.info("Resumen semanal de energía.")
+            self._announce(texto)
 
     @staticmethod
     def _enchufe_de_la_tele():
@@ -100,8 +158,13 @@ class EnergiaMixin:
         if consumo is None:
             raise RuntimeError("El registro del consumo no está disponible.")
         potencias = jarvis_energia.cargar_potencias()
-        return jarvis_energia.resumen(consumo, self._energia_aparatos(), precio_kwh=float(potencias["precio_kwh"]),
-                                      boleta=str(potencias["boleta"]))
+        aparatos, precio = self._energia_aparatos(), float(potencias["precio_kwh"])
+        datos = jarvis_energia.resumen(consumo, aparatos, precio_kwh=precio, boleta=str(potencias["boleta"]))
+        try:
+            datos["analisis"] = analisis.lineas(consumo, aparatos, precio, dt.date.today())
+        except Exception:  # sin el análisis, la vista sirve igual
+            logging.exception("No se pudo armar el análisis de la energía.")
+        return datos
 
     # --- Vista AURA → Energía --------------------------------------------------------------------------
     def _energia_cargar(self) -> None:
@@ -143,6 +206,10 @@ class EnergiaMixin:
         vista = self.__dict__.get("_vista_energia")
         if vista is None:
             return
+        if evento[0] == "energia_refrescar":  # se completó un rato con la PC apagada
+            if self.__dict__.get("_current_page") == "energia":
+                self._energia_cargar()
+            return
         if evento[0] == "energia_datos":
             vista.pintar(evento[1])
         elif evento[0] == "energia_info":
@@ -158,4 +225,5 @@ class EnergiaMixin:
                              "month": a["mes"], "hours": a["horas"], "days7": a["dias7"], "days30": a["dias30"]}
                             for a in datos["aparatos"]],
                 "now": datos["ahora"], "today": datos["hoy"], "month": datos["mes"], "dayOfMonth": datos["dia_del_mes"],
-                "days": datos["dias"], "pricePerKwh": datos.get("precio_kwh") or 0, "bill": datos.get("boleta") or ""}
+                "days": datos["dias"], "pricePerKwh": datos.get("precio_kwh") or 0, "bill": datos.get("boleta") or "",
+                "analysis": [{"title": a["titulo"], "text": a["texto"]} for a in datos.get("analisis") or []]}
