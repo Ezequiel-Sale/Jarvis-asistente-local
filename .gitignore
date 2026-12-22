@@ -91,6 +91,7 @@ focos.json
 ventiladores.json
 ventiladores.tmp
 enchufes.json
+energia.json
 aura3d_ubicaciones.json
 devices.json
 tinytuya.json
