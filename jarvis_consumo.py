@@ -1,8 +1,14 @@
-"""El consumo de los enchufes, minuto a minuto (2026-12-21, para el gráfico «Última hora» de AURA → Enchufes).
+"""El consumo de los enchufes, minuto a minuto (2026-12-21, para el gráfico «Última hora» de AURA → Enchufes y las rutinas
+por consumo).
 
 Sin Tkinter. ``Registrador`` lee cada enchufe una vez por minuto (aunque la vista esté cerrada) y guarda sus vatios en la
 tabla ``consumo`` de ``metricas.db``, la misma base del historial del equipo; se guardan ``DIAS`` días. Un enchufe que no
 contesta deja un hueco (no un cero) y no se lo sale a buscar por la red: eso lo hace la vista o una orden.
+
+``Vigia`` revisa, después de cada lectura, las rutinas de consumo (``jarvis_routines.DISPARADORES_CONSUMO``): «cuando el
+cargador termine de cargar», «cuando el ventilador lleve prendido 2 horas». Cada una salta **una vez**, cuando su condición
+pasa de no cumplirse a cumplirse; para volver a saltar tiene que dejar de cumplirse. Al arrancar Jarvis solo mira cómo
+está: si el cargador ya estaba sin cargar, no avisa.
 """
 
 from __future__ import annotations
@@ -32,7 +38,10 @@ class Consumo:
         self._lock = threading.Lock()
         with self._conexion() as db:
             db.execute("CREATE TABLE IF NOT EXISTS consumo (enchufe TEXT NOT NULL, momento REAL NOT NULL, vatios REAL NOT NULL, "
-                       "PRIMARY KEY (enchufe, momento))")
+                       "encendido INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (enchufe, momento))")
+            columnas = {fila[1] for fila in db.execute("PRAGMA table_info(consumo)")}
+            if "encendido" not in columnas:  # la tabla de la primera versión (2026-12-21) no lo tenía
+                db.execute("ALTER TABLE consumo ADD COLUMN encendido INTEGER NOT NULL DEFAULT 1")
 
     @contextlib.contextmanager
     def _conexion(self):
@@ -43,10 +52,18 @@ class Consumo:
         finally:
             conexion.close()  # «with sqlite3.connect()» no la cierra: en Windows el archivo quedaba tomado
 
-    def guardar(self, enchufe_id: str, vatios: float, momento: float | None = None) -> None:
+    def guardar(self, enchufe_id: str, vatios: float, momento: float | None = None, encendido: bool = True) -> None:
         with self._lock, self._conexion() as db:
-            db.execute("INSERT OR REPLACE INTO consumo VALUES (?, ?, ?)",
-                       (enchufe_id, self._reloj() if momento is None else momento, float(vatios)))
+            db.execute("INSERT OR REPLACE INTO consumo (enchufe, momento, vatios, encendido) VALUES (?, ?, ?, ?)",
+                       (enchufe_id, self._reloj() if momento is None else momento, float(vatios), int(bool(encendido))))
+
+    def ventana(self, enchufe_id: str, minutos: int) -> list[tuple[float, float, bool]]:
+        """(momento, vatios, encendido) de los últimos ``minutos``."""
+        hasta = self._reloj()
+        with self._lock, self._conexion() as db:
+            filas = db.execute("SELECT momento, vatios, encendido FROM consumo WHERE enchufe = ? AND momento > ? AND momento <= ? "
+                               "ORDER BY momento", (enchufe_id, hasta - minutos * 60 - 30, hasta)).fetchall()
+        return [(m, v, bool(e)) for m, v, e in filas]
 
     def ultima_hora(self, enchufe_id: str) -> list[float | None]:
         """60 valores, uno por minuto, del más viejo al de ahora; None donde no hubo lectura."""
@@ -67,9 +84,63 @@ class Consumo:
             return db.execute("DELETE FROM consumo WHERE momento < ?", (self._reloj() - DIAS * 86400,)).rowcount
 
 
+def se_cumple(trigger: str, filas: list[tuple[float, float, bool]], vatios: float, minutos: int) -> bool:
+    """¿La ventana entera cumple la condición? Tiene que estar cubierta (sin huecos largos) y prendido todo el rato."""
+    import jarvis_routines as rutinas
+
+    if not filas or filas[-1][0] - filas[0][0] < (minutos - 1) * 60 - 30 or len(filas) < max(1, round(minutos * 0.8)):
+        return False
+    if not all(encendido for _m, _v, encendido in filas):
+        return False
+    if trigger == rutinas.DISPARADOR_CONSUMO_BAJO:
+        return all(v < vatios for _m, v, _e in filas)
+    if trigger == rutinas.DISPARADOR_CONSUMO_ALTO:
+        return all(v > vatios for _m, v, _e in filas)
+    return True  # prendido todo ese rato
+
+
+class Vigia:
+    """Las rutinas de consumo. ``al_cumplirse(disparador, detalle)``: publica el evento (``"Cargador|#7"``)."""
+
+    def __init__(self, consumo: Consumo, al_cumplirse: Callable[[str, str], None]) -> None:
+        self.consumo, self.al_cumplirse = consumo, al_cumplirse
+        self._antes: dict[int, bool] = {}
+
+    def revisar(self) -> list[int]:
+        """Devuelve las rutinas que saltaron."""
+        import jarvis_core as core
+        import jarvis_routines as rutinas
+
+        marcas = ",".join("?" for _ in rutinas.DISPARADORES_CONSUMO)
+        with core.conexion_db() as db:
+            filas = db.execute(f"SELECT id, disparador, frases FROM rutinas WHERE activa = 1 AND disparador IN ({marcas})",
+                               tuple(rutinas.DISPARADORES_CONSUMO)).fetchall()
+        enchufes = jarvis_enchufes.cargar()
+        saltaron, vistas = [], set()
+        for rutina_id, trigger, frases in filas:
+            vistas.add(rutina_id)
+            try:
+                condicion = rutinas.condicion_consumo(rutinas._leer_frases(frases)[0], trigger)
+                enchufe = jarvis_enchufes.elegir(condicion.enchufe, enchufes)[0]
+            except (IndexError, ValueError, RuntimeError):
+                continue  # el enchufe ya no está o la condición no se entiende: no hay nada que mirar
+            ahora = se_cumple(trigger, self.consumo.ventana(enchufe.id, condicion.minutos), condicion.vatios, condicion.minutos)
+            antes = self._antes.get(rutina_id)
+            self._antes[rutina_id] = ahora
+            if ahora and antes is False:
+                logging.info("Consumo: «%s» cumple «%s»: salta la rutina %s.", enchufe.nombre,
+                             rutinas.describir_disparador(trigger, "", (), (rutinas._leer_frases(frases)[0],)), rutina_id)
+                self.al_cumplirse(trigger, f"{enchufe.nombre}|#{rutina_id}")
+                saltaron.append(rutina_id)
+        for vieja in set(self._antes) - vistas:  # la borraron o la apagaron: si vuelve, empieza de cero
+            del self._antes[vieja]
+        return saltaron
+
+
 class Registrador:
-    def __init__(self, consumo: Consumo) -> None:
+    def __init__(self, consumo: Consumo, vigia: Vigia | None = None) -> None:
         self.consumo = consumo
+        self.vigia = vigia
         self._detener = threading.Event()
 
     def iniciar(self) -> None:
@@ -87,9 +158,10 @@ class Registrador:
                 if self._detener.wait(ESPERA_MEDIDOR_S):
                     break
                 estado = jarvis_enchufes.estado_rapido(enchufe)
-            if estado is None or estado["encendido"] and estado["potencia"] is None:  # no contesta o no tiene medidor
+            if estado is None:  # no contesta: un hueco
                 continue
-            self.consumo.guardar(enchufe.id, estado["potencia"] if estado["encendido"] else 0.0)
+            self.consumo.guardar(enchufe.id, (estado["potencia"] or 0.0) if estado["encendido"] else 0.0,
+                                 encendido=estado["encendido"])
             anotados += 1
         return anotados
 
@@ -100,6 +172,8 @@ class Registrador:
             inicio = time.monotonic()
             try:
                 self.registrar()
+                if self.vigia is not None:
+                    self.vigia.revisar()
                 if vueltas % 60 == 0:
                     self.consumo.recortar()
             except Exception:

@@ -26,11 +26,12 @@ import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /**
- * AURA → Luces (2026-12-15): los focos inteligentes desde el celular, con el diseño «B · Habitaciones» que el
- * usuario eligió para la PC, en una columna. Tarjetas por foco (lugar, nombre, estado, interruptor, halo con su
- * color y barra de brillo; tocar elige), «Todas las luces» si hay varios, la tarjeta de MÚSICA (sincronizar con lo
- * que suena en la PC y su estilo), Blanco · Color · Escenas y «apagar en». GET /api/lights cada 3 s mientras está a
- * la vista; cada orden es POST /api/lights {action, light, …}, que la PC hace con la herramienta lights_control.
+ * AURA → Luces (2026-12-15): los focos inteligentes desde el celular. Diseño «A · Consola» (2026-12-21, el mismo de
+ * la PC), en una columna: arriba una fila por luz (su aro, nombre, cómo está e interruptor; tocarla la elige) y
+ * «Todas las luces» si hay varias; debajo el panel de la elegida (el aro grande con su brillo, el brillo, Blanco ·
+ * Color · Escenas y «apagar en»); al final la MÚSICA (sincronizar con lo que suena en la PC y su estilo).
+ * GET /api/lights cada 3 s mientras está a la vista; cada orden es POST /api/lights {action, light, …}, que la PC
+ * hace con la herramienta lights_control.
  */
 class LightsActivity : JarvisActivity() {
 
@@ -39,6 +40,13 @@ class LightsActivity : JarvisActivity() {
     private lateinit var summary: TextView
     private lateinit var notice: TextView
     private lateinit var cards: LinearLayout
+    private lateinit var musicHolder: LinearLayout
+    private lateinit var ring: SegmentRing
+    private lateinit var place: TextView
+    private lateinit var lightName: TextView
+    private lateinit var lightDetail: TextView
+    private lateinit var brightness: SeekBar
+    private var dragging = false
     private lateinit var modeBody: LinearLayout
     private val modeButtons = mutableMapOf<String, TextView>()
     private val timerChips = mutableMapOf<Int, TextView>()
@@ -97,6 +105,51 @@ class LightsActivity : JarvisActivity() {
         cards = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         list.addView(cards, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
 
+        // El panel de la luz elegida.
+        val panel = card(false)
+        list.addView(panel)
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        ring = SegmentRing(this)
+        top.addView(ring, LinearLayout.LayoutParams(dp(104), dp(104)))
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        place = monoLabel("", getColor(R.color.violet), 10f)
+        texts.addView(place)
+        lightName = TextView(this).apply {
+            textSize = 22f
+            typeface = headingFont()
+            setTextColor(getColor(R.color.text))
+        }
+        texts.addView(lightName)
+        lightDetail = TextView(this).apply {
+            textSize = 13f
+            setTextColor(getColor(R.color.muted))
+        }
+        texts.addView(lightDetail)
+        top.addView(texts, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(16) })
+        panel.addView(top)
+        panel.addView(label("BRILLO"))
+        brightness = SeekBar(this).apply {
+            min = 1
+            max = 100
+            thumbTintList = ColorStateList.valueOf(getColor(R.color.text))
+            progressTintList = ColorStateList.valueOf(getColor(R.color.cyan))
+            progressBackgroundTintList = ColorStateList.valueOf(getColor(R.color.border_strong))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {}
+                override fun onStartTrackingTouch(bar: SeekBar) { dragging = true }
+                override fun onStopTrackingTouch(bar: SeekBar) {
+                    dragging = false
+                    // El de lo que esté haciendo la luz, también una escena (2026-12-21).
+                    send(JSONObject().put("action", "brightness").put("level", bar.progress))
+                }
+            })
+        }
+        panel.addView(brightness)
+
         // Blanco · Color · Escenas.
         val modes = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -115,12 +168,12 @@ class LightsActivity : JarvisActivity() {
             modeButtons[key] = button
             modes.addView(button, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        list.addView(modes, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+        panel.addView(modes, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         modeBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        list.addView(modeBody, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        panel.addView(modeBody, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
 
         // Apagar en…
-        list.addView(monoLabel("APAGAR EN", getColor(R.color.muted)).apply { setPadding(dp(2), dp(20), 0, dp(8)) })
+        panel.addView(monoLabel("APAGAR EN", getColor(R.color.muted)).apply { setPadding(dp(2), dp(16), 0, dp(8)) })
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (minutes in listOf(15, 30, 60, 120, 0)) {
             val chip = TextView(this).apply {
@@ -134,7 +187,9 @@ class LightsActivity : JarvisActivity() {
             timerChips[minutes] = chip
             chips.addView(chip, LinearLayout.LayoutParams(0, dp(44), 1f).apply { if (minutes != 0) marginEnd = dp(8) })
         }
-        list.addView(chips)
+        panel.addView(chips)
+        musicHolder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        list.addView(musicHolder)
         renderMode()
     }
 
@@ -218,6 +273,7 @@ class LightsActivity : JarvisActivity() {
 
     private fun renderCards() {
         cards.removeAllViews()
+        musicHolder.removeAllViews()
         val all = lights()
         val music = data?.optJSONObject("music")
         val playing = music?.optJSONArray("lights")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
@@ -233,19 +289,67 @@ class LightsActivity : JarvisActivity() {
         }
         if (all.length() > 1) {
             val on = (0 until all.length()).count { all.getJSONObject(it).optJSONObject("state")?.optBoolean("encendida") == true }
-            cards.addView(lightCard("all", "TODA LA CASA", "Todas las luces", "$on de ${all.length()} prendidas",
-                getColor(R.color.cyan), on > 0, if (on > 0) 100 else 0))
+            cards.addView(lightRow("all", "Todas las luces", "$on de ${all.length()} prendidas", on > 0,
+                (0 until all.length()).flatMap { i -> ringColors(all.getJSONObject(i)).let { c -> List(8) { c[it * c.size / 8] } } }))
         }
         for (i in 0 until all.length()) {
             val light = all.getJSONObject(i)
             val state = light.optJSONObject("state")
             val error = light.optString("error").takeIf { it.isNotEmpty() && it != "null" }
             val id = light.optString("id")
-            cards.addView(lightCard(id, light.optString("place").ifEmpty { "Sin lugar" }.uppercase(),
-                light.optString("name"), detail(state, error, id in playing), lightColor(state),
-                if (error != null) null else state?.optBoolean("encendida"), state?.optInt("brillo") ?: 0))
+            cards.addView(lightRow(id, light.optString("name"), detail(state, error, id in playing, short = true),
+                if (error != null) null else state?.optBoolean("encendida"), ringColors(light).toList()))
         }
-        cards.addView(musicCard(music))
+        renderPanel(playing)
+        musicHolder.addView(musicCard(music))
+    }
+
+    private fun lightRow(id: String, name: String, detail: String, on: Boolean?, colors: List<Int>): View {
+        val small = SegmentRing(this, 8).apply { set(colors.toIntArray()) }
+        return consolaRow(small, name, detail, id == selected, SwitchView(this, on) {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            send(JSONObject().put("action", if (on == true) "off" else "on").put("light", if (id == "all") "todas" else id))
+        }) { selected = id; renderedKey = ""; data?.let { render(it) } }
+    }
+
+    /** Arriba del panel: el aro grande, el lugar, el nombre, cómo está y el brillo. */
+    private fun renderPanel(playing: List<String>) {
+        val all = lights()
+        val light = selectedLight()
+        val group = selected == "all"
+        val litStates = (0 until all.length()).mapNotNull { all.getJSONObject(it).optJSONObject("state") }
+            .filter { it.optBoolean("encendida") }
+        val state = light?.optJSONObject("state")
+        val error = light?.optString("error")?.takeIf { it.isNotEmpty() && it != "null" }
+        val levels = if (group) litStates.map { it.optInt("brillo") } else listOfNotNull(
+            state?.takeIf { error == null && it.optBoolean("encendida") }?.optInt("brillo"))
+        val level = if (levels.isEmpty()) null else levels.sum() / levels.size
+        val colors = if (group) (0 until all.length()).flatMap { i -> ringColors(all.getJSONObject(i)).let { c -> List(16) { c[it * c.size / 16] } } }
+            else light?.let { ringColors(it).toList() } ?: emptyList()
+        ring.set(colors.toIntArray(), level?.toString() ?: "")
+        place.text = when { light == null -> ""; group -> "TODA LA CASA"; else -> light.optString("place").ifEmpty { "Sin lugar" }.uppercase() }
+        lightName.text = when { light == null -> "Sin luces todavía"; group -> "Todas las luces"; else -> light.optString("name") }
+        lightDetail.text = when {
+            light == null -> "Sumalas en Smart Life y tocá «Buscar focos nuevos» en la PC."
+            group -> "${litStates.size} de ${all.length()} prendidas"
+            else -> detail(state, error, light.optString("id") in playing)
+        }
+        if (level != null && !dragging) brightness.progress = level
+    }
+
+    /** Los colores del aro: lo que hace la luz, más oscuro con menos brillo (apagada: gris). */
+    private fun ringColors(light: JSONObject): IntArray {
+        val state = light.optJSONObject("state")
+        val error = light.optString("error").takeIf { it.isNotEmpty() && it != "null" }
+        if (error != null || state == null || !state.optBoolean("encendida")) return intArrayOf(getColor(R.color.border))
+        val shade = 0.3f + 0.7f * state.optInt("brillo", 100) / 100f
+        val base = if (state.optString("modo") == "escena") {
+            val scenes = data?.optJSONArray("scenes") ?: JSONArray()
+            val scene = (0 until scenes.length()).map { scenes.getJSONObject(it) }.firstOrNull { it.optString("key") == state.optString("escena") }
+            val list = scene?.optJSONArray("colors")
+            if (list != null && list.length() > 0) IntArray(list.length()) { Color.parseColor(list.getString(it)) } else intArrayOf(getColor(R.color.violet))
+        } else intArrayOf(lightColor(state))
+        return base.map { blend(Color.BLACK, it, shade) }.toIntArray()
     }
 
     private fun card(chosen: Boolean): LinearLayout = LinearLayout(this).apply {
@@ -253,44 +357,6 @@ class LightsActivity : JarvisActivity() {
         background = touchable(getColor(R.color.panel), getColor(if (chosen) R.color.cyan else R.color.border), 16)
         setPadding(dp(16), dp(14), dp(16), dp(14))
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }
-    }
-
-    private fun lightCard(id: String, place: String, name: String, detail: String, color: Int, on: Boolean?,
-                          level: Int): View = card(id == selected).apply {
-        isClickable = true
-        setOnClickListener { selected = id; renderedKey = ""; data?.let { render(it) } }
-        val top = LinearLayout(this@LightsActivity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        top.addView(monoLabel(place, getColor(R.color.violet), 10f), LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(Toggle(this@LightsActivity, on) {
-            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-            send(JSONObject().put("action", if (on == true) "off" else "on")
-                .put("light", if (id == "all") "todas" else id))
-        })
-        addView(top)
-        val middle = LinearLayout(this@LightsActivity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val texts = LinearLayout(this@LightsActivity).apply { orientation = LinearLayout.VERTICAL }
-        texts.addView(TextView(this@LightsActivity).apply {
-            text = name
-            textSize = 22f
-            typeface = headingFont()
-            setTextColor(getColor(R.color.text))
-        })
-        texts.addView(TextView(this@LightsActivity).apply {
-            text = detail
-            textSize = 13f
-            setTextColor(getColor(R.color.muted))
-        })
-        middle.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-        middle.addView(Glow(this@LightsActivity, color, on == true), LinearLayout.LayoutParams(dp(52), dp(52)))
-        addView(middle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        addView(Bar(this@LightsActivity, color, if (on == true) level else 0),
-            LinearLayout.LayoutParams(-1, dp(6)).apply { topMargin = dp(14) })
     }
 
     private fun musicCard(music: JSONObject?): View {
@@ -399,13 +465,9 @@ class LightsActivity : JarvisActivity() {
     }
 
     private fun renderWhite(state: JSONObject?) {
-        if (state?.optString("modo") == "blanco") {
-            whiteLevel = state.optInt("brillo", whiteLevel)
-            temperature = state.optInt("temperatura", temperature)
-        }
-        val box = card(false)
-        box.addView(label("BRILLO"))
-        box.addView(slider(whiteLevel, 1, null) { whiteLevel = it; sendWhite() })
+        if (state?.optString("modo") == "blanco") temperature = state.optInt("temperatura", temperature)
+        whiteLevel = brightness.progress
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(label("TEMPERATURA · CÁLIDA → FRÍA"))
         box.addView(slider(temperature, 0, intArrayOf(Color.parseColor("#FFB45E"), Color.parseColor("#DCECFF"))) {
             temperature = it; sendWhite()
@@ -422,15 +484,15 @@ class LightsActivity : JarvisActivity() {
     private fun sendWhite() = send(JSONObject().put("action", "white").put("level", whiteLevel).put("temperature", temperature))
 
     private fun renderColor(state: JSONObject?) {
+        colorLevel = brightness.progress
         if (state?.optString("modo") == "color") {
-            colorLevel = state.optInt("brillo", colorLevel)
             state.optString("color").takeIf { it.startsWith("#") }?.let {
                 val hsv = FloatArray(3)
                 Color.colorToHSV(Color.parseColor(it), hsv)
                 hue = hsv[0].toInt()
             }
         }
-        val box = card(false)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(label("COLORES RÁPIDOS"))
         val colors = data?.optJSONArray("colors") ?: JSONArray()
         var row: LinearLayout? = null
@@ -476,11 +538,6 @@ class LightsActivity : JarvisActivity() {
                     send(JSONObject().put("action", "color").put("color", hexOfHue(hue)).put("level", colorLevel))
                 }
             })
-        })
-        box.addView(label("BRILLO DEL COLOR"))
-        box.addView(slider(colorLevel, 1, null) {
-            colorLevel = it
-            send(JSONObject().put("action", "color").put("color", hexOfHue(hue)).put("level", colorLevel))
         })
         modeBody.addView(box)
     }
@@ -538,14 +595,15 @@ class LightsActivity : JarvisActivity() {
 
     // --- Ayudas ----------------------------------------------------------------------------
 
-    private fun detail(state: JSONObject?, error: String?, playing: Boolean): String {
-        if (error != null) return "No responde: ¿está prendido de la pared?"
+    private fun detail(state: JSONObject?, error: String?, playing: Boolean, short: Boolean = false): String {
+        if (error != null) return if (short) "No responde" else "No responde: ¿está prendido de la pared?"
         if (state == null) return "Leyendo…"
         if (!state.optBoolean("encendida")) return "Apagada"
         val parts = mutableListOf<String>()
         when {
             playing -> parts.add("Siguiendo la música")
-            state.optString("modo") == "escena" -> parts.add("Escena " + sceneName(state.optString("escena")))
+            state.optString("modo") == "escena" -> parts += listOf((if (short) "" else "Escena ") + sceneName(state.optString("escena")),
+                "${state.optInt("brillo")} %")
             state.optString("modo") == "color" -> parts += listOf("Color", "${state.optInt("brillo")} %")
             else -> {
                 val t = state.optInt("temperatura")
@@ -553,7 +611,7 @@ class LightsActivity : JarvisActivity() {
             }
         }
         val minutes = state.optInt("minutos_restantes")
-        if (minutes > 0) parts.add("se apaga en $minutes min")
+        if (minutes > 0 && !short) parts.add("se apaga en $minutes min")
         return parts.joinToString(" · ")
     }
 
@@ -579,65 +637,6 @@ class LightsActivity : JarvisActivity() {
         (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt())
 
     private fun hexOfHue(h: Int): String = "#%06x".format(Color.HSVToColor(floatArrayOf(h.toFloat(), 1f, 1f)) and 0xFFFFFF)
-
-    /** Interruptor redondeado; ``on == null`` = sin respuesta (gris, sin acción). */
-    private class Toggle(context: LightsActivity, private val on: Boolean?, onClick: (View) -> Unit) : View(context) {
-        private val track = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val knob = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        init {
-            layoutParams = LinearLayout.LayoutParams(context.dp(48), context.dp(28))
-            contentDescription = if (on == true) "Apagar" else "Prender"
-            if (on != null) setOnClickListener(onClick)
-            track.color = context.getColor(if (on == true) R.color.cyan else R.color.border_strong)
-            knob.color = context.getColor(if (on == null) R.color.muted else R.color.text)
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val h = height.toFloat()
-            canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), h), h / 2, h / 2, track)
-            val r = h / 2 - h * 0.14f
-            val x = if (on == true) width - h / 2 else h / 2
-            canvas.drawCircle(x, h / 2, r, knob)
-        }
-    }
-
-    /** El halo del foco con su color (apagado: un aro gris). */
-    private class Glow(context: LightsActivity, private val color: Int, private val on: Boolean) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = context.dp(2).toFloat()
-            this.color = context.getColor(R.color.border_strong)
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val cx = width / 2f
-            val cy = height / 2f
-            val r = minOf(width, height) / 2f
-            if (on) {
-                paint.shader = RadialGradient(cx, cy, r, intArrayOf(color, Color.argb(110, Color.red(color),
-                    Color.green(color), Color.blue(color)), Color.TRANSPARENT), floatArrayOf(0f, 0.45f, 1f),
-                    Shader.TileMode.CLAMP)
-                canvas.drawCircle(cx, cy, r, paint)
-            } else {
-                canvas.drawCircle(cx, cy, r * 0.4f, ring)
-            }
-        }
-    }
-
-    /** Barra del brillo, con el color del foco. */
-    private class Bar(context: LightsActivity, private val color: Int, private val level: Int) : View(context) {
-        private val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = context.getColor(R.color.border) }
-        private val front = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        override fun onDraw(canvas: Canvas) {
-            val h = height.toFloat()
-            canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), h), h / 2, h / 2, back)
-            front.color = color
-            canvas.drawRoundRect(RectF(0f, 0f, width * level.coerceIn(0, 100) / 100f, h), h / 2, h / 2, front)
-        }
-    }
 
     /** Tira con los colores de una escena, en degradé. */
     private class Strip(context: LightsActivity, private val colors: IntArray) : View(context) {

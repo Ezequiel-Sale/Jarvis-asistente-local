@@ -35,7 +35,9 @@ class EnchufesMixin:
         """Anota el consumo de cada enchufe una vez por minuto, para «Última hora»."""
         try:
             self.consumo = jarvis_consumo.Consumo()
-            self.consumo_registrador = jarvis_consumo.Registrador(self.consumo)
+            vigia = jarvis_consumo.Vigia(self.consumo, lambda disparador, detalle: self.events.put(
+                ("device_event", disparador, detalle)))  # las rutinas de consumo, como los demás eventos
+            self.consumo_registrador = jarvis_consumo.Registrador(self.consumo, vigia)
             self.consumo_registrador.iniciar()
         except Exception:
             logging.exception("No se pudo abrir el registro del consumo de los enchufes.")
@@ -155,7 +157,7 @@ class EnchufesMixin:
         """Lo que pinta la pestaña Enchufes del celular (corre en el hilo HTTP: bloquea mientras los lee)."""
         datos = self._enchufes_leer()
         return {"plugs": [{"id": e["id"], "name": e["nombre"], "place": e["lugar"], "state": e["estado"],
-                           "error": e["error"]} for e in datos["enchufes"]],
+                           "error": e["error"], "hour": e.get("hora") or []} for e in datos["enchufes"]],
                 "cloud": datos["nube"]}
 
     def _plugs_action_from_mobile(self, argumentos: dict) -> str:

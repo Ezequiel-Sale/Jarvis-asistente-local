@@ -606,3 +606,107 @@ fun Activity.showPhoto(bitmap: android.graphics.Bitmap, extra: View? = null,
     return view
 }
 
+
+/**
+ * AURA, diseño «Consola» (2026-12-21, el mismo de la PC): un aro de segmentos, cada uno con su color, con un número y
+ * una unidad en el centro. Luces: lo que está haciendo la luz; Enchufes: cuánto consume (los segmentos se llenan).
+ */
+class SegmentRing(context: Context, private val segments: Int = 16, private val gap: Float = 0.2f) : View(context) {
+    private var colors = intArrayOf(context.getColor(R.color.border))
+    private var big = ""
+    private var small = ""
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val bigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = context.getColor(R.color.text)
+        textAlign = Paint.Align.CENTER
+        typeface = headingFont()
+    }
+    private val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = context.getColor(R.color.muted)
+        textAlign = Paint.Align.CENTER
+    }
+
+    fun set(colors: IntArray, big: String = "", small: String = "") {
+        this.colors = if (colors.isEmpty()) intArrayOf(context.getColor(R.color.border)) else colors
+        this.big = big
+        this.small = small
+        contentDescription = listOf(big, small).filter { it.isNotEmpty() }.joinToString(" ")
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val size = minOf(width, height).toFloat()
+        val stroke = size * 0.13f
+        paint.strokeWidth = stroke
+        val left = (width - size) / 2 + stroke / 2
+        val top = (height - size) / 2 + stroke / 2
+        val box = android.graphics.RectF(left, top, left + size - stroke, top + size - stroke)
+        val step = 360f / segments
+        for (i in 0 until segments) {
+            paint.color = colors[i * colors.size / segments]
+            canvas.drawArc(box, -90f + i * step, step * (1 - gap), false, paint)
+        }
+        if (big.isNotEmpty()) {
+            bigPaint.textSize = size * if (small.isEmpty()) 0.26f else 0.24f
+            val y = height / 2f + if (small.isEmpty()) bigPaint.textSize * 0.35f else 0f
+            canvas.drawText(big, width / 2f, y, bigPaint)
+        }
+        if (small.isNotEmpty()) {
+            smallPaint.textSize = size * 0.1f
+            canvas.drawText(small, width / 2f, height / 2f + size * 0.17f, smallPaint)
+        }
+    }
+}
+
+/** Interruptor redondeado; ``on == null`` = sin respuesta (gris, sin acción). */
+class SwitchView(context: Context, private val on: Boolean?, onClick: (View) -> Unit) : View(context) {
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val knob = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    init {
+        layoutParams = LinearLayout.LayoutParams(context.dp(48), context.dp(28))
+        contentDescription = if (on == true) "Apagar" else "Prender"
+        if (on != null) setOnClickListener(onClick)
+        track.color = context.getColor(if (on == true) R.color.cyan else R.color.border_strong)
+        knob.color = context.getColor(if (on == null) R.color.muted else R.color.text)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val h = height.toFloat()
+        canvas.drawRoundRect(android.graphics.RectF(0f, 0f, width.toFloat(), h), h / 2, h / 2, track)
+        val x = if (on == true) width - h / 2 else h / 2
+        canvas.drawCircle(x, h / 2, h / 2 - h * 0.14f, knob)
+    }
+}
+
+/** Una fila de la lista de la Consola: el aro, el nombre, cómo está y el interruptor; tocarla la elige. */
+fun Activity.consolaRow(ring: View, name: String, detail: String, chosen: Boolean, switch: View, onSelect: () -> Unit): LinearLayout =
+    LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = touchable(getColor(if (chosen) R.color.panel_light else R.color.panel),
+            getColor(if (chosen) R.color.cyan else R.color.border), 14)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        isClickable = true
+        setOnClickListener { onSelect() }
+        addView(ring, LinearLayout.LayoutParams(dp(40), dp(40)))
+        val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(TextView(context).apply {
+            text = name
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(getColor(R.color.text))
+        })
+        texts.addView(TextView(context).apply {
+            text = detail
+            textSize = 13f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(getColor(R.color.muted))
+        })
+        addView(texts, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12); marginEnd = dp(8) })
+        addView(switch)
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
+    }

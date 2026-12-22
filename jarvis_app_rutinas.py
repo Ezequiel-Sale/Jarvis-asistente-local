@@ -98,8 +98,12 @@ class RutinasMixin:
         phrases: str = "",
     ) -> str:
         disparador = jarvis_routines._validate_trigger(trigger)
+        # Consumo: la condición («cargador, 3 W, 5 min») llega en program o en phrases (2026-12-22: se perdía).
+        if disparador in jarvis_routines.DISPARADORES_CONSUMO and not program:
+            program = phrases
         programas = (program,) if program and (disparador in jarvis_routines.DISPARADORES_PROGRAMA
-                                               or disparador in jarvis_routines.DISPARADORES_CON_FILTRO) else ()
+                                               or disparador in jarvis_routines.DISPARADORES_CON_FILTRO
+                                               or disparador in jarvis_routines.DISPARADORES_CONSUMO) else ()
         if disparador == jarvis_routines.DISPARADOR_FRASE:
             programas = tuple(f.strip() for f in (phrases or name).split(",") if f.strip())
         jarvis_routines.crear_rutina(
@@ -160,6 +164,9 @@ class RutinasMixin:
         "tele_sin_entrada": "LA TELE NO SE USA COMO MONITOR",
         "tele_protector": "PROTECTOR DE PANTALLA EN LA TELE",
         "supresion_trabada": "SUPRESIÓN DE RUIDO TRABADA",
+        "consumo_bajo": "{detalle} CONSUME POCO",
+        "consumo_alto": "{detalle} CONSUME MUCHO",
+        "enchufe_prendido": "{detalle} LLEVA RATO PRENDIDO",
     }
 
     @property
@@ -327,6 +334,18 @@ class RutinasMixin:
             return None
         from jarvis_app_ordenes import OrdenesMixin
 
+        if trigger in jarvis_routines.DISPARADORES_CONSUMO:  # «apagalo y avisame» (2026-12-21)
+            pasos, ordenes = jarvis_routines.pasos_de_consumo(trigger, programa, resto)
+            for orden in ordenes:
+                directa = self._direct_tool_for(orden)
+                pasos_orden = [{"tool": directa[0], "arguments": dict(directa[1])}] if directa else [
+                    {"tool": h, "arguments": a} for h, a in OrdenesMixin._pasos_de(self, orden) or ()]
+                if not pasos_orden:
+                    return None
+                pasos = pasos_orden + pasos  # primero lo que hace, después el aviso
+            if not pasos or any(p["tool"] not in jarvis_routines._ROUTINE_ALLOWED_TOOLS for p in pasos):
+                return None
+            return jarvis_routines.solicitud_de_evento(trigger, programa, pasos, automatica)
         encadenada = self._chained_orders(resto)
         if encadenada is not None:
             pasos = [{"tool": p.tool, "arguments": dict(p.arguments)} for p in encadenada.steps]

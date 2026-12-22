@@ -115,10 +115,14 @@ DISPARADORES = (
     ("tv_input", "Al cambiar la tele a una entrada HDMI"),
     ("tv_left_input", "Cuando la tele deja una entrada HDMI"),
     ("noise_suppression_stuck", "Al trabarse la supresión de ruido del micrófono"),
+    ("plug_power_below", "Cuando un enchufe consume menos de…"),
+    ("plug_power_above", "Cuando un enchufe consume más de…"),
+    ("plug_on_for", "Cuando un enchufe lleva prendido…"),
 )
 # Los que usan el campo de texto (frase, programa, cámara, app o entrada de la tele).
 DISPARADORES_CON_TEXTO = ("frase", "program_started", "program_stopped", "camera_detection", "tv_app_opened",
-                          "tv_app_closed", "tv_input", "tv_left_input")
+                          "tv_app_closed", "tv_input", "tv_left_input", "plug_power_below", "plug_power_above",
+                          "plug_on_for")
 GRUPOS_DISPARADORES = (
     ("POR VOZ O TEXTO", ("frase",)),
     ("A UNA HORA", ("time",)),
@@ -131,6 +135,7 @@ GRUPOS_DISPARADORES = (
     ("TELE", ("tv_on", "tv_off", "tv_screensaver")),
     ("TELE · APPS Y HDMI", ("tv_app_opened", "tv_app_closed", "tv_input", "tv_left_input")),
     ("MICRÓFONO", ("noise_suppression_stuck",)),
+    ("ENCHUFES", ("plug_power_below", "plug_power_above", "plug_on_for")),
 )
 # Texto corto de cada opción dentro de su grupo (el grupo ya dice de qué se trata).
 DISPARADORES_CORTOS = {
@@ -146,6 +151,8 @@ DISPARADORES_CORTOS = {
     "tv_input": "Al cambiar a una entrada HDMI",
     "tv_left_input": "Al dejar una entrada (apagada, app u otra)",
     "noise_suppression_stuck": "Al trabarse la supresión de ruido",
+    "plug_power_below": "Consume poco (terminó de cargar)", "plug_power_above": "Consume mucho",
+    "plug_on_for": "Lleva mucho rato prendido",
 }
 
 
@@ -196,6 +203,9 @@ _DB_A_FORM = {
     jarvis_routines.DISPARADOR_TELE_ENTRADA: "tv_input",
     jarvis_routines.DISPARADOR_TELE_SIN_ENTRADA: "tv_left_input",
     jarvis_routines.DISPARADOR_SUPRESION_TRABADA: "noise_suppression_stuck",
+    jarvis_routines.DISPARADOR_CONSUMO_BAJO: "plug_power_below",
+    jarvis_routines.DISPARADOR_CONSUMO_ALTO: "plug_power_above",
+    jarvis_routines.DISPARADOR_ENCHUFE_PRENDIDO: "plug_on_for",
 }
 
 
@@ -688,6 +698,13 @@ class RoutineForm:
                                   "Vacío = cualquier app. También cuenta si apagás la tele con la app abierta."),
                 "tv_input": ("Entrada (opcional: HDMI 1, 2, 3 o 4):",
                              "Vacío = cualquier entrada. Saber cuál necesita ADB en la tele (⚙ Ajustes → Televisor)."),
+                "plug_power_below": ("Enchufe, vatios y minutos (p. ej.: cargador, 2 W, 3 min):",
+                                     "Salta una vez cuando consume menos que eso todo ese rato, estando prendido. «Terminó de "
+                                     "cargar» suele ser menos de 2 W durante 3 min."),
+                "plug_power_above": ("Enchufe, vatios y minutos (p. ej.: ventilador, 100 W, 2 min):",
+                                     "Salta una vez cuando consume más que eso todo ese rato."),
+                "plug_on_for": ("Enchufe y tiempo (p. ej.: ventilador, 2 horas):",
+                                "Salta una vez cuando lleva prendido todo ese rato. Jarvis lo mira una vez por minuto."),
                 "tv_left_input": ("Entrada que deja (opcional: HDMI 1, 2, 3 o 4):",
                                   "Salta a los 10 s de apagar la tele, abrir una app, ir al inicio o pasar a otra entrada; y "
                                   "al abrir Jarvis si la tele ya estaba en otra cosa."),
@@ -908,6 +925,8 @@ class RoutineForm:
             return
         disparador = self.disparador.get()
         frases = [f.strip() for f in self.frases.get().split(",") if f.strip()]
+        if disparador in ("plug_power_below", "plug_power_above", "plug_on_for"):
+            frases = [self.frases.get().strip()] if self.frases.get().strip() else []  # «cargador, 2 W, 3 min» va entero
         dias = ",".join(str(i + 1) for i, var in enumerate(self.dias) if var.get())
         try:
             hora = f"{int(self.hora.get()):02d}:{int(self.minuto.get()):02d}"

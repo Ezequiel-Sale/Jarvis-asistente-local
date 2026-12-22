@@ -44,6 +44,12 @@ DISPARADOR_TELE_PROTECTOR = "tele_protector"
 DISPARADOR_TELE_SIN_ENTRADA = "tele_sin_entrada"
 # 2026-12-14: la supresión de ruido de AMD se trabó (el micrófono entrega silencio total; jarvis_supresion).
 DISPARADOR_SUPRESION_TRABADA = "supresion_trabada"
+# 2026-12-21 (pedido del usuario): el consumo de un enchufe (jarvis_consumo.Vigia). En «frases», la condición:
+# «Cargador · menos de 3 W · 5 min», «Ventilador · más de 100 W · 2 min», «Ventilador · 120 min» (prendido).
+DISPARADOR_CONSUMO_BAJO = "consumo_bajo"
+DISPARADOR_CONSUMO_ALTO = "consumo_alto"
+DISPARADOR_ENCHUFE_PRENDIDO = "enchufe_prendido"
+DISPARADORES_CONSUMO = frozenset({DISPARADOR_CONSUMO_BAJO, DISPARADOR_CONSUMO_ALTO, DISPARADOR_ENCHUFE_PRENDIDO})
 DISPARADORES_TELE_APP = frozenset({DISPARADOR_TELE_APP_ABIERTA, DISPARADOR_TELE_APP_CERRADA})
 DISPARADORES_TELE = frozenset({DISPARADOR_TELE_ENCENDIDA, DISPARADOR_TELE_APAGADA, DISPARADOR_TELE_ENTRADA,
                                DISPARADOR_TELE_PROTECTOR, DISPARADOR_TELE_SIN_ENTRADA}) | DISPARADORES_TELE_APP
@@ -56,7 +62,7 @@ DISPARADORES_EVENTO = frozenset(
      DISPARADOR_JUEGO_ABIERTO, DISPARADOR_JUEGO_CERRADO, DISPARADOR_USB_CONECTADO,
      DISPARADOR_USB_DESCONECTADO, DISPARADOR_SIN_INTERNET, DISPARADOR_CON_INTERNET, DISPARADOR_CAMARA,
      DISPARADOR_SUPRESION_TRABADA}
-    | DISPARADORES_PROGRAMA | DISPARADORES_TELE
+    | DISPARADORES_PROGRAMA | DISPARADORES_TELE | DISPARADORES_CONSUMO
 )
 # Valores que usa la herramienta schedule_routine (en inglés, como el resto de su esquema)
 _TRIGGER_FROM_TOOL = {
@@ -80,6 +86,9 @@ _TRIGGER_FROM_TOOL = {
     "tv_left_input": DISPARADOR_TELE_SIN_ENTRADA,
     "tv_screensaver": DISPARADOR_TELE_PROTECTOR,
     "noise_suppression_stuck": DISPARADOR_SUPRESION_TRABADA,
+    "plug_power_below": DISPARADOR_CONSUMO_BAJO,
+    "plug_power_above": DISPARADOR_CONSUMO_ALTO,
+    "plug_on_for": DISPARADOR_ENCHUFE_PRENDIDO,
     "phrase": DISPARADOR_FRASE,  # 2026-11-28: la IA también arma rutinas que se activan al decir una frase
 }
 _TRIGGER_TO_TOOL = {value: key for key, value in _TRIGGER_FROM_TOOL.items()}
@@ -101,6 +110,9 @@ _TRIGGER_LABELS = {
     DISPARADOR_TELE_SIN_ENTRADA: "cuando la tele no está en una entrada HDMI",
     DISPARADOR_TELE_PROTECTOR: "al activarse el protector de pantalla de la tele",
     DISPARADOR_SUPRESION_TRABADA: "al trabarse la supresión de ruido",
+    DISPARADOR_CONSUMO_BAJO: "cuando un enchufe consume poco",
+    DISPARADOR_CONSUMO_ALTO: "cuando un enchufe consume mucho",
+    DISPARADOR_ENCHUFE_PRENDIDO: "cuando un enchufe lleva mucho rato prendido",
 }
 PERMISO_PREGUNTAR = "preguntar"
 PERMISO_AUTOMATICA = "automatica"
@@ -301,6 +313,76 @@ _CAMERA_ROUTINE = re.compile(
     r"(?:la\s+|las\s+|alguna\s+)?c[aá]maras?(?:\s+de\s+seguridad)?"
     r"(?:\s+(?:del|de\s+la|de)?\s*(?P<programa2>\w+))?\s*[,:]\s*(?P<rest2>.+)$",
     re.IGNORECASE)
+# 2026-12-21: «cuando el cargador termine de cargar, apagalo», «avisame cuando el ventilador lleve prendido más de 2 horas»,
+# «cuando el ventilador consuma más de 100 W, avisame». Solo si lo nombrado es un enchufe de Jarvis.
+_COND_CONSUMO = (r"(?:el\s+|la\s+|mi\s+)?(?:enchufe\s+(?:del?\s+|de\s+la\s+)?)?(?P<enchufe>[\w ]{2,30}?)\s+"
+                 r"(?:(?P<cargo>termin[ea]\s+de\s+cargar|se\s+(?:termine\s+de\s+)?cargue|dej[ea]\s+de\s+(?:consumir|gastar|cargar))"
+                 r"|(?P<prendido>(?:quede|est[eé]|lleve|siga)\s+(?:prendid[oa]|encendid[oa])\s+(?:(?:m[aá]s\s+de|por)\s+)?"
+                 r"(?P<tiempo>(?:\d+(?:[.,]\d+)?|una|media)\s*(?:horas?|minutos?|min|hs?)))"
+                 r"|(?:consuma|gaste|use)\s+(?P<comp>m[aá]s|menos)\s+de\s+(?P<vatios>\d+(?:[.,]\d+)?)\s*(?:w|watts?|vatios?)"
+                 r"(?:\s+(?:durante|por)\s+(?P<durante>\d+\s*(?:horas?|minutos?|min)))?)")
+_CONSUMO_ROUTINE = re.compile(
+    _CUANDO + _COND_CONSUMO + r"\s*[,:]?\s*(?P<rest>.+)$"
+    r"|^\s*(?:jarvis[,:\s]+)?(?P<aviso>av[ií]same|avis[aá]me|decime|notific[aá]me)\s+(?:cuando|si)\s+"
+    + _COND_CONSUMO.replace("(?P<", "(?P<b_") + r"\s*[.!]*$",
+    re.IGNORECASE)
+
+
+def _rutina_de_consumo(m: re.Match[str]) -> tuple[str, str, str, bool] | None:
+    """(disparador, condición, pasos, automática) de una frase de consumo; None si no nombra un enchufe de Jarvis."""
+    g = {k[2:] if k.startswith("b_") else k: v for k, v in m.groupdict().items() if v is not None}
+    import jarvis_enchufes
+
+    try:
+        elegidos = jarvis_enchufes.elegir(g["enchufe"].strip(), jarvis_enchufes.cargar())
+    except (jarvis_enchufes.EnchufesNoConfigurados, jarvis_enchufes.EnchufeNoEncontrado):
+        return None
+    if len(elegidos) != 1:
+        return None
+    nombre = elegidos[0].nombre
+    if g.get("prendido"):
+        trigger, condicion = DISPARADOR_ENCHUFE_PRENDIDO, f"{nombre}, {g['tiempo']}"
+    elif g.get("cargo"):
+        trigger, condicion = DISPARADOR_CONSUMO_BAJO, f"{nombre}, 2 W, 3 min"
+    else:
+        trigger = DISPARADOR_CONSUMO_BAJO if g["comp"].casefold().startswith("men") else DISPARADOR_CONSUMO_ALTO
+        condicion = f"{nombre}, {g['vatios']} W" + (f", {g['durante']}" if g.get("durante") else "")
+    condicion = texto_condicion(condicion_consumo(condicion, trigger), trigger)
+    resto = "avisame" if g.get("aviso") else g["rest"]
+    automatica = _AUTOMATIC_WORDS.search(resto) is not None
+    return trigger, condicion, _AUTOMATIC_WORDS.sub(" ", resto).strip(" ,.;:"), automatica
+
+
+_AVISO_CONSUMO = re.compile(r"^(?:y\s+)?(?:av[ií]s[aá]?me|avis[aá]r(?:me)?|avis[aá]|decime|notific[aá]me|mandame\s+un\s+aviso)"
+                            r"(?:\s+(?:al\s+celular|al\s+tel[eé]fono|por\s+el\s+celular))?$", re.IGNORECASE)
+# Sin tildes antes de comparar: la voz escribe «apágalo», «enciéndelo» (2026-12-22: «apágalo» iba a la IA).
+_PRONOMBRE_ENCHUFE = re.compile(r"^(?P<verbo>apag|prend|encend|enciend)\w*?l[oa]$", re.IGNORECASE)
+
+
+def pasos_de_consumo(trigger: str, condicion: str, resto: str) -> tuple[list[dict[str, object]], list[str]]:
+    """De «apagalo y avisame»: (los avisos ya armados, las órdenes que quedan con el enchufe nombrado)."""
+    nombre = condicion.split(" · ")[0]
+    if trigger == DISPARADOR_ENCHUFE_PRENDIDO:
+        mensaje = f"«{nombre}» lleva prendido {condicion.rsplit(' · ', 1)[1]}."
+    elif trigger == DISPARADOR_CONSUMO_BAJO and condicion.endswith("menos de 2 W · 3 min"):
+        mensaje = f"«{nombre}» terminó de cargar (ya casi no consume)."
+    else:
+        mensaje = f"«{nombre}» consume {condicion.split(' · ')[1]}."
+    avisos: list[dict[str, object]] = []
+    ordenes: list[str] = []
+    for parte in re.split(r"\s*,\s*|\s+y\s+", resto.strip()):
+        if not parte:
+            continue
+        if _AVISO_CONSUMO.match(parte):
+            avisos = [{"tool": "say_text", "arguments": {"text": mensaje}},
+                      {"tool": "notify_phone", "arguments": {"text": mensaje}}]
+            continue
+        pronombre = _PRONOMBRE_ENCHUFE.match(normalizar_frase(parte))
+        ordenes.append(f"{'apagá' if pronombre.group('verbo').casefold() == 'apag' else 'prendé'} el {nombre}"
+                       if pronombre else parte)
+    return avisos, ordenes
+
+
 _AUTOMATIC_WORDS = re.compile(
     r"\b(?:autom[aá]ticamente|de\s+forma\s+autom[aá]tica|sin\s+preguntar(?:me)?|"
     r"sin\s+pedir(?:me)?\s+(?:permiso|confirmaci[oó]n))\b",
@@ -507,9 +589,67 @@ def _error_automatica(bloqueantes: list[str]) -> ValueError:
     )
 
 
+@dataclass(frozen=True)
+class CondicionConsumo:
+    """Lo que vigila una rutina de consumo: el enchufe, los vatios y por cuántos minutos seguidos."""
+
+    enchufe: str
+    vatios: float
+    minutos: int
+
+
+MINUTOS_CONSUMO = {DISPARADOR_CONSUMO_BAJO: 3, DISPARADOR_CONSUMO_ALTO: 2, DISPARADOR_ENCHUFE_PRENDIDO: 60}
+_VATIOS = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:w\b|watts?|vatios?)", re.IGNORECASE)
+_MINUTOS = re.compile(r"(\d+(?:[.,]\d+)?|una|media)\s*(?P<unidad>min\w*|h\b|horas?|hs\b)", re.IGNORECASE)
+
+
+def condicion_consumo(texto: str, trigger: str) -> CondicionConsumo:
+    """«Cargador · menos de 3 W · 5 min», «cargador, 3 W, 5 min», «ventilador 2 horas». ValueError si no se entiende."""
+    texto = " ".join(str(texto or "").split())
+    nombre = re.split(r"\s*[·,|]\s*|\s+(?=(?:m[aá]s|menos|durante|por)\b)|\s+(?=\d)|\s+(?=(?:una|media)\s+(?:hora|h)\b)",
+                      texto, maxsplit=1)[0].strip()
+    if len(nombre) < 2:
+        raise ValueError("Decí qué enchufe vigilar (por ejemplo: cargador, 3 W, 5 min).")
+    resto = texto[len(nombre):]
+    vatios = _VATIOS.search(resto)
+    if trigger == DISPARADOR_CONSUMO_ALTO and vatios is None:
+        raise ValueError("Decí cuántos vatios (por ejemplo: ventilador, 100 W).")
+    # «Terminó de cargar» sin más: menos de 2 W (la IA a veces manda solo el enchufe, 2026-12-22).
+    minutos = MINUTOS_CONSUMO.get(trigger, 3)
+    tiempo = _MINUTOS.search(_VATIOS.sub(" ", resto))
+    if tiempo is not None:
+        cantidad = {"una": 1.0, "media": 0.5}.get(tiempo.group(1).casefold()) or float(tiempo.group(1).replace(",", "."))
+        minutos = round(cantidad * (1 if tiempo.group("unidad").casefold().startswith("m") else 60))
+    if not 1 <= minutos <= 24 * 60:
+        raise ValueError("El tiempo tiene que ir de 1 minuto a 24 horas.")
+    por_defecto = 2.0 if trigger == DISPARADOR_CONSUMO_BAJO else 0.0
+    return CondicionConsumo(nombre, float(vatios.group(1).replace(",", ".")) if vatios else por_defecto, minutos)
+
+
+def texto_condicion(condicion: CondicionConsumo, trigger: str) -> str:
+    """Cómo se guarda y se muestra: «Cargador · menos de 3 W · 5 min»."""
+    tiempo = (f"{condicion.minutos // 60} h" if condicion.minutos % 60 == 0 and condicion.minutos >= 60
+              else f"{condicion.minutos} min")
+    if trigger == DISPARADOR_ENCHUFE_PRENDIDO:
+        return f"{condicion.enchufe} · {tiempo}"
+    vatios = f"{condicion.vatios:g}".replace(".", ",")
+    return f"{condicion.enchufe} · {'menos' if trigger == DISPARADOR_CONSUMO_BAJO else 'más'} de {vatios} W · {tiempo}"
+
+
 def describir_disparador(
     trigger: str, time: str, days: tuple[int, ...], phrases: tuple[str, ...] = ()
 ) -> str:
+    if trigger in DISPARADORES_CONSUMO and phrases:
+        try:
+            condicion = condicion_consumo(phrases[0], trigger)
+        except ValueError:
+            return _TRIGGER_LABELS[trigger]
+        tiempo = texto_condicion(condicion, trigger).rsplit(" · ", 1)[1]
+        if trigger == DISPARADOR_ENCHUFE_PRENDIDO:
+            return f"cuando «{condicion.enchufe}» lleva prendido {tiempo}"
+        vatios = f"{condicion.vatios:g}".replace(".", ",")
+        return (f"cuando «{condicion.enchufe}» consume {'menos' if trigger == DISPARADOR_CONSUMO_BAJO else 'más'} de "
+                f"{vatios} W durante {tiempo}")
     if trigger == DISPARADOR_FRASE:
         return "al decir " + " o ".join(f"«{p}»" for p in phrases) if phrases else "al decir su frase"
     if trigger in DISPARADORES_PROGRAMA:
@@ -549,6 +689,9 @@ def _event_routine_name(trigger: str, programa: str = "") -> str:
         DISPARADOR_TELE_SIN_ENTRADA: f"Tele fuera de {texto_entrada(programa) if programa else 'HDMI'}",
         DISPARADOR_TELE_PROTECTOR: "Protector de la tele",
         DISPARADOR_SUPRESION_TRABADA: "Supresión de ruido trabada",
+        DISPARADOR_CONSUMO_BAJO: f"{programa.split(' · ')[0] or 'Enchufe'}: consume poco",
+        DISPARADOR_CONSUMO_ALTO: f"{programa.split(' · ')[0] or 'Enchufe'}: consume mucho",
+        DISPARADOR_ENCHUFE_PRENDIDO: f"{programa.split(' · ')[0] or 'Enchufe'}: mucho rato prendido",
     }.get(trigger, "Rutina")
     existentes = {name.casefold() for _, name, _, _, _ in listar_rutinas()}
     if base.casefold() not in existentes:
@@ -861,11 +1004,17 @@ def detectar_disparador(text: str) -> tuple[str, str, str, bool] | None:
         (_GAME_ROUTINE, lambda m: DISPARADOR_JUEGO_CERRADO if (m.group("cerrar") or m.group("dejar"))
          else DISPARADOR_JUEGO_ABIERTO),
         (_CAMERA_ROUTINE, lambda m: DISPARADOR_CAMARA),
+        (_CONSUMO_ROUTINE, lambda m: DISPARADOR_CONSUMO_BAJO),
         (_PROGRAM_ROUTINE, lambda m: DISPARADOR_PROGRAMA_CERRADO if m.group("cerrar") else DISPARADOR_PROGRAMA_ABIERTO),
     ):
         m = patron.search(text)
         if m is None:
             continue
+        if patron is _CONSUMO_ROUTINE:
+            detectado = _rutina_de_consumo(m)
+            if detectado is None:
+                continue
+            return detectado
         if patron is _CAMERA_ROUTINE:
             camara = (m.group("programa") or m.group("programa2") or "").strip()
             resto = (m.group("rest") or m.group("rest2") or "")
@@ -906,6 +1055,11 @@ def parsear_solicitud_creacion(
     text: str,
     registry: ToolRegistry | None = None,
 ) -> RoutineCreationRequest | None:
+    consumo = _CONSUMO_ROUTINE.search(text)
+    if consumo is not None and _rutina_de_consumo(consumo) is not None:
+        # Sus pasos («apagalo y avisame») los arma la app con las órdenes directas (_rutina_de_evento_con_ordenes), como
+        # los de «cuando abra Spotify…».
+        raise ValueError("Los pasos de una rutina de consumo se arman con las órdenes directas.")
     event_match = _EVENT_ROUTINE.search(text)
     if event_match is not None:
         return _parsear_rutina_evento(event_match, registry)
@@ -1154,6 +1308,20 @@ def _validate_phrases(phrases: Iterable[str], trigger: str) -> str:
         if frases and numero_entrada(frases[0]) is None:
             raise ValueError("La entrada de la tele debe ser HDMI 1, 2, 3 o 4.")
         frases = frases[:1]
+    elif trigger in DISPARADORES_CONSUMO:
+        if not frases:
+            raise ValueError("Decí qué enchufe vigilar y cuánto (por ejemplo: cargador, 3 W, 5 min).")
+        condicion = condicion_consumo(frases[0], trigger)
+        import jarvis_enchufes
+
+        try:  # con el nombre que tiene en Jarvis («cargador» → «Cargador»)
+            elegidos = jarvis_enchufes.elegir(condicion.enchufe, jarvis_enchufes.cargar())
+        except (jarvis_enchufes.EnchufesNoConfigurados, jarvis_enchufes.EnchufeNoEncontrado) as error:
+            raise ValueError(str(error)) from error
+        if len(elegidos) != 1:
+            raise ValueError(f"«{condicion.enchufe}» nombra a más de un enchufe: decí cuál.")
+        condicion = CondicionConsumo(elegidos[0].nombre, condicion.vatios, condicion.minutos)
+        frases = [texto_condicion(condicion, trigger)]
     elif trigger in DISPARADORES_CON_FILTRO:
         frases = frases[:1]  # qué cámara o qué app, opcional
     elif trigger != DISPARADOR_FRASE:
@@ -1332,6 +1500,8 @@ def rutinas_para_evento(trigger: str, valor: str = "") -> list[Routine]:
                 continue
             if trigger == DISPARADOR_TELE_SIN_ENTRADA and not dejo_la_entrada(valor, frases[0] if frases else ""):
                 continue
+            if trigger in DISPARADORES_CONSUMO and not valor.endswith(f"|#{row[0]}"):
+                continue  # cada una tiene su propia condición: el vigía dice cuál se cumplió
             routine = _routine_from_row(connection, row[:7])
             if routine is not None:
                 routines.append(routine)
@@ -1495,7 +1665,7 @@ _EVENTOS_TEXTO = {
     DISPARADOR_SIN_INTERNET: "al quedarse sin internet", DISPARADOR_CON_INTERNET: "al volver internet",
     DISPARADOR_CAMARA: "al detectar a alguien en una cámara",
     DISPARADOR_SUPRESION_TRABADA: "al trabarse la supresión de ruido",
-    **{d: _TRIGGER_LABELS[d] for d in DISPARADORES_TELE},
+    **{d: _TRIGGER_LABELS[d] for d in DISPARADORES_TELE | DISPARADORES_CONSUMO},
 }
 
 
@@ -1518,7 +1688,7 @@ def _cuando(disparador: str, hora: str, dias: str, frases_json: str) -> str:
     if disparador in (DISPARADOR_PROGRAMA_ABIERTO, DISPARADOR_PROGRAMA_CERRADO):
         programa = frases[0] if frases else "un programa"
         return f"al {'abrir' if disparador == DISPARADOR_PROGRAMA_ABIERTO else 'cerrar'} {programa}"
-    if disparador in DISPARADORES_CON_FILTRO and frases:
+    if (disparador in DISPARADORES_CON_FILTRO or disparador in DISPARADORES_CONSUMO) and frases:
         return describir_disparador(disparador, hora, (), tuple(frases))
     return _EVENTOS_TEXTO.get(disparador, disparador)
 
@@ -1746,7 +1916,10 @@ def registrar_herramienta(
             "tv_left_input (cuando la tele deja esa entrada por lo que sea: se apaga, abre una app u otra HDMI; en "
             "program, «HDMI 2»), "
             "tv_screensaver (al activarse el protector de pantalla de la tele), noise_suppression_stuck (al trabarse "
-            "la supresión de ruido de AMD del micrófono), o phrase (al decir una de las frases de phrases, separadas "
+            "la supresión de ruido de AMD del micrófono), plug_power_below / plug_power_above (cuando un enchufe "
+            "consume menos o más de unos vatios durante unos minutos; en program, «cargador, 3 W, 5 min»; «terminó "
+            "de cargar» es menos de 2 W durante 3 min), plug_on_for (cuando un enchufe lleva prendido un rato; en "
+            "program, «ventilador, 2 horas»), o phrase (al decir una de las frases de phrases, separadas "
             "por comas: «música favorita»; si el usuario no da una hora, usá phrase con el nombre de la rutina). "
             "steps_json debe ser una cadena JSON como "
             "'[{\"tool\":\"set_system_volume\",\"arguments\":{\"percentage\":30}}]'. "
