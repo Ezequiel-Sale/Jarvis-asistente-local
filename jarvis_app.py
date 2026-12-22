@@ -434,6 +434,7 @@ class JarvisApp(
         except Exception:
             logging.exception("No se pudo abrir el historial del equipo.")
             self.metricas = None
+        self._iniciar_consumo()  # jarvis_app_enchufes
         self.games_watcher = jarvis_games_watch.VigilanteJuegos(self.events)
         self.games_watcher.start()
         self.root.after(1_000, self._restaurar_ventiladores)  # jarvis_app_focos

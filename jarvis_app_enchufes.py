@@ -10,6 +10,7 @@ focos. Todo lo que habla con los enchufes corre en otro hilo; los resultados vue
 import logging
 import threading
 
+import jarvis_consumo
 import jarvis_enchufes
 import jarvis_focos_nube
 
@@ -29,6 +30,16 @@ class EnchufesMixin:
             return jarvis_enchufes.describir_estado(plug)
         except (jarvis_enchufes.EnchufesNoConfigurados, jarvis_enchufes.EnchufeNoEncontrado) as error:
             raise RuntimeError(str(error)) from error
+
+    def _iniciar_consumo(self) -> None:
+        """Anota el consumo de cada enchufe una vez por minuto, para «Última hora»."""
+        try:
+            self.consumo = jarvis_consumo.Consumo()
+            self.consumo_registrador = jarvis_consumo.Registrador(self.consumo)
+            self.consumo_registrador.iniciar()
+        except Exception:
+            logging.exception("No se pudo abrir el registro del consumo de los enchufes.")
+            self.consumo = None
 
     # --- Vista AURA → Enchufes -------------------------------------------------------------------------
     def _enchufes_refrescar_vista(self) -> None:
@@ -58,13 +69,19 @@ class EnchufesMixin:
     def _enchufes_leer(self) -> dict:
         """Estado y consumo de cada enchufe (bloquea: desde un hilo)."""
         lista = jarvis_enchufes.cargar()
+        consumo = self.__dict__.get("consumo")
         resultado = []
         for enchufe in lista:
-            item = {"id": enchufe.id, "nombre": enchufe.nombre, "lugar": enchufe.lugar, "estado": None, "error": None}
+            item = {"id": enchufe.id, "nombre": enchufe.nombre, "lugar": enchufe.lugar, "estado": None, "error": None, "hora": []}
             try:
                 item["estado"] = jarvis_enchufes.estado(enchufe, enchufes=lista)
             except RuntimeError as error:
                 item["error"] = str(error)
+            if consumo is not None:
+                try:
+                    item["hora"] = consumo.ultima_hora(enchufe.id)
+                except Exception:
+                    logging.debug("No se pudo leer el consumo de la última hora.", exc_info=True)
             resultado.append(item)
         return {"enchufes": resultado, "nube": jarvis_focos_nube.configurada()}
 

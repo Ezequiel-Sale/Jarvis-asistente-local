@@ -529,10 +529,11 @@ class JarvisUIMixin(OrbeMixin):
                     pagina = self.__dict__.get("_pages", {}).get("enchufes")
                     anterior = self.__dict__.get("_vista_enchufes")
                     if pagina is not None and anterior is not None:
-                        datos = anterior.datos
+                        datos, seleccion = anterior.datos, anterior.seleccion
                         for hijo in pagina.winfo_children():
                             hijo.destroy()
                         self._build_plugs_page(pagina)
+                        self._vista_enchufes.seleccion = seleccion
                         if datos.get("enchufes"):
                             self._vista_enchufes.pintar(datos)
                 elif nombre == "camaras":

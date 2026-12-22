@@ -349,13 +349,29 @@ def estado(enchufe: Enchufe, **contexto) -> dict:
     return _con_reintento(enchufe, _estado_crudo(enchufe), **contexto)
 
 
+def estado_rapido(enchufe: Enchufe) -> dict | None:
+    """El estado con un solo intento y sin buscarlo en la red; None si no contesta. Para la lectura de cada minuto
+    (``jarvis_consumo``): con un enchufe desenchufado, ``estado`` recorrería la red entera todos los minutos."""
+    if not enchufe.ip:
+        return None
+    with candado(enchufe.id):
+        respuesta, problema = _intentar(enchufe, _estado_crudo(enchufe))
+    return None if problema or not respuesta else respuesta
+
+
 def _aplicar(enchufe: Enchufe, accion: str, minutos: int | None):
     def aplicar(dispositivo):
         switch = int(enchufe.dp("switch_1"))
         if accion == "on":
             return dispositivo.set_value(switch, True)
         if accion == "off":
-            return dispositivo.set_value(switch, False)
+            respuesta = dispositivo.set_value(switch, False)
+            if _error(respuesta) is None:  # el temporizador invierte el estado: uno pendiente lo volvía a prender
+                datos = dispositivo.status()
+                pendiente = ((datos or {}).get("dps") or {}).get(enchufe.dp("countdown_1"))
+                if isinstance(pendiente, int) and not isinstance(pendiente, bool) and pendiente > 0:
+                    dispositivo.set_value(int(enchufe.dp("countdown_1")), 0)
+            return respuesta
         if accion == "toggle":
             respuesta = dispositivo.status()
             if _error(respuesta):
@@ -371,11 +387,18 @@ def _aplicar(enchufe: Enchufe, accion: str, minutos: int | None):
 def controlar(accion: str, enchufe: str | None = None, *, minutos: int | None = None,
               archivo: Path | None = None) -> str:
     """Ejecuta la acción en los enchufes elegidos y devuelve el texto para el usuario. ``timer``: en
-    ``minutos`` el enchufe cambia de estado (si está prendido, se apaga); 0 cancela."""
+    ``minutos`` el enchufe se apaga; 0 cancela. El aparato en realidad **cambia** de estado: a uno que ya está apagado
+    no se le programa nada, porque lo prendería [2026-12-21]."""
     if accion not in ACCIONES:
         raise ValueError(f"Acción de enchufes desconocida: {accion}")
     enchufes = cargar(archivo)
     elegidos = elegir(enchufe, enchufes)
+    if accion == "timer" and minutos:
+        prendidos = [item for item in elegidos if estado(item, enchufes=enchufes, archivo=archivo)["encendido"]]
+        if not prendidos:
+            cuales = _cuales(elegidos)
+            return (f"{cuales[0].upper()}{cuales[1:]} ya " + ("está apagado." if len(elegidos) == 1 else "están apagados."))
+        elegidos = prendidos
     for item in elegidos:
         _con_reintento(item, _aplicar(item, accion, minutos), enchufes=enchufes, archivo=archivo)
     cuales = _cuales(elegidos)
@@ -438,7 +461,7 @@ def comprobar(argumentos: dict, *, archivo: Path | None = None) -> tuple[bool, s
     for item in elegir(argumentos.get("plug"), enchufes):
         datos = estado(item, enchufes=enchufes, archivo=archivo)
         if accion == "timer":
-            if argumentos.get("minutes", 0) > 1 and not datos["minutos_restantes"]:
+            if argumentos.get("minutes", 0) > 1 and datos["encendido"] and not datos["minutos_restantes"]:
                 return False, f"«{item.nombre}» no quedó con el apagado programado."
         elif accion == "on" and not datos["encendido"]:
             return False, f"«{item.nombre}» sigue apagado."

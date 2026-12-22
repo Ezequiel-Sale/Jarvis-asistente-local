@@ -2,7 +2,7 @@
 
 Diseño «A · Consola» (2026-12-21), elegido por el usuario entre tres del lienzo de diseño. Reemplaza a «B · Habitaciones»,
 que tenía tarjetas grandes casi vacías, las escenas fuera de la vista y los controles lejos de la luz que manejaban. A la
-izquierda, una fila por luz (``Fila``: su aro, nombre, cómo está e interruptor), más «Todas las luces» si hay varias,
+izquierda (el marco es de ``jarvis_ui_consola``), una fila por luz (``Fila``: su aro, nombre, cómo está e interruptor), más «Todas las luces» si hay varias,
 «Buscar focos nuevos» y la música (un ecualizador de lo que suena, los estilos y, en «⋯», la sensibilidad y si las luces
 siguen el juego). A la derecha, todo lo de la luz elegida: un aro grande que muestra en vivo lo que hace (``Aro``), su
 brillo, un selector Blanco · Color · Escenas y «apagar en»; ⚙ abre nombre, lugar, «no molestar» y quitar. Las filas y las
@@ -23,7 +23,6 @@ import colorsys
 import math
 import time
 import tkinter as tk
-from tkinter import ttk
 
 import jarvis_focos as focos
 import jarvis_core as core
@@ -31,6 +30,7 @@ import jarvis_focos_juego as luces_juego
 import jarvis_focos_musica as musica
 import jarvis_ventiladores
 import jarvis_theme as t
+import jarvis_ui_consola as consola
 import jarvis_ui_kit as kit
 
 ESPERA_ESCRITURA_MS = 250
@@ -222,17 +222,11 @@ def detalle_foco(estado: dict | None, error: str | None, con_musica: bool, juego
 
 MODOS = (("blanco", "Blanco"), ("color", "Color"), ("escenas", "Escenas"))
 SENSIBILIDADES = (("baja", 35), ("media", 60), ("alta", 90))
-ANCHO_LISTA, ANCHO_PANEL = 240, 340  # con menos lugar que los dos juntos, el panel pasa abajo de la lista
-SEPARACION = 14
 BARRAS_MUSICA = musica.Espectro.BANDAS
 CUADRO_MS = 33
 CUADRO_ESCENA_MS = 70  # una escena que gira despacio no necesita más
 CAIDA_POR_SEGUNDO = 2.4  # las barras tardan ~0,4 s en bajar del todo
 ALTO_REPOSO = 3  # px: sin sonido, una línea
-
-
-def _rgb(color: str) -> tuple[int, int, int]:
-    return tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
 
 
 class Aro:
@@ -274,7 +268,7 @@ class Aro:
         from PIL import Image, ImageTk
 
         self._pintado = cuadro
-        paleta = np.array([*cuadro[1:], _rgb(base)], dtype=np.float32)
+        paleta = np.array([*cuadro[1:], consola.rgb(base)], dtype=np.float32)
         pixeles = (self._mascara(self.lado, n) @ paleta).round().astype(np.uint8).reshape(self.lado, self.lado, 3)
         imagen = Image.fromarray(pixeles)
         if self._foto is None:
@@ -286,56 +280,21 @@ class Aro:
         self.lienzo.configure(bg=base)
 
 
-class Fila:
-    """Una luz en la lista: su aro, el nombre, cómo está y el interruptor. Se arma una vez y después solo se actualiza."""
+class Fila(consola.Fila):
+    def _crear_aro(self, lado: int) -> Aro:
+        return Aro(self.marco, lado, 8)
 
-    def __init__(self, vista: "VistaLuces", clave: str) -> None:
-        e, self.vista, self.clave = vista.e, vista, clave
-        self.fondo = "PANEL"
-        self.marco = tk.Frame(vista.lista, bg=t.PANEL, highlightthickness=1, highlightbackground=t.BORDER,
-                              padx=round(10 * e), pady=round(8 * e), cursor="hand2")
-        self.marco.pack(fill="x", pady=(0, round(6 * e)))
-        self.aro = Aro(self.marco, round(38 * e), 8)
-        self.aro.lienzo.pack(side="left")
-        self.caja_interruptor = tk.Frame(self.marco, bg=t.PANEL)
-        self.caja_interruptor.pack(side="right", padx=(round(8 * e), 0))
-        self.textos = tk.Frame(self.marco, bg=t.PANEL)
-        self.textos.pack(side="left", fill="x", expand=True, padx=(round(10 * e), 0))
-        self.nombre = kit.TextoDeslizante(self.textos, bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 11, "bold"))
-        self.nombre.pack(fill="x")
-        self.detalle = kit.TextoDeslizante(self.textos, bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 9))
-        self.detalle.pack(fill="x")
-        for widget in (self.marco, self.aro.lienzo, self.textos, self.nombre, self.detalle):
-            widget.bind("<Button-1>", lambda _e: vista._elegir(clave))
-        self._puesto = None
-
-    def poner(self, nombre: str, detalle: str, encendida: bool | None, elegida: bool) -> None:
-        self.nombre.configure(text=nombre)
-        self.detalle.configure(text=detalle)
-        if (encendida, elegida) == self._puesto:
-            return
-        self._puesto = encendida, elegida
-        self.fondo = "PANEL_LIGHT" if elegida else "PANEL"
-        color = getattr(t, self.fondo)
-        self.marco.configure(bg=color, highlightbackground=t.CYAN if elegida else t.BORDER)
-        for widget in (self.textos, self.nombre, self.detalle, self.caja_interruptor):
-            widget.configure(bg=color)
-        for hijo in self.caja_interruptor.winfo_children():
-            hijo.destroy()
-        accion = {"action": "off" if encendida else "on"}
-        self.interruptor = kit.interruptor(self.caja_interruptor, encendida,
-                                           lambda: self.vista._ejecutar(accion, luz=self.clave), fondo=self.fondo)
-        self.interruptor.pack()
+    def _alternar(self, encendida: bool) -> None:
+        self.vista._ejecutar({"action": "off" if encendida else "on"}, luz=self.clave)
 
 
-class VistaLuces:
+class VistaLuces(consola.Consola):
     """Diseño «A · Consola» (elegido por el usuario entre tres del lienzo de diseño, 2026-12-21)."""
 
+    texto_buscar = "＋  Buscar focos nuevos"
+
     def __init__(self, app, page: tk.Frame) -> None:
-        self.app, self.page = app, page
-        self.e = e = kit.escala(page)
         self.datos: dict = {"focos": [], "musica": {}, "nube": False}
-        self.seleccion: str | None = None
         self.pestana = "escenas"
         self.estilo, self.sensibilidad = "ritmo", 60
         self._pendiente = None
@@ -345,84 +304,15 @@ class VistaLuces:
         self._cuadro: str | None = None  # el próximo paso de la animación
         self._cuadro_antes = 0.0
         self._escenas: dict = {}
-        self.filas: dict[str, Fila] = {}
-
-        # Entra entera en la ventana de siempre; con una más baja se desplaza con la rueda.
-        self.lienzo = tk.Canvas(page, bg=t.BG, highlightthickness=0, bd=0)
-        desplazar = ttk.Scrollbar(page, orient="vertical", command=self.lienzo.yview,
-                                  style="Jarvis.Vertical.TScrollbar")
-        self.lienzo.configure(yscrollcommand=desplazar.set)
-        desplazar.pack(side="right", fill="y", padx=(0, 6), pady=8)
-        self.lienzo.pack(side="left", fill="both", expand=True)
-        marco = tk.Frame(self.lienzo, bg=t.BG, padx=28, pady=6)
-        ventana = self.lienzo.create_window((0, 0), window=marco, anchor="nw")
-        marco.bind("<Configure>", lambda _e: self.lienzo.configure(scrollregion=self.lienzo.bbox("all")))
-        self.lienzo.bind("<Configure>", lambda ev: self.lienzo.itemconfigure(ventana, width=ev.width))
-        marco.jarvis_scroll = self.lienzo
-        self.lienzo.jarvis_scroll = self.lienzo
-
-        cabecera = tk.Frame(marco, bg=t.BG)
-        cabecera.pack(fill="x", pady=(0, round(8 * e)))
-        app._ui_button(cabecera, "☁  CUENTA DE TUYA", self._cuenta, fg=t.MUTED).pack(side="right", padx=(8, 0))
-        app._ui_button(cabecera, "⟳", self.entrar, fg=t.MUTED).pack(side="right")
-        textos = tk.Frame(cabecera, bg=t.BG)
-        textos.pack(side="left", fill="x", expand=True, padx=(0, 12))
-        self.resumen = tk.Label(textos, text="", bg=t.BG, fg=t.MUTED, font=("Consolas", 9, "bold"), anchor="w")
-        self.resumen.pack(fill="x")
-        self.estado = kit.nota(textos, "", fondo="BG")
-        self.estado.pack(fill="x")
-
-        self.cuerpo = tk.Frame(marco, bg=t.BG)
-        self.cuerpo.pack(fill="both", expand=True)
-        self.caja_lista = tk.Frame(self.cuerpo, bg=t.BG)
-        self.panel = tk.Frame(self.cuerpo, bg=t.PANEL, highlightthickness=1, highlightbackground=t.BORDER,
-                              padx=round(18 * e), pady=round(16 * e))
-        self._armar_lista(self.caja_lista)
-        self._armar_musica(self.cuerpo)
-        self._abajo: bool | None = None
-        self.cuerpo.bind("<Configure>", lambda ev: self._acomodar(ev.width))
-        self._acomodar(ANCHO_LISTA * 3 * e)
-        self._armar_panel(self.panel)
+        super().__init__(app, page)
         self._mostrar_pestana(self.pestana)
         self._pintar_filas()
         self._pintar_controles()
 
     # --- Armado ----------------------------------------------------------------------------------------
-    def _acomodar(self, ancho: float) -> None:
+    def _armar_pie(self, caja: tk.Frame) -> None:
+        """La música: el ecualizador, los estilos y SINCRONIZAR."""
         e = self.e
-        abajo = ancho < (ANCHO_LISTA + SEPARACION + ANCHO_PANEL) * e
-        if abajo == self._abajo:
-            return
-        self._abajo = abajo
-        separacion = round(SEPARACION * e)
-        self.cuerpo.grid_columnconfigure(0, weight=1 if abajo else 0, minsize=0 if abajo else round(ANCHO_LISTA * e))
-        self.cuerpo.grid_columnconfigure(1, weight=0 if abajo else 1)
-        self.cuerpo.grid_rowconfigure(1, weight=0 if abajo else 1)
-        self.caja_lista.grid(row=0, column=0, sticky="nsew")
-        if abajo:
-            self.panel.grid(row=1, column=0, rowspan=1, sticky="nsew", padx=0, pady=(0, separacion))
-            self.caja_musica.grid(row=2, column=0, sticky="nsew")
-        else:
-            self.panel.grid(row=0, column=1, rowspan=2, sticky="nsew", padx=(separacion, 0), pady=0)
-            self.caja_musica.grid(row=1, column=0, sticky="nsew")
-
-    def _etiqueta(self, padre: tk.Misc, texto: str) -> tk.Label:
-        etiqueta = tk.Label(padre, text=texto, bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 10), width=9, anchor="w", padx=0, bd=0)
-        etiqueta.pack(side="left")
-        return etiqueta
-
-    def _armar_lista(self, padre: tk.Frame) -> None:
-        e = self.e
-        self.lista = tk.Frame(padre, bg=t.BG)
-        self.lista.pack(fill="x")
-        nuevo = kit.boton(padre, "＋  Buscar focos nuevos", self._buscar, fondo="PANEL", pady=round(9 * e), anchor="w",
-                          font=("Segoe UI", 10))
-        nuevo.pack(fill="x", pady=(0, round(10 * e)))
-
-    def _armar_musica(self, padre: tk.Frame) -> None:
-        e = self.e
-        caja = tk.Frame(padre, bg=t.PANEL, highlightthickness=1, highlightbackground=t.BORDER, padx=round(12 * e),
-                        pady=round(12 * e))
         self.caja_musica = caja
         arriba = tk.Frame(caja, bg=t.PANEL)
         arriba.pack(fill="x")
@@ -481,20 +371,8 @@ class VistaLuces:
         arriba.pack(fill="x")
         lado = round(116 * e)
         self.aro = Aro(arriba, lado, 16)
-        self.aro.lienzo.pack(side="left")
+        self._armar_titulo(arriba, self.aro.lienzo)
         self.numero = self.aro.lienzo.create_text(lado / 2, lado / 2, text="", fill=t.TEXT, font=("Segoe UI", 20, "bold"))
-        self.ajustes = tk.Label(arriba, text="⚙", bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 14), cursor="hand2")
-        self.ajustes.pack(side="right", anchor="n")
-        self.ajustes.bind("<Button-1>", lambda _e: self._abrir_ajustes())
-        textos = tk.Frame(arriba, bg=t.PANEL)
-        textos.pack(side="left", fill="x", expand=True, padx=(round(18 * e), round(8 * e)))
-        self.lugar = tk.Label(textos, text="", bg=t.PANEL, fg=t.VIOLET, font=("Consolas", 9, "bold"), anchor="w", padx=0, bd=0)
-        self.lugar.pack(fill="x")
-        self.nombre = kit.TextoDeslizante(textos, bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 18, "bold"))
-        self.nombre.pack(fill="x")
-        self.detalle = kit.nota(textos, "")
-        self.detalle.configure(padx=0, bd=0)
-        self.detalle.pack(fill="x")
 
         fila = tk.Frame(panel, bg=t.PANEL)
         fila.pack(fill="x", pady=(round(12 * e), round(8 * e)))
@@ -513,7 +391,7 @@ class VistaLuces:
             boton.bind("<Button-1>", lambda _e, c=clave: self._mostrar_pestana(c))
             self.botones_modo[clave] = boton
 
-        self._armar_minutos(panel)
+        self._armar_minutos(panel, MINUTOS_RAPIDOS, lambda m: self._ejecutar({"action": "timer", "minutes": m}))
         # Se ve una página por vez, en un marco con el alto de la más larga (``_fijar_alto``): el panel no salta al
         # cambiar. Apiladas en la misma celda de una grilla, Tk se quedaba acomodándolas para siempre al cambiar la escala
         # (la ventana en la tele al 300 %) y se colgaba.
@@ -606,19 +484,6 @@ class VistaLuces:
                 {"action": "white", "temperature": v, "level": self.brillo.valor})))
             tira.create_rectangle(0, 0, 4000, 1000, outline="", fill=_mezclar("#ffb45e", "#dcecff", valor / 100))
 
-    def _armar_minutos(self, panel: tk.Frame) -> None:
-        e = self.e
-        fila = tk.Frame(panel, bg=t.PANEL)
-        fila.pack(fill="x", side="bottom", pady=(round(12 * e), 0))
-        self._etiqueta(fila, "Apagar en")
-        self.chips_minutos: dict[int, tk.Button] = {}
-        for minutos in (*MINUTOS_RAPIDOS, 0):
-            texto = "✕" if not minutos else (f"{minutos}′" if minutos < 60 else f"{minutos // 60} h")
-            chip = kit.boton(fila, texto, lambda m=minutos: self._ejecutar({"action": "timer", "minutes": m}),
-                             fg="ERROR" if not minutos else None, padx=round(6 * e), pady=round(6 * e))
-            chip.pack(side="left", fill="x", expand=True, padx=(0 if minutos == MINUTOS_RAPIDOS[0] else round(6 * e), 0))
-            self.chips_minutos[minutos] = chip
-
     def _mostrar_pestana(self, clave: str) -> None:
         self._escribir_pendiente()
         self.pestana = clave
@@ -651,10 +516,7 @@ class VistaLuces:
         datos_musica = self.datos.get("musica") or {}
         activos = set(datos_musica.get("focos") or [])
         claves = (["todas"] if len(lista) > 1 else []) + [f["id"] for f in lista]
-        if claves != list(self.filas):
-            for fila in self.filas.values():
-                fila.marco.destroy()
-            self.filas = {clave: Fila(self, clave) for clave in claves}
+        self._rehacer_filas(claves, Fila)
         prendidas = sum(bool((f.get("estado") or {}).get("encendida")) for f in lista)
         if "todas" in self.filas:
             self.filas["todas"].poner("Todas las luces", f"{prendidas} de {len(lista)} prendidas", bool(prendidas),
@@ -727,18 +589,18 @@ class VistaLuces:
         """Los colores del aro de una luz: lo que está haciendo ahora, más oscuro con menos brillo."""
         estado = item.get("estado") or {}
         if item.get("error") or not estado.get("encendida"):
-            return [_rgb(t.BORDER_STRONG if item["id"] == self.seleccion else t.BORDER)]
+            return [consola.rgb(t.BORDER_STRONG if item["id"] == self.seleccion else t.BORDER)]
         sincro = musica.SINCRO
         if sincro.activa_en(item["id"]):
             tono, _s, v = sincro.ultimos.get(item["id"]) or sincro.ultimo or (200, 1000, 500)
             if sincro.guion is None and sincro.estilo != "pulso":
                 return jarvis_ventiladores.ecualizador(tuple(self._niveles), tono, sincro.estilo)
-            return [_rgb(_hex(tono, 1, max(0.25, v / 1000)))]
+            return [consola.rgb(_hex(tono, 1, max(0.25, v / 1000)))]
         vivo = 0.3 + 0.7 * (estado.get("brillo") or 0) / 100
         if estado.get("modo") == "escena" and estado.get("escena"):
             colores = self._escena_dibujada(estado["escena"]).cuadro(ahora)
         else:
-            colores = [_rgb(color_de_estado(estado))]
+            colores = [consola.rgb(color_de_estado(estado))]
         return [tuple(round(c * vivo) for c in color) for color in colores]
 
     def _escena_dibujada(self, nombre: str) -> "jarvis_ventiladores.Escena":
@@ -748,7 +610,7 @@ class VistaLuces:
             if len(self._escenas) > 40:
                 self._escenas.clear()
             self._escenas[clave] = jarvis_ventiladores.Escena(
-                focos.datos_escena(nombre, self.velocidad.valor, _rgb(color) if color else None))
+                focos.datos_escena(nombre, self.velocidad.valor, consola.rgb(color) if color else None))
         return self._escenas[clave]
 
     def _pintar_aros(self) -> None:
@@ -759,7 +621,7 @@ class VistaLuces:
             colores["todas"] = [suyos[i * len(suyos) // 16] for suyos in list(colores.values()) for i in range(16)]
         for clave, fila in self.filas.items():
             fila.aro.pintar(colores[clave], fila.fondo)
-        self.aro.pintar(colores.get(self.seleccion or "") or [_rgb(t.BORDER)])
+        self.aro.pintar(colores.get(self.seleccion or "") or [consola.rgb(t.BORDER)])
 
     def _se_mueve(self) -> bool:
         for item in self.datos.get("focos") or []:
@@ -875,12 +737,7 @@ class VistaLuces:
             elegida = nombre == actual
             tarjeta.configure(highlightbackground=t.CYAN if elegida else t.BORDER)
             texto.configure(text=focos.NOMBRES_ESCENA[nombre] + ("  ●" if elegida else ""), fg=t.CYAN if elegida else t.TEXT)
-        restantes = estado.get("minutos_restantes") or 0
-        for minutos, chip in self.chips_minutos.items():
-            activo = bool(minutos) and restantes and abs(restantes - minutos) < minutos * 0.5 and \
-                minutos == min((m for m in MINUTOS_RAPIDOS if m >= restantes), default=0)
-            chip.configure(bg=t.CYAN if activo else t.PANEL_LIGHT,
-                           fg=t.BG if activo else (t.ERROR if not minutos else t.ORB_BRIGHT))
+        self._pintar_minutos(estado.get("minutos_restantes") or 0)
         error = (self.datos.get("musica") or {}).get("error")
         if error and not (self.datos.get("musica") or {}).get("activa"):
             self.mostrar_error(f"La música se cortó: {error}")
@@ -968,14 +825,6 @@ class VistaLuces:
 
     def _cuenta(self) -> None:
         DialogoCuenta(self.page, self.app, self.e)
-
-    def mostrar(self, texto: str) -> None:
-        if self.page.winfo_exists():
-            self.estado.configure(text=texto, fg=t.CYAN)
-
-    def mostrar_error(self, texto: str) -> None:
-        if self.page.winfo_exists():
-            self.estado.configure(text=texto, fg=t.ERROR)
 
 
 class DialogoFoco:

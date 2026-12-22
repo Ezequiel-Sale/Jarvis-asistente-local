@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import jarvis_consumo
 import jarvis_enchufes as enchufes
 from jarvis_tool_registry import ToolRisk
 from jarvis_tools import crear_registro_herramientas
@@ -116,6 +117,23 @@ class ControlTests(Base):
         self.assertEqual(enchufes.controlar("timer", minutos=0), "Cancelé el apagado programado del enchufe «Ventilador».")
         with self.assertRaises(ValueError):
             enchufes.controlar("explotar")
+
+    def test_el_temporizador_nunca_lo_prende(self):
+        """2026-12-21: el temporizador del aparato invierte el estado: con el enchufe apagado, «apagalo en 30» lo prendía."""
+        enchufes.controlar("timer", minutos=30)
+        enchufes.controlar("off")
+        self.assertEqual(self.falso.dps["9"], 0)  # el pendiente lo hubiera vuelto a prender
+        self.assertEqual(enchufes.controlar("timer", minutos=30), "El enchufe «Ventilador» ya está apagado.")
+        self.assertEqual(self.falso.dps["9"], 0)
+        self.assertTrue(enchufes.comprobar({"action": "timer", "minutes": 30})[0])
+
+    def test_lectura_rapida_sin_buscar_en_la_red(self):
+        self.assertEqual(enchufes.estado_rapido(enchufes.cargar()[0])["potencia"], 45.2)
+        self.falso.responde = False
+        with patch.object(enchufes, "_buscar_ip") as buscar:
+            self.assertIsNone(enchufes.estado_rapido(enchufes.cargar()[0]))
+            self.assertIsNone(enchufes.estado_rapido(enchufes.Enchufe("Sin IP", "p9", "", "k")))
+        buscar.assert_not_called()
 
     def test_comprobar_para_el_verificador(self):
         enchufes.controlar("on")
@@ -241,17 +259,12 @@ class MovilTests(unittest.TestCase):
 
 
 class VistaTests(Base):
-    def test_textos_de_la_tarjeta(self):
-        import jarvis_ui_enchufes as vista
+    @staticmethod
+    def _enchufe(id_="p1", nombre="Ventilador", *, error=None, hora=(), **estado):
+        return {"id": id_, "nombre": nombre, "lugar": "", "error": error, "hora": list(hora), "estado": None if error else {
+            "encendido": True, "potencia": 45.2, "tension": 221.3, "corriente": 0.21, "minutos_restantes": 0, **estado}}
 
-        self.assertEqual(vista.textos_consumo({"encendido": True, "potencia": 45.2, "tension": 221.3, "corriente": 0.21,
-                                               "minutos_restantes": 30}, None),
-                         ("45,2 W", "221 V · 0,21 A · se apaga en 30 min"))
-        self.assertEqual(vista.textos_consumo({"encendido": False, "potencia": 0, "tension": 220, "corriente": 0,
-                                               "minutos_restantes": 0}, None)[0], "Apagado")
-        self.assertEqual(vista.textos_consumo(None, "no responde")[0], "Sin respuesta")
-
-    def test_pinta_tarjetas_y_ordena(self):
+    def _vista(self):
         import jarvis_ui_enchufes as vista
 
         try:
@@ -263,14 +276,105 @@ class VistaTests(Base):
         app = Mock()
         app._ui_button.side_effect = lambda padre, texto, comando, **_k: tk.Button(padre, text=texto, command=comando)
         pagina = tk.Frame(raiz)
+        pagina.pack(fill="both", expand=True)
         vista.construir(app, pagina)
-        v = app._vista_enchufes
-        v.pintar({"enchufes": [{"id": "p1", "nombre": "Ventilador", "lugar": "", "error": None,
-                                "estado": {"encendido": True, "potencia": 45.2, "tension": 221.3, "corriente": 0.21,
-                                           "minutos_restantes": 0}}], "nube": True})
-        self.assertEqual(v.resumen.cget("text"), "1 DE 1 PRENDIDO · 45 W EN TOTAL")
-        v._ejecutar({"action": "off", "plug": "p1"})
-        app._enchufes_ejecutar.assert_called_once_with({"action": "off", "plug": "p1"})
+        return app, app._vista_enchufes
+
+    def test_textos(self):
+        import jarvis_ui_enchufes as vista
+
+        self.assertEqual(vista.textos(self._enchufe(minutos_restantes=30)), ("45,2 W", "Se apaga en 30 min"))
+        self.assertEqual(vista.textos(self._enchufe(potencia=None)), ("Prendido", "Prendido"))
+        self.assertEqual(vista.textos(self._enchufe(encendido=False)), ("Apagado", "Apagado"))
+        self.assertEqual(vista.textos(self._enchufe(encendido=False, minutos_restantes=5))[1], "Se prende en 5 min")
+        self.assertEqual(vista.textos(self._enchufe(error="No responde.")), ("Sin respuesta", "No responde."))
+        self.assertEqual([vista.tope_para(v) for v in ([], [None, 3], [39.7, 46], [2100], [9000])], [10, 10, 50, 3500, 3500])
+        self.assertEqual(vista.tramos([None, 1, 2, None, None, 3]), [[(1, 1), (2, 2)], [(5, 3)]])  # sin dato, un hueco
+
+    def test_pinta_y_ordena(self):
+        app, v = self._vista()
+        self.assertEqual(v.nombre.cget("text"), "Sin enchufes todavía")
+        lista = [self._enchufe("p0", "Cargador", encendido=False, potencia=0, corriente=0), self._enchufe(hora=[None] * 30 + [40.0] * 30)]
+        v.pintar({"enchufes": lista, "nube": True})
+        self.assertEqual(v.seleccion, "p1")  # el que está prendido
+        self.assertEqual(v.resumen.cget("text"), "1 DE 2 PRENDIDOS · 45 W EN TOTAL")
+        self.assertEqual({c: f.detalle.cget("text") for c, f in v.filas.items()}, {"p0": "Apagado", "p1": "45,2 W"})
+        self.assertEqual((v.total.cget("text"), v.medidor.lienzo.itemcget(v.numero, "text"), v.escala.cget("text"), v.boton.cget("text"),
+                          v.medidas["tension"].cget("text"), v.medidas["corriente"].cget("text")),
+                         ("45,2 W", "45,2", "hasta 50 W", "Apagar", "221 V", "0,21 A"))
+        self.assertEqual((len(v.grafico.valores), v.grafico.valores[-1], v.grafico.aviso), (61, 45.2, ""))
+        fila = v.filas["p1"]
+        v.chips_minutos[30].invoke()
+        app._enchufes_ejecutar.assert_called_with({"action": "timer", "minutes": 30, "plug": "p1"})
+        v.boton.invoke()
+        app._enchufes_ejecutar.assert_called_with({"action": "off", "plug": "p1"})
+        self.assertIs(v.filas["p1"], fila)  # las filas se actualizan, no se rearman
+        self.assertEqual((fila.detalle.cget("text"), v.boton.cget("text"), v.total.cget("text")), ("Apagado", "Prender", "0 W"))  # ya
+        self.assertEqual({str(c.cget("state")) for c in v.chips_minutos.values()}, {"disabled"})  # apagado no se programa
+        v.filas["p0"].interruptor.jarvis_alternar()
+        app._enchufes_ejecutar.assert_called_with({"action": "on", "plug": "p0"})
+
+    def test_sin_respuesta_o_sin_medidor(self):
+        app, v = self._vista()
+        v.pintar({"enchufes": [self._enchufe(error="El enchufe «Ventilador» no responde.", hora=[40.0] * 60)], "nube": True})
+        self.assertEqual((str(v.boton.cget("state")), v.medidor.lienzo.itemcget(v.numero, "text"), v.medidas["tension"].cget("text")),
+                         ("disabled", "—", "—"))
+        self.assertEqual(len(v.grafico.valores), 61)  # lo que se anotó antes se sigue viendo
+        v._alternar()
+        app._enchufes_ejecutar.assert_not_called()
+        v.pintar({"enchufes": [self._enchufe(potencia=None, corriente=None)], "nube": True})
+        self.assertIn("no mide", v.grafico.aviso)
+        v.pintar({"enchufes": [self._enchufe()], "nube": True})
+        self.assertIn("se va llenando", v.grafico.aviso)
+
+
+class ConsumoTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.ahora = 1_000_000.0
+        self.consumo = jarvis_consumo.Consumo(self.archivo.parent / "metricas.db", reloj=lambda: self.ahora)
+        self.registrador = jarvis_consumo.Registrador(self.consumo)
+        parche = patch.object(jarvis_consumo, "ESPERA_MEDIDOR_S", 0)
+        parche.start()
+        self.addCleanup(parche.stop)
+
+    def test_la_ultima_hora_minuto_a_minuto(self):
+        for minuto in range(90):
+            self.consumo.guardar("p1", minuto, self.ahora - 90 * 60 + minuto * 60 + 30)
+        self.consumo.guardar("p2", 500, self.ahora - 10)
+        self.assertEqual(self.consumo.ultima_hora("p1"), [float(m) for m in range(30, 90)])
+        self.assertEqual(self.consumo.ultima_hora("p2")[-2:], [None, 500])
+        self.assertEqual(self.consumo.ultima_hora("otro"), [None] * 60)
+
+    def test_un_minuto_suelto_no_es_un_hueco_pero_varios_si(self):
+        for hace in (5, 3, 0):
+            self.consumo.guardar("p1", 40, self.ahora - hace * 60 - 30)
+        self.assertEqual(self.consumo.ultima_hora("p1")[-6:], [40, 40, 40, None, None, 40])
+
+    def test_anota_lo_que_consume_cada_uno(self):
+        self.assertEqual(self.registrador.registrar(), 1)
+        self.falso.dps["1"], self.ahora = False, self.ahora + 60
+        self.registrador.registrar()
+        self.assertEqual(self.consumo.ultima_hora("p1")[-2:], [45.2, 0.0])  # apagado: cero, no el último valor
+        self.falso.responde, self.ahora = False, self.ahora + 60
+        with patch.object(enchufes, "_buscar_ip") as buscar:
+            self.assertEqual(self.registrador.registrar(), 0)
+        buscar.assert_not_called()  # sin respuesta: un hueco, sin recorrer la red
+        self.assertIsNone(self.consumo.ultima_hora("p1")[-1])
+
+    def test_recorta_lo_viejo(self):
+        self.consumo.guardar("p1", 1, self.ahora - 31 * 86400)
+        self.consumo.guardar("p1", 2, self.ahora - 60)
+        self.assertEqual(self.consumo.recortar(), 1)
+
+    def test_llega_a_la_vista(self):
+        from jarvis_app_enchufes import EnchufesMixin
+
+        host = EnchufesMixin()
+        host.events, host.consumo = Mock(), self.consumo
+        self.registrador.registrar()
+        with patch("jarvis_focos_nube.configurada", return_value=False):
+            self.assertEqual(host._enchufes_leer()["enchufes"][0]["hora"][-1], 45.2)
 
 
 if __name__ == "__main__":
