@@ -65,6 +65,7 @@ class ToolEventHost(Protocol):
     def _tool_set_voice(self, voice: str) -> str: ...
     def _tool_apply_gpu_profile(self) -> str: ...
     def _tool_gpu_profile_status(self) -> str: ...
+    def _tool_reset_gpu_defaults(self) -> str: ...
     def _tool_clean_disk(self, categories: list) -> str: ...
     def _tool_move_window(
         self, app: str, monitor: int | None = None, screen_name: str | None = None,
@@ -820,6 +821,19 @@ def crear_registro_herramientas(
         risk=ToolRisk.MEDIUM,
         label="Aplicar el undervolt de la GPU",
         timeout_seconds=20,
+    )
+    registry.register(
+        "reset_gpu_defaults",
+        "Pone la GPU AMD en sus valores de fábrica (voltaje, VRAM, límite de energía y ventiladores) y apaga el "
+        "undervolt automático de Jarvis para que no lo vuelva a poner. Para «valores predeterminados / de fábrica "
+        "de la placa de video» o «quitá el undervolt».",
+        {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        host._tool_reset_gpu_defaults,
+        risk=ToolRisk.HIGH,
+        requires_confirmation=True,
+        label="Valores de fábrica de la GPU",
+        timeout_seconds=20,
+        verifier=verificadores.get("reset_gpu_defaults"),
     )
     registry.register(
         "get_gpu_profile_status",

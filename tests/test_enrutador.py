@@ -100,6 +100,7 @@ class OrdenesNuevasTests(ConBanco):
             "abrí una pestaña de incógnito": ("open_new_browser_tab", {"window": True, "private": True}),
             "googleá recetas de pizza": ("navigate_browser", {"url": "https://www.google.com/search?q=recetas+de+pizza", "new_tab": True}),
             "buscá documentos que hablen de la garantía": ("search_documents", {"query": "la garantia"}),
+            "colocá los valores predeterminados de la placa de video": ("reset_gpu_defaults", {}),
         }
         for frase, (herramienta, argumentos) in casos.items():
             with self.subTest(frase=frase):

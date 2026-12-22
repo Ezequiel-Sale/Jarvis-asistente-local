@@ -656,7 +656,7 @@ class WidgetJuegos:
             return
         ancho = self.ventana.winfo_width()
         self.ventana.geometry(f"{ancho}x{justo}+{self.ventana.winfo_x()}+{self.ventana.winfo_y()}")
-        self._guardar(PREF_TAMANO, f"{ancho}x{justo}")
+        self._guardar(PREF_TAMANO, f"{ancho}x{justo - self.__dict__.get('_extra_panel', 0)}")  # sin el panel
 
     def _cantidad_acciones(self, nombre: str) -> int:
         try:
@@ -748,6 +748,7 @@ class WidgetJuegos:
         if not self.seleccionado or self.seleccionado not in nombres:
             self.seleccionado = ""
             panel.pack_forget()
+            self._acomodar_panel()
             return
         nombre = self.seleccionado
         cabeza = tk.Frame(panel, bg=t.PANEL_LIGHT)
@@ -780,6 +781,34 @@ class WidgetJuegos:
         self._boton(botones, "CAMBIAR PORTADA", lambda: self._subir_portada(nombre), bg=t.PANEL,
                     pady=5).pack(side="left", fill="x", expand=True, padx=(6, 0))
         panel.pack(side="bottom", fill="x", padx=12, pady=(0, 10), before=self._cuerpo)
+        self._acomodar_panel()
+
+    def _acomodar_panel(self) -> None:
+        """El panel de acciones va debajo de la última fila sin taparla (2026-12-22, pedido del usuario: achicaba la caja
+        de los juegos y se veía encima de la segunda fila): el widget crece lo que mide el panel y, si así no entra en
+        la pantalla, sube lo que haga falta. Al cerrarlo vuelve a su alto y a donde estaba."""
+        v = self.ventana
+        abierto = bool(self.panel_acciones.winfo_manager())
+        v.update_idletasks()
+        extra = self.panel_acciones.winfo_reqheight() + _px(10) if abierto else 0
+        antes = self.__dict__.get("_extra_panel", 0)
+        if extra == antes:
+            return
+        self._extra_panel = extra
+        ancho, alto = v.winfo_width(), max(1, v.winfo_height() + extra - antes)
+        x, y = v.winfo_x(), v.winfo_y()
+        if extra:
+            area = area_de_trabajo(x + ancho // 2, y + v.winfo_height() // 2) or (
+                0, 0, self.app.root.winfo_screenwidth(), self.app.root.winfo_screenheight())
+            if y + alto > area[3]:  # no entra abajo: sube
+                if self.__dict__.get("_y_sin_panel") is None:
+                    self._y_sin_panel = y
+                y = max(area[1], area[3] - alto - MARGEN)
+        else:
+            if self.__dict__.get("_y_sin_panel") is not None:
+                y = self._y_sin_panel
+            self._y_sin_panel = None
+        v.geometry(f"{ancho}x{alto}+{x}+{y}")
 
     def _clic_derecho(self, portada: tk.Widget, juego) -> None:
         """Clic derecho en la portada (o en sus iniciales): el menú para cambiarla."""
@@ -1086,7 +1115,8 @@ class WidgetJuegos:
             return
         esquina = self._estirando[-1]
         self._estirando = None
-        self._guardar(PREF_TAMANO, f"{self.ventana.winfo_width()}x{self.ventana.winfo_height()}")
+        self._guardar(PREF_TAMANO, f"{self.ventana.winfo_width()}x"
+                                   f"{self.ventana.winfo_height() - self.__dict__.get('_extra_panel', 0)}")
         if esquina != "se":
             self._guardar(PREF_POSICION, f"{self.ventana.winfo_x()},{self.ventana.winfo_y()}")
         self.al_fondo()
@@ -1117,6 +1147,7 @@ class WidgetJuegos:
         area = area_de_trabajo(*centro) or (0, 0, self.app.root.winfo_screenwidth(),
                                              self.app.root.winfo_screenheight())
         x, y = posicion_para(donde, area, (ancho, alto))
+        self._y_sin_panel = None  # lo ubicó a mano: al cerrar el panel no vuelve a la altura de antes
         self.ventana.geometry(f"+{x}+{y}")
         self.ventana.update_idletasks()
         self._guardar(PREF_POSICION, f"{x},{y}")
@@ -1126,6 +1157,7 @@ class WidgetJuegos:
         if self._arrastre is None:
             return
         self._arrastre = None
+        self._y_sin_panel = None
         self._ajustar_escala()
         self._guardar(PREF_POSICION, f"{self.ventana.winfo_x()},{self.ventana.winfo_y()}")
         self.al_fondo()

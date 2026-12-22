@@ -1925,6 +1925,18 @@ _APLICA_UNDERVOLT = re.compile(
     rf"^(?:aplica|aplicar|aplicame|pon|poner|carga|cargar|activa|activar|reaplica|reaplicar|restaura|restaurar)\s+"
     rf"{_UNDERVOLT}(?:\s+(?:de|a|en)\s+la\s+(?:gpu|grafica|placa(?:\s+de\s+video)?))?$"
 )
+_PLACA = r"(?:la\s+|mi\s+)?(?:placa(?:\s+de\s+video)?|tarjeta(?:\s+(?:de\s+video|grafica))?|grafica|gpu)"
+_DE_FABRICA = r"(?:predeterminad[oa]s?|por\s+defecto|de\s+fabrica|originales?|normales?)"
+# «Colocá los valores predeterminados de la placa de video», «quitá el undervolt» (2026-12-22).
+_FABRICA_GPU = re.compile(
+    rf"^(?:pon|poner|coloca|colocar|deja|dejar|vuelve|volver|restablece|restablecer|restaura|restaurar|resetea|resetear|"
+    rf"carga|cargar|aplica|aplicar)\s+(?:a\s+)?(?:los\s+|la\s+|el\s+)?(?:valores|ajustes|configuracion|perfil)\s+{_DE_FABRICA}"
+    rf"\s+(?:de|a|en)\s+{_PLACA}$"
+    rf"|^(?:pon|poner|deja|dejar|vuelve|volver|resetea|resetear|restablece|restablecer|restaura|restaurar)\s+{_PLACA}"
+    rf"(?:\s+(?:a|en|con))?\s+(?:(?:los\s+)?(?:valores|ajustes|configuracion)\s+)?{_DE_FABRICA}$"
+    rf"|^(?:quita|quitar|saca|sacar|desactiva|desactivar|borra|borrar)\s+{_UNDERVOLT}"
+    rf"(?:\s+(?:de|a|en)\s+{_PLACA})?$"
+)
 _ESTADO_UNDERVOLT = re.compile(
     rf"^(?:(?:esta|sigue)\s+(?:aplicado|puesto|activo|cargado)\s+{_UNDERVOLT}"
     rf"|(?:como\s+esta|estado\s+de(?:l)?|revisa|revisar|comprueba|comprobar|verifica|verificar)\s+{_UNDERVOLT}"
@@ -1933,8 +1945,10 @@ _ESTADO_UNDERVOLT = re.compile(
 
 
 def detectar_comando_gpu(texto: str) -> tuple[str, dict[str, object]] | None:
-    """«aplica el undervolt» / «¿está aplicado el undervolt?»."""
+    """«aplica el undervolt» / «¿está aplicado el undervolt?» / «poné la placa de video de fábrica»."""
     consulta = _normalizar_consulta(texto)
+    if _FABRICA_GPU.fullmatch(consulta):
+        return "reset_gpu_defaults", {}
     if _APLICA_UNDERVOLT.fullmatch(consulta):
         return "apply_gpu_profile", {}
     if _ESTADO_UNDERVOLT.fullmatch(consulta):

@@ -133,6 +133,9 @@ class _TestHost:
     def _tool_gpu_profile_status(self) -> str:
         return "gpu status"
 
+    def _tool_reset_gpu_defaults(self) -> str:
+        return self._record(("gpu_fabrica",), "gpu de fabrica")
+
     def _tool_move_window(self, app: str, monitor: int | None = None, screen_name: str | None = None,
                           position: str | None = None) -> str:
         return self._record(("move", app, monitor, screen_name), "moved")
@@ -161,7 +164,7 @@ class ToolRegistryTests(unittest.TestCase):
 
     def test_registered_tools_export_ollama_schemas_without_handlers(self) -> None:
         tools = self.registry.ollama_tools()
-        self.assertEqual(len(tools), 123)
+        self.assertEqual(len(tools), 124)
         self.assertTrue(all(tool["type"] == "function" for tool in tools))
         self.assertEqual(
             {tool["function"]["name"] for tool in tools},
@@ -289,6 +292,7 @@ class ToolRegistryTests(unittest.TestCase):
                 "video_theater",
                 "apply_gpu_profile",
                 "get_gpu_profile_status",
+                "reset_gpu_defaults",
             },
         )
 

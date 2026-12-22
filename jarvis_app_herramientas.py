@@ -724,6 +724,18 @@ class HerramientasMixin:
             raise RuntimeError("El driver de AMD no aceptó todos los valores del perfil.")
         return f"Apliqué el undervolt a la GPU: {jarvis_gpu_tuning.describir(perfil)}."
 
+    def _tool_reset_gpu_defaults(self) -> str:
+        # Primero el vigilante: si no, en dos minutos vuelve a poner el undervolt.
+        self._gpu_profile_enabled = False
+        core.guardar_preferencia(jarvis_gpu_tuning.PREFERENCIA_ACTIVO, "0")
+        self.events.put(("gpu_profile_button",))
+        nombre, pendientes = jarvis_gpu_tuning.restablecer()
+        if pendientes:
+            raise RuntimeError(f"El driver de AMD no aceptó {len(pendientes)} de los valores de fábrica.")
+        logging.info("GPU en valores de fábrica; el undervolt automático quedó apagado.")
+        return (f"Puse la {nombre} en sus valores de fábrica (voltaje, VRAM, límite de energía y ventiladores) y apagué "
+                "el undervolt automático de Jarvis. Para volver a usarlo, activalo en Ajustes o decí «aplica el undervolt».")
+
     def _tool_gpu_profile_status(self) -> str:
         perfil, _dev = self.gpu_watcher.perfil()
         estado, _dev_gpu, nombre = jarvis_gpu_tuning.leer_estado()

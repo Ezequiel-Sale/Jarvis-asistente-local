@@ -14,6 +14,9 @@ import threading
 import time
 from jarvis_theme import CYAN, MUTED
 
+# Si el lanzador de Jarvis ya hizo las acciones del juego, el vigilante (que lo ve unos 10 s después) no las repite.
+ESPERA_ACCIONES_REPETIDAS = 300.0
+
 
 class JuegoMixin:
     # Entre dos precargas pedidas (al decir «Hey Jarvis», pulsar el micrófono o escribir).
@@ -71,6 +74,7 @@ class JuegoMixin:
 
     def _on_game_started(self, juego: str) -> None:
         """Hilo de Tk. Libera la GPU, silencia a Jarvis y cierra los programas elegidos."""
+        self._game_actions_if_missing(juego)
         self._free_gpu_for_game()
         self._pause_gestures_for_game(True)  # la cámara se cierra mientras jugás
         self._frigate_por_juego(True)  # Frigate se congela: el procesador queda para el juego
@@ -139,6 +143,7 @@ class JuegoMixin:
         pasos = self._game_actions(juego)
         if not pasos:
             return 0
+        self.__dict__.setdefault("_game_actions_done", {})[" ".join(juego.casefold().split())] = time.monotonic()
 
         def nombre_de(herramienta: str) -> str:
             try:
@@ -162,6 +167,14 @@ class JuegoMixin:
 
         threading.Thread(target=hacer, name="JarvisAccionesJuego", daemon=True).start()
         return len(pasos)
+
+    def _game_actions_if_missing(self, juego: str) -> None:
+        """Al detectar el juego abierto (desde Steam, su acceso directo…): sus acciones, si no las hizo ya el lanzador de
+        Jarvis (2026-12-22: solo corrían al abrirlo desde Jarvis; «placa de video de fábrica» al abrir Phantom Blade)."""
+        hecho = self.__dict__.get("_game_actions_done", {}).get(" ".join(juego.casefold().split()))
+        if hecho is not None and time.monotonic() - hecho < ESPERA_ACCIONES_REPETIDAS:
+            return
+        self._run_game_actions(juego)
 
     def _edit_game_actions(self, juego: str, padre=None) -> None:
         """Editor de acciones (el de las rutinas, sin nombre ni disparador) para ``juego``.

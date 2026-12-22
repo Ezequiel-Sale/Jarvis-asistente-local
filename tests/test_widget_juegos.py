@@ -146,6 +146,28 @@ class WidgetTests(unittest.TestCase):
                 return widget
         raise AssertionError(f"No hay botón «{texto}»")
 
+    def test_el_panel_de_acciones_no_tapa_los_juegos_y_el_widget_sube(self):
+        """2026-12-22: el panel achicaba la caja de los juegos (se veía encima de la segunda fila)."""
+        juegos = [_juego(f"Juego {i}") for i in range(6)]
+        self.prefs[w.PREF_POSICION], self.prefs[w.PREF_TAMANO] = "-4000,-3700", "900x330"
+        area = (-5000, -4500, -3000, -3380)  # abajo de todo: con el panel no entra
+        with patch.object(w, "area_de_trabajo", return_value=area):
+            widget = w.WidgetJuegos(_App(self.root, juegos, {}))
+            widget.mostrar()
+            self.root.update()
+            v = widget.ventana
+            lienzo, alto, y = widget.lienzo.winfo_height(), v.winfo_height(), v.winfo_y()
+            widget._alternar("Juego 4")
+            self.root.update()
+            self.assertEqual(widget.lienzo.winfo_height(), lienzo)  # los juegos se ven igual que antes
+            self.assertGreater(v.winfo_height(), alto)
+            self.assertLessEqual(v.winfo_y() + v.winfo_height(), area[3])  # subió para que entre
+            self.assertLess(v.winfo_y(), y)
+            widget._alternar("Juego 4")
+            self.root.update()
+            self.assertEqual((v.winfo_height(), v.winfo_y()), (alto, y))  # vuelve a como estaba
+            self.assertLessEqual(int(self.prefs[w.PREF_TAMANO].split("x")[1]), alto)  # el panel no queda en el tamaño
+
     def test_cards_list_actions_and_preferences(self):
         app = _App(self.root, [_juego("Elden Ring"), _juego("Clone Hero"), _juego("7dsgb")], self.acciones)
         jarvis_portadas._anotar("7dsgb", "sin_resultado")

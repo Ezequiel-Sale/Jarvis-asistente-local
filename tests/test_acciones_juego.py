@@ -64,6 +64,44 @@ class LaunchTests(unittest.TestCase):
         host._run_game_actions.assert_called_once_with("7dsgb")
         self.assertEqual(texto, "Inicié 7dsgb con 7dsgc.exe. Después hago sus 2 acciones.")
 
+    def test_abierto_desde_steam_tambien_hace_sus_acciones(self) -> None:
+        """2026-12-22: solo corrían al abrirlo desde Jarvis; abierto desde Steam no se hacían."""
+        import jarvis_app_juego as juego_mod
+        from jarvis_app_juego import JuegoMixin
+
+        corridas = []
+
+        class Host:
+            def _game_actions(self, juego):
+                return [{"tool": "reset_gpu_defaults", "arguments": {}}] if juego == "Phantom Blade Zero" else []
+
+            _game_actions_if_missing = JuegoMixin._game_actions_if_missing
+
+            def _run_game_actions(self, juego):
+                corridas.append(juego)
+                return JuegoMixin._run_game_actions(self, juego)
+
+        host = Host()
+        host.tool_registry, host.events = Mock(), Mock()
+        reloj = [1000.0]
+        with patch.object(juego_mod.time, "monotonic", lambda: reloj[0]), patch.object(juego_mod.threading, "Thread"):
+            host._game_actions_if_missing("Phantom Blade Zero")  # abierto desde Steam: las hace
+            self.assertEqual(corridas, ["Phantom Blade Zero"])
+            corridas.clear()
+            JuegoMixin._run_game_actions(host, "Phantom Blade Zero")  # el lanzador de Jarvis…
+            reloj[0] += 10
+            host._game_actions_if_missing("Phantom Blade Zero")  # …y el vigilante 10 s después: no las repite
+            self.assertEqual(corridas, [])
+            reloj[0] += juego_mod.ESPERA_ACCIONES_REPETIDAS
+            host._game_actions_if_missing("Phantom Blade Zero")  # otra partida, más tarde
+            self.assertEqual(corridas, ["Phantom Blade Zero"])
+
+    def test_la_placa_de_fabrica_se_puede_usar(self) -> None:
+        registro = crear_registro_herramientas(Mock())
+        paso = {"tool": "reset_gpu_defaults", "arguments": {}}
+        self.assertEqual(aj.validar([paso], registro), [paso])
+        self.assertIn("reset_gpu_defaults", [f[3] for f in form.catalogo_acciones(registro)])
+
 
 class EditorTests(unittest.TestCase):
     def setUp(self) -> None:

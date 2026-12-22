@@ -199,6 +199,16 @@ def verificar_inicio(arguments: Mapping[str, object], _result: object, *, leer=N
     return Verificacion(False, "la marca de inicio de Windows no cambió.")
 
 
+def verificar_gpu_de_fabrica(_arguments: Mapping[str, object], _result: object, *, leer=None) -> Verificacion:
+    """La GPU, leída de nuevo, tiene los valores de fábrica en todo lo que toca el undervolt."""
+    import jarvis_gpu_tuning
+
+    estado, _dev, nombre = (leer or jarvis_gpu_tuning.leer_estado)()
+    if jarvis_gpu_tuning.en_fabrica(estado):
+        return Verificacion(True, f"La {nombre} informa los valores de fábrica.")
+    return Verificacion(False, "la GPU sigue informando valores distintos de los de fábrica.")
+
+
 def crear_verificadores(host: VerifierHost) -> dict[str, Verificador]:
     def verificar_audio_jarvis(arguments: Mapping[str, object], _result: object) -> Verificacion:
         esperado = bool(arguments["enabled"])
@@ -280,4 +290,5 @@ def crear_verificadores(host: VerifierHost) -> dict[str, Verificador]:
         "close_idm_buttons": verificar_botones_idm,
         "windows_setting": verificar_ajuste,
         "startup_apps": verificar_inicio,
+        "reset_gpu_defaults": verificar_gpu_de_fabrica,
     }

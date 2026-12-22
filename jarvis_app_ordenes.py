@@ -1171,6 +1171,7 @@ class OrdenesMixin:
         "set_voice": "CAMBIANDO LA VOZ…",
         "apply_gpu_profile": "APLICANDO EL UNDERVOLT…",
         "get_gpu_profile_status": "REVISANDO LA GPU…",
+        "reset_gpu_defaults": "PONIENDO LA GPU DE FÁBRICA…",
         "video_fullscreen": "CAMBIANDO LA PANTALLA COMPLETA…",
         "video_theater": "CAMBIANDO EL MODO TEATRO…",
         "clean_disk": "LIBERANDO ESPACIO…",

@@ -3,6 +3,7 @@
 import queue
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import jarvis_gpu_tuning as g
@@ -196,6 +197,76 @@ class PhraseTests(unittest.TestCase):
         self.assertEqual(detectar_comando_gpu("¿Está aplicado el undervolt?"), ("get_gpu_profile_status", {}))
         self.assertEqual(detectar_comando_gpu("revisa el undervolt"), ("get_gpu_profile_status", {}))
         self.assertIsNone(detectar_comando_gpu("aplica el tema rojo"))
+        for frase in ("Coloca los valores predeterminados de la placa de video.", "poné la placa de video de fábrica",
+                      "restablecé la configuración predeterminada de la gpu", "volvé la placa a los valores de fábrica",
+                      "quitá el undervolt", "pon la tarjeta gráfica en valores por defecto"):
+            with self.subTest(frase=frase):
+                self.assertEqual(detectar_comando_gpu(frase), ("reset_gpu_defaults", {}))
+        self.assertIsNone(detectar_comando_gpu("poné los valores predeterminados"))  # ¿de qué?
+
+
+class FabricaTests(unittest.TestCase):
+    """«Colocá los valores predeterminados de la placa de video» (2026-12-22), con un driver de mentira."""
+
+    def test_valores_de_fabrica_son_los_del_driver(self) -> None:
+        valores = g.valores_de_fabrica(_estado())
+        self.assertEqual(valores[g.OD8_OD_VOLTAGE], 0)
+        self.assertEqual(valores[g.OD8_UCLK_FMAX], 2518)
+        self.assertEqual(valores[g.OD8_POWER_PERCENTAGE], 0)
+        self.assertEqual(valores[g.OD8_FAN_ZERORPM], 1)
+        self.assertEqual(set(valores), set(g.TOCADOS_POR_EL_PERFIL))
+        self.assertFalse(g.en_fabrica(_estado()))
+        self.assertTrue(g.en_fabrica(_estado(voltaje=0, vram=2518, energia=0, curva=[50] * 10, cero_rpm=1)))
+
+    def test_restablecer_escribe_y_relee(self) -> None:
+        escrito = {}
+
+        class Sesion:
+            nombre = "RX de prueba"
+
+            def __init__(self):
+                self.estado = _estado()
+
+            def leer(self):
+                return self.estado
+
+            def escribir(self, valores):
+                escrito.update(valores)
+                self.estado = _estado(voltaje=0, vram=2518, energia=0, curva=[50] * 10, cero_rpm=1)
+
+            def cerrar(self):
+                pass
+
+        with unittest.mock.patch.object(g, "_Sesion", Sesion), unittest.mock.patch.object(g.time, "sleep"):
+            nombre, pendientes = g.restablecer()
+        self.assertEqual((nombre, pendientes), ("RX de prueba", {}))
+        self.assertEqual(escrito[g.OD8_OD_VOLTAGE], 0)
+        self.assertEqual(escrito[g.OD8_UCLK_FMAX], 2518)
+
+    def test_verificador(self) -> None:
+        from jarvis_verifiers import verificar_gpu_de_fabrica
+
+        fabrica = _estado(voltaje=0, vram=2518, energia=0, curva=[50] * 10, cero_rpm=1)
+        self.assertTrue(verificar_gpu_de_fabrica({}, "", leer=lambda: (fabrica, "7550", "RX")).ok)
+        self.assertFalse(verificar_gpu_de_fabrica({}, "", leer=lambda: (_estado(), "7550", "RX")).ok)
+
+    def test_la_herramienta_apaga_el_vigilante_y_pide_permiso(self) -> None:
+        from jarvis_app_herramientas import HerramientasMixin
+        from jarvis_tool_registry import ToolRisk
+
+        import jarvis_core as core
+
+        app = unittest.mock.Mock(_gpu_profile_enabled=True, events=queue.Queue())
+        with unittest.mock.patch.object(core, "guardar_preferencia") as guardar, \
+                unittest.mock.patch.object(g, "restablecer", return_value=("RX", {})):
+            texto = HerramientasMixin._tool_reset_gpu_defaults(app)
+        self.assertFalse(app._gpu_profile_enabled)
+        guardar.assert_called_once_with(g.PREFERENCIA_ACTIVO, "0")
+        self.assertEqual(app.events.get_nowait(), ("gpu_profile_button",))
+        self.assertIn("valores de fábrica", texto)
+        from jarvis_tools import crear_registro_herramientas
+
+        self.assertEqual(crear_registro_herramientas(unittest.mock.Mock()).get("reset_gpu_defaults").risk, ToolRisk.HIGH)
 
 
 if __name__ == "__main__":

@@ -994,6 +994,8 @@ class JarvisApp(
                         self._refresh_mobile_settings()
                     elif event[0] == "gpu_profile_applied":
                         self._add_message("assistant", "🛠 " + event[1])
+                    elif event[0] == "gpu_profile_button":
+                        self._refresh_gpu_profile_button()
                     elif event[0] == "gpu_profile_warning":
                         self._announce(event[1], alarm=True)
                     elif event[0] == "health_alert":

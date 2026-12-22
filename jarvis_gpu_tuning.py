@@ -287,6 +287,42 @@ def aplicar(perfil: dict[int, int], dev_id_perfil: str = "") -> dict[int, tuple[
             sesion.cerrar()
 
 
+# --- Valores de fábrica (2026-12-22) -----------------------------------------------------
+# «Colocá los valores predeterminados de la placa de video»: con Phantom Blade la placa se colgaba con el undervolt
+# y volvió a andar bien con los valores de fábrica. Se vuelve a fábrica justo lo que toca el perfil.
+TOCADOS_POR_EL_PERFIL = (OD8_OD_VOLTAGE, OD8_UCLK_FMAX, OD8_POWER_PERCENTAGE, OD8_FAN_ZERORPM,
+                         *range(OD8_FAN_CURVE_INICIO, OD8_FAN_CURVE_FIN + 1))
+
+
+def valores_de_fabrica(estado: dict[int, Ajuste]) -> dict[int, int]:
+    """Lo que toca el perfil, con el valor de fábrica que informa el driver (solo lo que la GPU deja ajustar)."""
+    return {i: estado[i].defecto for i in TOCADOS_POR_EL_PERFIL
+            if i in estado and estado[i].minimo < estado[i].maximo and estado[i].minimo <= estado[i].defecto <= estado[i].maximo}
+
+
+def en_fabrica(estado: dict[int, Ajuste]) -> bool:
+    valores = valores_de_fabrica(estado)
+    return bool(valores) and not diferencias(valores, estado)
+
+
+def restablecer() -> tuple[str, dict[int, tuple[int, int]]]:
+    """Pone en la GPU los valores de fábrica. (nombre de la GPU, lo que siga sin coincidir; vacío = hecho)."""
+    with _lock:
+        sesion = _Sesion()
+        try:
+            estado = sesion.leer()
+            valores = valores_de_fabrica(estado)
+            if not valores:
+                raise ErrorGPU("La GPU no informa valores de fábrica que se puedan ajustar.")
+            if diferencias(valores, estado):
+                sesion.escribir(pedido_completo(valores, estado))
+                time.sleep(0.5)
+                estado = sesion.leer()
+            return sesion.nombre, diferencias(valores, estado)
+        finally:
+            sesion.cerrar()
+
+
 # --- Vigilante ---------------------------------------------------------------------------
 
 class VigilanteGPU:
