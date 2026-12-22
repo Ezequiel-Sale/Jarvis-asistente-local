@@ -47,7 +47,17 @@ class EnergiaMixin:
             logging.exception("No se pudo arrancar el registro de la energía.")
             self.energia_registrador = None
 
+    @staticmethod
+    def _enchufe_de_la_tele():
+        """El enchufe que mide la tele, si hay: entonces la tele no se estima."""
+        try:
+            return next((e for e in jarvis_enchufes.cargar() if e.aparato == "tele"), None)
+        except Exception:
+            return None
+
     def _energia_tele(self) -> bool | None:
+        if self._enchufe_de_la_tele() is not None:
+            return None  # la mide su enchufe
         tv = self.__dict__.get("tv")
         if tv is None or not tv.estado.configurada:
             return None
@@ -67,7 +77,10 @@ class EnergiaMixin:
                      "tipo": registrador.tipo_pc if registrador is not None else jarvis_energia.ESTIMADO},
                     {"id": jarvis_energia.APARATO_MONITORES, "nombre": "Monitores", "tipo": jarvis_energia.ESTIMADO}]
         tv = self.__dict__.get("tv")
-        if tv is not None and tv.estado.configurada:
+        medidor_tele = self._enchufe_de_la_tele()
+        if medidor_tele is not None:  # medida por su enchufe, en el lugar de la tele
+            aparatos.append({"id": medidor_tele.id, "nombre": "Tele", "tipo": jarvis_energia.MEDIDO})
+        elif tv is not None and tv.estado.configurada:
             aparatos.append({"id": jarvis_energia.APARATO_TELE, "nombre": "Tele", "tipo": jarvis_energia.ESTIMADO})
         try:
             aparatos += [{"id": jarvis_energia.PREFIJO_FOCO + f.id, "nombre": nombre_de_luz(f.nombre), "tipo": jarvis_energia.ESTIMADO}
@@ -75,7 +88,8 @@ class EnergiaMixin:
         except Exception:
             logging.debug("Energía: no se pudo leer la lista de focos.", exc_info=True)
         try:
-            aparatos += [{"id": e.id, "nombre": e.nombre, "tipo": jarvis_energia.MEDIDO} for e in jarvis_enchufes.cargar()]
+            aparatos += [{"id": e.id, "nombre": e.nombre, "tipo": jarvis_energia.MEDIDO} for e in jarvis_enchufes.cargar()
+                         if e.aparato != "tele"]
         except Exception:
             logging.debug("Energía: no se pudo leer la lista de enchufes.", exc_info=True)
         return aparatos

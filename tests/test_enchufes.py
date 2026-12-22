@@ -96,11 +96,64 @@ class ArchivoTests(Base):
             enchufes.quitar("p1")
 
 
+class SoloMedirTests(Base):
+    """2026-12-22: el enchufe de la tele es solo para medir; cortarle la corriente la deja sin prenderse por la red."""
+
+    def setUp(self):
+        super().setUp()
+        datos = json.loads(self.archivo.read_text(encoding="utf-8"))
+        datos["enchufes"].append({"nombre": "Tele", "lugar": "", "id": "p2", "ip": "10.0.0.9", "clave": "k", "version": 3.5})
+        self.archivo.write_text(json.dumps(datos), encoding="utf-8")
+        enchufes.editar("p2", aparato="tele")  # el de la tele siempre es solo para medir
+
+    def test_se_guarda(self):
+        tele = enchufes.cargar()[1]
+        self.assertEqual((tele.solo_medir, tele.aparato), (True, "tele"))
+        with self.assertRaises(ValueError):
+            enchufes.editar("p2", aparato="heladera")
+
+    def test_nunca_se_apaga(self):
+        for accion, minutos in (("off", None), ("toggle", None), ("timer", 30)):
+            with self.assertRaises(RuntimeError) as error:
+                enchufes.controlar(accion, "tele", minutos=minutos)
+            self.assertIn("solo para medir", str(error.exception))
+        self.assertEqual(self.falso.ordenes, [])  # no se le mandó nada
+        self.assertEqual(enchufes.controlar("on", "tele"), "Prendí el enchufe «Tele».")
+        self.assertIn("Cancelé", enchufes.controlar("timer", "tele", minutos=0))
+
+    def test_todos_lo_saltea(self):
+        texto = enchufes.controlar("off", "todos")
+        self.assertEqual(texto, "Apagué el enchufe «Ventilador» («Tele» no: es solo para medir).")
+        self.assertEqual(enchufes.comprobar({"action": "off", "plug": "todos"})[0], True)
+
+    def test_estado_al_volver_la_luz(self):
+        self.falso.dps["38"] = "off"
+        self.assertEqual(enchufes.estado(enchufes.cargar()[1])["al_volver_la_luz"], "off")
+        self.assertIn("prendido al volver la luz", enchufes.al_volver_la_luz("p2", "on"))
+        self.assertEqual(self.falso.dps["38"], "on")
+        with self.assertRaises(ValueError):
+            enchufes.al_volver_la_luz("p2", "cualquiera")
+
+    def test_energia_usa_el_enchufe_para_la_tele(self):
+        from types import SimpleNamespace
+
+        import jarvis_app_energia as modulo
+
+        app = modulo.EnergiaMixin()
+        app.tv = SimpleNamespace(estado=SimpleNamespace(configurada=True, encendida=True))
+        with patch.object(modulo.jarvis_focos, "cargar", return_value=[]):
+            filas = [(a["id"], a["nombre"], a["tipo"]) for a in app._energia_aparatos()]
+        self.assertIn(("p2", "Tele", "medido"), filas)
+        self.assertNotIn("tele", [f[0] for f in filas])  # sin la estimación
+        self.assertEqual([f[0] for f in filas].count("p2"), 1)
+        self.assertIsNone(app._energia_tele())  # ya no se anota la estimada
+
+
 class ControlTests(Base):
     def test_estado_con_consumo(self):
         datos = enchufes.estado(enchufes.cargar()[0])
         self.assertEqual(datos, {"encendido": True, "potencia": 45.2, "tension": 221.3, "corriente": 0.21,
-                                 "minutos_restantes": 0})
+                                 "minutos_restantes": 0, "al_volver_la_luz": None})
         self.assertIn(("refrescar", (18, 19, 20), True), self.falso.ordenes)  # sin esperar respuesta
         self.assertEqual(enchufes.texto_consumo(datos), "45,2 W · 221 V · 0,21 A")
         self.assertEqual(enchufes.describir_estado(), "«Ventilador» está prendido, consumiendo 45,2 W · 221 V · 0,21 A.")

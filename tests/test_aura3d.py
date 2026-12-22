@@ -2,6 +2,7 @@
 escena estén de acuerdo y que three.js esté guardado dentro de Jarvis (sin internet)."""
 
 import json
+import math
 import re
 import unittest
 from pathlib import Path
@@ -251,6 +252,21 @@ class UbicacionesTests(unittest.TestCase):
         otra_vez, cambio = self.aura.plan_de_aparatos(self.config, luces, enchufes, ubicaciones)
         self.assertFalse(cambio)
         self.assertEqual(otra_vez, aparatos)
+
+    def test_un_provisorio_tapado_por_otro_se_vuelve_a_ubicar(self):
+        """2026-12-22 (lo notó el usuario): movieron la torre de la PC encima del enchufe del ventilador y no se veía."""
+        ubicaciones = {"torre": {"plantilla": "torre-pc", "x": 3.77, "y": 0.0, "z": 2.735, "pared": ""},
+                       "e2": {"x": 3.85, "y": 0.0, "z": 2.85, "provisorio": True},
+                       "e3": {"x": 3.8, "y": 0.0, "z": 2.8, "pared": ""}}  # este lo puso el usuario ahí: no se mueve
+        enchufes = [{"id": "e1", "nombre": "Cargador", "lugar": ""}, {"id": "e2", "nombre": "Ventilador", "lugar": ""},
+                    {"id": "e3", "nombre": "Otro", "lugar": ""}]
+        aparatos, cambio = self.aura.plan_de_aparatos(self.config, [], enchufes, ubicaciones)
+        por_id = {a["id"]: a for a in aparatos}
+        self.assertTrue(cambio)
+        self.assertTrue(por_id["e2"]["provisorio"])
+        self.assertGreaterEqual(math.dist((por_id["e2"]["x"], por_id["e2"]["z"]), (3.77, 2.735)), self.aura.SEPARACION_MINIMA)
+        self.assertEqual((por_id["e3"]["x"], por_id["e3"]["z"]), (3.8, 2.8))
+        self.assertFalse(self.aura.plan_de_aparatos(self.config, [], enchufes, ubicaciones)[1])  # ya quedó
 
     def test_el_nombre_y_el_lugar_son_los_de_la_vista_de_luces(self):
         """2026-12-18 (lo notó el usuario): la tarjeta de la habitación decía «Foco del techo» y en Luces, «Cuarto»."""

@@ -242,7 +242,9 @@ class VistaEnchufes(consola.Consola):
         self._rehacer_filas([item["id"] for item in lista], FilaEnchufe)
         for item in lista:
             fila = self.filas[item["id"]]
-            fila.poner(item["nombre"], textos(item)[0], prendido(item), item["id"] == self.seleccion)
+            medir = bool(item.get("solo_medir"))  # sin interruptor: Jarvis no lo apaga
+            fila.poner(item["nombre"], ("Solo medir · " if medir else "") + textos(item)[0], None if medir else prendido(item),
+                       item["id"] == self.seleccion)
             fila.aro.pintar((consumo(item) or 0) / tope_para(self._hora(item)), fila.fondo)
         prendidos = sum(bool(prendido(item)) for item in lista)
         total = sum(consumo(item) or 0 for item in lista)
@@ -296,7 +298,13 @@ class VistaEnchufes(consola.Consola):
         self.ajustes.configure(text="⚙" if item else "")
         self.lugar.configure(text=(item.get("lugar") or "Sin lugar").upper() if item else "")
         self.nombre.configure(text=item["nombre"] if item else "Sin enchufes todavía")
-        self.detalle.configure(text=textos(item)[1] if item else "Sumá uno en la app Smart Life y tocá «Buscar aparatos nuevos».")
+        medir = bool(item and item.get("solo_medir"))
+        detalle = textos(item)[1] if item else "Sumá uno en la app Smart Life y tocá «Buscar aparatos nuevos»."
+        if medir:
+            detalle = "Solo para medir: Jarvis no lo apaga."
+            if estado.get("al_volver_la_luz") == "off":
+                detalle += " ⚠ Si se corta la luz, queda apagado: cambialo en ⚙."
+        self.detalle.configure(text=detalle)
         valor, hora = (consumo(item), self._hora(item)) if item else (None, [])
         tope = tope_para(hora)
         self.medidor.pintar((valor or 0) / tope)
@@ -305,14 +313,15 @@ class VistaEnchufes(consola.Consola):
         lienzo.itemconfigure(self.unidad, text="vatios" if valor is not None else "", fill=t.MUTED)
         lienzo.tag_raise(self.numero)
         lienzo.tag_raise(self.unidad)
-        self.boton.configure(text="Apagar" if si else "Prender", state="disabled" if si is None else "normal",
+        self.boton.configure(text=("Solo para medir" if medir else "Apagar") if si else "Prender",
+                             state="disabled" if si is None or (medir and si) else "normal",
                              bg=t.PANEL_LIGHT if si or si is None else t.CYAN, fg=t.TEXT if si else t.BG, disabledforeground=t.MUTED)
         for clave, texto in (("tension", "{:.0f} V"), ("corriente", "{:.2f} A")):
             medida = estado.get(clave) if si is not None else None
             self.medidas[clave].configure(text="—" if medida is None else texto.format(medida).replace(".", ","))
         self._pintar_minutos(estado.get("minutos_restantes") or 0 if si else 0)
         for minutos, chip in self.chips_minutos.items():  # apagado no hay qué programar: el temporizador lo prendería
-            sirve = si if minutos else si is not None and bool(estado.get("minutos_restantes"))
+            sirve = (si and not medir) if minutos else si is not None and bool(estado.get("minutos_restantes"))
             chip.configure(state="normal" if sirve else "disabled", disabledforeground=t.BORDER_STRONG)
         con_dato = sum(v is not None for v in hora)
         self.escala.configure(text=f"hasta {tope} W" if con_dato > 1 else "")
@@ -389,6 +398,8 @@ class DialogoEnchufe:
         v.transient(padre.winfo_toplevel())
         v.resizable(False, False)
         self.campos = {}
+        self.solo_medir = tk.BooleanVar(value=bool(item.get("solo_medir")))
+        self.es_tele = tk.BooleanVar(value=item.get("aparato") == "tele")
         for clave, texto, valor in (("nombre", "NOMBRE (LO QUE TIENE CONECTADO)", item["nombre"]),
                                     ("lugar", "LUGAR (PARA LA VOZ)", item.get("lugar") or "")):
             tk.Label(v, text=texto, bg=t.PANEL, fg=t.MUTED, font=("Consolas", 9, "bold"), anchor="w").pack(fill="x")
@@ -399,6 +410,12 @@ class DialogoEnchufe:
             self.campos[clave] = campo
         kit.nota(v, "Con el nombre «ventilador», «apagá el ventilador» y «¿cuánto consume el ventilador?» van a "
                  "este enchufe.").pack(fill="x")
+        for variable, texto in ((self.solo_medir, "Solo para medir: Jarvis nunca lo apaga y, al marcarlo, lo deja prendido "
+                                                  "para cuando vuelva la luz después de un corte"),
+                                (self.es_tele, "Es el enchufe de la tele: en AURA → Energía su consumo reemplaza la estimación")):
+            tk.Checkbutton(v, text=texto, variable=variable, bg=t.PANEL, fg=t.TEXT, selectcolor=t.PANEL_LIGHT,
+                           activebackground=t.PANEL, activeforeground=t.TEXT, anchor="w", justify="left", wraplength=420,
+                           font=("Segoe UI", 9)).pack(fill="x", pady=(8, 0))
         botones = tk.Frame(v, bg=t.PANEL)
         botones.pack(fill="x", pady=(16, 0))
         kit.boton(botones, "GUARDAR", self._guardar, primario=True).pack(side="right")
@@ -406,7 +423,9 @@ class DialogoEnchufe:
         kit.boton(botones, "QUITAR DE JARVIS", self._quitar, fg="ERROR").pack(side="left")
 
     def _guardar(self) -> None:
-        self.vista.app._enchufes_editar(self.item["id"], self.campos["nombre"].get(), self.campos["lugar"].get())
+        es_tele = self.es_tele.get()
+        self.vista.app._enchufes_editar(self.item["id"], self.campos["nombre"].get(), self.campos["lugar"].get(),
+                                        solo_medir=self.solo_medir.get() or es_tele, aparato="tele" if es_tele else "")
         self.ventana.destroy()
 
     def _quitar(self) -> None:

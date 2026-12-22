@@ -38,7 +38,9 @@ MAX_MINUTOS = 24 * 60
 CATEGORIAS_ENCHUFE = frozenset({"cz", "pc"})  # tomacorriente y zapatilla
 
 # Código del DP (como lo nombra Tuya) → número de DP y escala por defecto (valor real = crudo / 10**escala).
-DPS_ESTANDAR = {"switch_1": 1, "countdown_1": 9, "cur_current": 18, "cur_power": 19, "cur_voltage": 20}
+DPS_ESTANDAR = {"switch_1": 1, "countdown_1": 9, "cur_current": 18, "cur_power": 19, "cur_voltage": 20,
+                "relay_status": 38}  # 38: cómo queda al volver la luz («off», «on» o «memory»)
+AL_VOLVER_LA_LUZ = ("on", "off", "memory")
 ESCALAS_ESTANDAR = {"cur_current": 0, "cur_power": 1, "cur_voltage": 1}
 _SINONIMOS_CODIGO = {"switch": "switch_1", "countdown": "countdown_1"}
 
@@ -64,6 +66,10 @@ class Enchufe:
     lugar: str = ""
     dps: dict[str, int] = field(default_factory=lambda: dict(DPS_ESTANDAR))
     escalas: dict[str, int] = field(default_factory=lambda: dict(ESCALAS_ESTANDAR))
+    # Solo para medir (2026-12-22, el de la tele): Jarvis nunca lo apaga, ni por voz, ni con «todos», ni en una
+    # rutina; cortarle la corriente a la tele la deja sin poder prenderse por la red.
+    solo_medir: bool = False
+    aparato: str = ""  # «tele»: su consumo reemplaza la estimación de la tele en AURA → Energía
 
     def dp(self, codigo: str) -> str:
         return str(self.dps.get(codigo) or DPS_ESTANDAR[codigo])
@@ -104,7 +110,8 @@ def cargar(archivo: Path | None = None) -> list[Enchufe]:
             escalas = {str(k): int(v) for k, v in (item.get("escalas") or {}).items()} or dict(ESCALAS_ESTANDAR)
             enchufes.append(Enchufe(str(item["nombre"]), str(item["id"]), str(item.get("ip") or ""),
                                     str(item["clave"]), float(item.get("version") or 3.5),
-                                    str(item.get("lugar") or ""), dps, escalas))
+                                    str(item.get("lugar") or ""), dps, escalas, bool(item.get("solo_medir")),
+                                    str(item.get("aparato") or "")))
         except (KeyError, TypeError, ValueError, AttributeError):
             logging.warning("Un enchufe de %s está incompleto: se ignora.", archivo.name)
     return enchufes
@@ -113,7 +120,8 @@ def cargar(archivo: Path | None = None) -> list[Enchufe]:
 def guardar(enchufes: list[Enchufe], archivo: Path | None = None) -> None:
     archivo = archivo or ruta()
     datos = {"enchufes": [{"nombre": e.nombre, "lugar": e.lugar, "id": e.id, "ip": e.ip, "clave": e.clave,
-                           "version": e.version, "dps": e.dps, "escalas": e.escalas} for e in enchufes]}
+                           "version": e.version, "dps": e.dps, "escalas": e.escalas, "solo_medir": e.solo_medir,
+                           "aparato": e.aparato} for e in enchufes]}
     with _lock:
         temporal = archivo.with_suffix(".tmp")
         temporal.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -179,8 +187,8 @@ def combinar(encontrados: list[dict], archivo: Path | None = None) -> tuple[list
     return nuevos, actualizados
 
 
-def editar(enchufe_id: str, *, nombre: str | None = None, lugar: str | None = None,
-           archivo: Path | None = None) -> Enchufe:
+def editar(enchufe_id: str, *, nombre: str | None = None, lugar: str | None = None, solo_medir: bool | None = None,
+           aparato: str | None = None, archivo: Path | None = None) -> Enchufe:
     enchufes = cargar(archivo)
     for enchufe in enchufes:
         if enchufe.id == enchufe_id:
@@ -190,6 +198,14 @@ def editar(enchufe_id: str, *, nombre: str | None = None, lugar: str | None = No
                 enchufe.nombre = nombre.strip()[:40]
             if lugar is not None:
                 enchufe.lugar = lugar.strip()[:40]
+            if solo_medir is not None:
+                enchufe.solo_medir = bool(solo_medir)
+            if aparato is not None:
+                if aparato not in ("", "tele"):
+                    raise ValueError("Ese aparato no se puede medir con un enchufe.")
+                enchufe.aparato = aparato
+                if aparato:  # el enchufe de la tele siempre es solo para medir
+                    enchufe.solo_medir = True
             guardar(enchufes, archivo)
             return enchufe
     raise EnchufeNoEncontrado("Ese enchufe ya no está en Jarvis.")
@@ -338,6 +354,7 @@ def _estado_crudo(enchufe: Enchufe):
             "corriente": None if corriente is None else round(corriente / 1000, 3),  # mA → A
             "minutos_restantes": (int(temporizador) + 59) // 60
             if isinstance(temporizador, int) and not isinstance(temporizador, bool) and temporizador > 0 else 0,
+            "al_volver_la_luz": dps.get(enchufe.dp("relay_status")) if dps.get(enchufe.dp("relay_status")) in AL_VOLVER_LA_LUZ else None,
         }
 
     return leer
@@ -393,6 +410,13 @@ def controlar(accion: str, enchufe: str | None = None, *, minutos: int | None = 
         raise ValueError(f"Acción de enchufes desconocida: {accion}")
     enchufes = cargar(archivo)
     elegidos = elegir(enchufe, enchufes)
+    protegidos = [item for item in elegidos if item.solo_medir] if corta(accion, minutos) else []
+    if protegidos and len(protegidos) == len(elegidos):
+        raise RuntimeError(f"{_cuales(protegidos)[0].upper()}{_cuales(protegidos)[1:]} "
+                           + ("es solo para medir" if len(protegidos) == 1 else "son solo para medir")
+                           + ": Jarvis no lo apaga, porque le cortaría la corriente a lo que tiene conectado. "
+                           "Si de verdad hace falta, sacale «Solo para medir» en ⚙ de AURA → Enchufes.")
+    elegidos = [item for item in elegidos if item not in protegidos]
     if accion == "timer" and minutos:
         prendidos = [item for item in elegidos if estado(item, enchufes=enchufes, archivo=archivo)["encendido"]]
         if not prendidos:
@@ -402,15 +426,33 @@ def controlar(accion: str, enchufe: str | None = None, *, minutos: int | None = 
     for item in elegidos:
         _con_reintento(item, _aplicar(item, accion, minutos), enchufes=enchufes, archivo=archivo)
     cuales = _cuales(elegidos)
+    salvo = (" (" + ", ".join(f"«{e.nombre}»" for e in protegidos) + " no: es solo para medir)") if protegidos else ""
     if accion == "on":
         return f"Prendí {cuales}."
     if accion == "off":
-        return f"Apagué {cuales}."
+        return f"Apagué {cuales}{salvo}."
     if accion == "toggle":
-        return f"Cambié {cuales}."
+        return f"Cambié {cuales}{salvo}."
     if not minutos:
         return "Cancelé el apagado programado " + ("del" + cuales[2:] if cuales.startswith("el ") else "de " + cuales) + "."
-    return f"{cuales[0].upper()}{cuales[1:]} se va a apagar en {minutos} minutos."
+    return f"{cuales[0].upper()}{cuales[1:]} se va a apagar en {minutos} minutos{salvo}."
+
+
+def corta(accion: str, minutos: int | None = None) -> bool:
+    """¿Esta orden puede dejarlo apagado? (Prender o cancelar el apagado, no.)"""
+    return accion in ("off", "toggle") or (accion == "timer" and bool(minutos))
+
+
+def al_volver_la_luz(enchufe_id: str, modo: str = "on", *, archivo: Path | None = None) -> str:
+    """Cómo queda el enchufe cuando vuelve la luz después de un corte («on»: prendido)."""
+    if modo not in AL_VOLVER_LA_LUZ:
+        raise ValueError("Modo no válido.")
+    enchufes = cargar(archivo)
+    enchufe = next((e for e in enchufes if e.id == enchufe_id), None)
+    if enchufe is None:
+        raise EnchufeNoEncontrado("Ese enchufe ya no está en Jarvis.")
+    _con_reintento(enchufe, lambda d: d.set_value(int(enchufe.dp("relay_status")), modo), enchufes=enchufes, archivo=archivo)
+    return f"«{enchufe.nombre}» va a quedar {'prendido' if modo == 'on' else 'apagado' if modo == 'off' else 'como estaba'} al volver la luz."
 
 
 def _cuales(enchufes: list[Enchufe]) -> str:
@@ -459,6 +501,8 @@ def comprobar(argumentos: dict, *, archivo: Path | None = None) -> tuple[bool, s
         return True, "No hay un estado fijo que comprobar."
     enchufes = cargar(archivo)
     for item in elegir(argumentos.get("plug"), enchufes):
+        if item.solo_medir and corta(accion, argumentos.get("minutes")):
+            continue  # no se tocó a propósito
         datos = estado(item, enchufes=enchufes, archivo=archivo)
         if accion == "timer":
             if argumentos.get("minutes", 0) > 1 and datos["encendido"] and not datos["minutos_restantes"]:

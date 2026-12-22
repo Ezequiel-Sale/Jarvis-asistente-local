@@ -205,7 +205,7 @@ class AparatosTests(unittest.TestCase):
         foco = SimpleNamespace(id="f1", nombre="Techo", es_placa=False)
         placa = SimpleNamespace(id=modulo.jarvis_ventiladores.ID, nombre="Ventiladores PC", es_placa=True)
         with patch.object(modulo.jarvis_focos, "cargar", return_value=[foco, placa]), \
-                patch.object(modulo.jarvis_enchufes, "cargar", return_value=[SimpleNamespace(id="e1", nombre="Cargador")]):
+                patch.object(modulo.jarvis_enchufes, "cargar", return_value=[SimpleNamespace(id="e1", nombre="Cargador", aparato="")]):
             ids = [(a["id"], a["tipo"]) for a in app._energia_aparatos()]
         self.assertEqual((modulo.nombre_de_luz("PC"), modulo.nombre_de_luz("Foco del techo")), ("Luz PC", "Foco del techo"))
         self.assertEqual(ids, [("pc", energia.MIXTO), ("monitores", "estimado"), ("tele", "estimado"),

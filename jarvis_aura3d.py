@@ -85,6 +85,19 @@ def plan_de_aparatos(config: dict, luces: list[dict], enchufes: list[dict], ubic
 
     tomadas = {u["plantilla"] for u in ubicaciones.values() if isinstance(u, dict) and u.get("plantilla")}
     cambio = False
+    # Un lugar provisorio que después quedó tapado (2026-12-22: movieron la torre de la PC encima del enchufe del
+    # ventilador y no se veía) se vuelve a elegir, lejos de todo lo demás. Lo que ubicó el usuario no se toca.
+    for aparato_id, u in list(ubicaciones.items()):
+        if not (isinstance(u, dict) and u.get("provisorio") and "x" in u and "z" in u):
+            continue
+        otros = [(p["x"], p["z"]) for p in plantillas.values() if "x" in p and "z" in p and p["id"] not in tomadas]
+        otros += [(o["x"], o["z"]) for clave, o in ubicaciones.items()
+                  if clave != aparato_id and isinstance(o, dict) and "x" in o and "z" in o]
+        otros += [(plantillas[o["plantilla"]]["x"], plantillas[o["plantilla"]]["z"]) for clave, o in ubicaciones.items()
+                  if clave != aparato_id and isinstance(o, dict) and "x" not in o and o.get("plantilla") in plantillas]
+        if any(math.dist((u["x"], u["z"]), otro) < SEPARACION_MINIMA for otro in otros):
+            del ubicaciones[aparato_id]
+            cambio = True
     aparatos: list[dict] = []
     for fuente, tipo, vista, reales in (("luz", "foco", "luces", luces), ("enchufe", "enchufe", "enchufes", enchufes)):
         ocupados = [(p["x"], p["z"]) for p in plantillas.values() if p["fuente"] == fuente]

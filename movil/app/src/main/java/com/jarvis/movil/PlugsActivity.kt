@@ -377,7 +377,9 @@ class PlugsActivity : JarvisActivity() {
                 w == null -> "Prendido"
                 else -> format(w)
             }
-            rows.addView(consolaRow(small, plug.optString("name"), detail, id == selected, SwitchView(this, plugOn) {
+            val measureOnly = plug.optBoolean("measureOnly")
+            rows.addView(consolaRow(small, plug.optString("name"), if (measureOnly) "Solo medir · $detail" else detail, id == selected,
+                SwitchView(this, if (measureOnly) null else plugOn) {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 showSwitch(id, plugOn != true)
                 send(JSONObject().put("action", if (plugOn == true) "off" else "on").put("plug", id))
@@ -405,8 +407,11 @@ class PlugsActivity : JarvisActivity() {
         place.text = plug?.optString("place")?.ifEmpty { "Sin lugar" }?.uppercase() ?: ""
         plugName.text = plug?.optString("name") ?: "Sin enchufes todavía"
         val minutes = state?.optInt("minutos_restantes") ?: 0
+        val measure = plug?.optBoolean("measureOnly") == true  // solo para medir (la tele): Jarvis no lo apaga
         plugDetail.text = when {
             plug == null -> "Sumá uno en Smart Life y tocá «Buscar aparatos nuevos» en la PC."
+            measure && error == null -> "Solo para medir: Jarvis no lo apaga." +
+                if (state?.optString("al_volver_la_luz") == "off") " ⚠ Si se corta la luz, queda apagado." else ""
             error != null -> error
             on == null -> "Leyendo el enchufe…"
             on && minutes > 0 -> "Se apaga en $minutes min"
@@ -414,10 +419,10 @@ class PlugsActivity : JarvisActivity() {
             minutes > 0 -> "Se prende en $minutes min"
             else -> "Apagado"
         }
-        power.text = if (on == true) "Apagar" else "Prender"
+        power.text = if (on == true) (if (measure) "Solo para medir" else "Apagar") else "Prender"
         power.neon(primary = on != true, color = R.color.cyan)
-        power.isEnabled = on != null
-        power.alpha = if (on != null) 1f else 0.5f
+        power.isEnabled = on != null && !(measure && on == true)
+        power.alpha = if (power.isEnabled) 1f else 0.5f
         val withData = values.count { it != null }
         scale.text = if (withData > 1) "hasta $top W" else ""
         chart.setData(if (withData > 1) values else emptyList(), top.toFloat())
@@ -434,7 +439,7 @@ class PlugsActivity : JarvisActivity() {
         val remaining = if (on == true) minutes else 0
         for ((m, chip) in timerChips) {
             // Apagado no hay qué programar: el temporizador lo prendería.
-            val usable = if (m == 0) on != null && minutes > 0 else on == true
+            val usable = if (m == 0) on != null && minutes > 0 else on == true && !measure
             val active = m > 0 && remaining > 0 && m == listOf(15, 30, 60, 120).firstOrNull { it >= remaining }
             chip.isEnabled = usable
             chip.alpha = if (usable) 1f else 0.35f

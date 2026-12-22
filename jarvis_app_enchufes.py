@@ -74,7 +74,8 @@ class EnchufesMixin:
         consumo = self.__dict__.get("consumo")
         resultado = []
         for enchufe in lista:
-            item = {"id": enchufe.id, "nombre": enchufe.nombre, "lugar": enchufe.lugar, "estado": None, "error": None, "hora": []}
+            item = {"id": enchufe.id, "nombre": enchufe.nombre, "lugar": enchufe.lugar, "estado": None, "error": None, "hora": [],
+                    "solo_medir": enchufe.solo_medir, "aparato": enchufe.aparato}
             try:
                 item["estado"] = jarvis_enchufes.estado(enchufe, enchufes=lista)
             except RuntimeError as error:
@@ -102,10 +103,19 @@ class EnchufesMixin:
 
         self._enchufes_en_hilo(buscar, "JarvisEnchufesBuscar")
 
-    def _enchufes_editar(self, enchufe_id: str, nombre: str, lugar: str) -> None:
+    def _enchufes_editar(self, enchufe_id: str, nombre: str, lugar: str, solo_medir: bool | None = None,
+                         aparato: str | None = None) -> None:
         def editar() -> str:
-            enchufe = jarvis_enchufes.editar(enchufe_id, nombre=nombre, lugar=lugar)
-            return f"Guardé «{enchufe.nombre}»" + (f" en {enchufe.lugar}." if enchufe.lugar else ".")
+            antes = next((e for e in jarvis_enchufes.cargar() if e.id == enchufe_id), None)
+            enchufe = jarvis_enchufes.editar(enchufe_id, nombre=nombre, lugar=lugar, solo_medir=solo_medir, aparato=aparato)
+            texto = f"Guardé «{enchufe.nombre}»" + (f" en {enchufe.lugar}." if enchufe.lugar else ".")
+            if enchufe.solo_medir and not (antes and antes.solo_medir):
+                # Al marcarlo «solo para medir» (lo pide el usuario en ⚙): que vuelva prendido después de un corte de luz.
+                try:
+                    texto += " " + jarvis_enchufes.al_volver_la_luz(enchufe.id, "on")
+                except Exception as error:
+                    texto += f" No pude dejarlo prendido para cuando vuelva la luz ({error}): cambialo en Smart Life."
+            return texto
 
         self._enchufes_en_hilo(editar)
 
@@ -157,7 +167,8 @@ class EnchufesMixin:
         """Lo que pinta la pestaña Enchufes del celular (corre en el hilo HTTP: bloquea mientras los lee)."""
         datos = self._enchufes_leer()
         return {"plugs": [{"id": e["id"], "name": e["nombre"], "place": e["lugar"], "state": e["estado"],
-                           "error": e["error"], "hour": e.get("hora") or []} for e in datos["enchufes"]],
+                           "error": e["error"], "hour": e.get("hora") or [], "measureOnly": bool(e.get("solo_medir")),
+                           "device": e.get("aparato") or ""} for e in datos["enchufes"]],
                 "cloud": datos["nube"]}
 
     def _plugs_action_from_mobile(self, argumentos: dict) -> str:
