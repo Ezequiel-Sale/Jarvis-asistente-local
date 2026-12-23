@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import jarvis_actions  # noqa: F401  (cargado antes: patch.dict de sys.modules lo olvidaría y sus métricas no se pueden registrar dos veces)
 import jarvis_cleanup as lim
 import jarvis_dashboard as panel
 import jarvis_hardware as hw

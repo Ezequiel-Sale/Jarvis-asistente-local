@@ -1059,6 +1059,9 @@ class DetectorGestos(threading.Thread):
     def _modelo(self):
         if self._crear_modelo is not None:
             return self._crear_modelo()
+        import jarvis_livianas
+
+        jarvis_livianas.preparar()  # sin matplotlib, que solo sirve para dibujar gráficos
         from mediapipe.tasks.python import BaseOptions, vision
 
         opciones = vision.HandLandmarkerOptions(
@@ -1078,7 +1081,9 @@ class DetectorGestos(threading.Thread):
 
     def _bucle(self) -> None:
         import jarvis_core
+        import jarvis_livianas
 
+        jarvis_livianas.preparar()
         with jarvis_core.CERROJO_CARGA_NATIVA:  # de a una con openwakeword y .NET (ver jarvis_core)
             import cv2
             import mediapipe as mp

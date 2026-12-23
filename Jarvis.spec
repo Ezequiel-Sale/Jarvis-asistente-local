@@ -1,8 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 from pathlib import Path
+import sys
 
 import webview  # pywebview: solo sus DLL de WebView2 (AURA 3D)
+
+sys.path.insert(0, SPECPATH)
+import jarvis_livianas  # lo que openwakeword y MediaPipe traen y Jarvis no usa
 
 _WEBVIEW = Path(webview.__file__).resolve().parent / 'lib'
 
@@ -53,10 +57,14 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=[*jarvis_livianas.VACIOS, *jarvis_livianas.SOBRAN],
     noarchive=False,
     optimize=0,
 )
+# De las ~600 APIs de Google que trae el paquete (100 MB), solo se usan estas dos (jarvis_correo).
+_GOOGLE = {'gmail.v1.json', 'calendar.v3.json'}
+a.datas = [d for d in a.datas if 'discovery_cache' not in Path(d[0]).parts or not d[0].endswith('.json')
+           or Path(d[0]).name in _GOOGLE]
 pyz = PYZ(a.pure)
 
 exe = EXE(

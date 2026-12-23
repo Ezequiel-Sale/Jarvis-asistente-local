@@ -62,12 +62,12 @@ def carpeta_instalada() -> Path | None:
 
 
 def _resumen_tests(salida: str) -> str:
-    """«1597 tests OK» o la línea del fallo (``FAILED (failures=2)``)."""
-    corridos = re.search(r"Ran (\d+) tests?", salida)
+    """«2251 tests OK» o en qué archivos falló, de la última línea de ``tests/correr_todo.py``."""
+    corridos = re.search(r"^(\d+) tests en \d+ s:", salida, re.M)
     total = corridos.group(1) if corridos else "?"
-    fallo = re.search(r"FAILED \(([^)]*)\)", salida)
+    fallo = re.search(r"FALLARON \d+ archivos: (.+)", salida)
     if fallo:
-        return f"{total} tests, con fallas ({fallo.group(1)})"
+        return f"{total} tests, con fallas en {fallo.group(1).strip()}"
     return f"{total} tests OK"
 
 
@@ -101,6 +101,11 @@ $copiado = $false
 for ($i = 0; $i -lt 10 -and -not $copiado; $i++) {
     try { Copy-Item "$Origen\*" $Destino -Recurse -Force -ErrorAction Stop; $copiado = $true }
     catch { L "Reintento la copia: $($_.Exception.Message)"; Start-Sleep -Seconds 1 }
+}
+if ($copiado) {  # lo que quedó en _internal de una compilación anterior y la nueva ya no trae
+    $nuevos = (Get-ChildItem "$Origen\_internal" -Force).Name
+    Get-ChildItem "$Destino\_internal" -Force | Where-Object { $nuevos -and $_.Name -notin $nuevos -and -not $_.LinkType } |
+        ForEach-Object { L "Saco un resto de la versión anterior: $($_.Name)"; Remove-Item $_.FullName -Recurse -Force }
 }
 $a = (Get-FileHash "$Origen\Jarvis.exe").Hash
 $b = (Get-FileHash "$Destino\Jarvis.exe").Hash
@@ -147,12 +152,12 @@ def actualizar(
         entorno.pop(variable, None)
 
     logging.info("Actualización: corro los tests en %s.", proyecto)
-    tests = correr([str(python), "tests/correr.py"], cwd=str(proyecto),  # ventanas en el monitor secundario
+    tests = correr([str(python), "tests/correr_todo.py"], cwd=str(proyecto),  # repartidos y sin ventanas a la vista
                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIEMPO_TESTS,
                    creationflags=SIN_VENTANA, env=entorno)
     resumen = _resumen_tests((tests.stderr or "") + (tests.stdout or ""))
     if tests.returncode != 0:
-        logging.warning("Actualización cancelada, fallan los tests:\n%s", _ultimas(tests.stderr))
+        logging.warning("Actualización cancelada, fallan los tests:\n%s", _ultimas((tests.stderr or "") + (tests.stdout or "")))
         return f"No instalé nada: fallan los tests ({resumen}). Pedile a Claude que los arregle."
     logging.info("Actualización: %s; compilo.", resumen)
     compilado = correr([str(pyinstaller), "--noconfirm", "Jarvis.spec"], cwd=str(proyecto), capture_output=True,

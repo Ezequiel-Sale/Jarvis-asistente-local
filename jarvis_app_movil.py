@@ -56,7 +56,7 @@ class MovilMixin:
         """HOME LAB para la pestaña Equipo (hilo HTTP)."""
         import time as _time
 
-        import jarvis_disparadores
+        import jarvis_cortes
         import jarvis_homelab
 
         base = self.__dict__.get("homelab")
@@ -70,8 +70,10 @@ class MovilMixin:
             velocidad = (jarvis_homelab.texto_velocidad(bajada, subida, latencia)
                          + _time.strftime(" (%d/%m %H:%M)", _time.localtime(momento)))
         return {
-            "internet": jarvis_disparadores.hay_internet(),
-            "outages": jarvis_homelab.resumen_cortes(base.cortes(ahora - 7 * 86400), ahora),
+            "internet": self._hay_internet(),
+            "outages": " ".join(filter(None, (
+                jarvis_homelab.resumen_cortes(base.cortes(ahora - 7 * 86400), ahora),
+                jarvis_cortes.resumen_causas(base.cortes_detallados(ahora - 7 * 86400))))),
             "speed": velocidad,
             "devices": [{"name": jarvis_homelab.nombre_aparato(a, corto=True),
                          "ip": a.ip, "online": a.en_linea(ahora), "new": not a.conocido} for a in base.aparatos()],

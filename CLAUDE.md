@@ -8,6 +8,7 @@ Asistente de escritorio local (Windows, Python/Tkinter) controlado por voz y tex
 
 - Ejecutar: `.venv313/Scripts/python.exe jarvis_app.py`
 - Tests: `.venv313/Scripts/python.exe tests/correr.py` (igual que `-m unittest discover -s tests`, pero las ventanas de Tk de los tests se abren en el monitor secundario, para no tapar el principal)
+- Todos los tests: `.venv313/Scripts/python.exe tests/correr_todo.py` (repartidos en procesos, sin ventanas a la vista, ~3 min; no a la vez que el build)
 - Build: `.venv313/Scripts/pyinstaller.exe Jarvis.spec` (dependencias de build: `requirements-dev.txt`; para la voz en la GPU, `requirements-gpu.txt`, que reemplaza `onnxruntime` por `onnxruntime-directml`)
 - CI: GitHub Actions ejecuta los tests en Windows en cada push a `main` (`.github/workflows/tests.yml`). Las versiones de `requirements.txt` están fijadas.
 

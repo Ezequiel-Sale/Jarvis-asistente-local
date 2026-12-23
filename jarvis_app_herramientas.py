@@ -46,6 +46,7 @@ class HerramientasMixin:
     # --- HOME LAB (2026-12-06) -------------------------------------------------------------------------
 
     def _iniciar_homelab(self) -> None:
+        import jarvis_cortes
         import jarvis_homelab
         import jarvis_identificar
 
@@ -55,9 +56,26 @@ class HerramientasMixin:
                 self.homelab, self.events.put, self._nombres_de_la_red,
                 libre=lambda: not self.__dict__.get("_jugando"), identificar=jarvis_identificar.identificar)
             self.homelab_aparatos.iniciar()
+            self.homelab_cortes = jarvis_cortes.VigilanteCortes(self.homelab, self._vecinos_de_la_red)
+            self.homelab_cortes.iniciar()
         except Exception:
             logging.exception("No se pudo iniciar HOME LAB.")
             self.homelab = None
+
+    def _vecinos_de_la_red(self) -> list[str]:
+        """Las IP de los aparatos vistos hace poco: si contestan y el router no, el que falla es el router."""
+        import time as _time
+
+        ahora = _time.time()
+        aparatos = [a for a in self.homelab.aparatos() if a.ip and a.en_linea(ahora, 3600.0)]
+        return [a.ip for a in sorted(aparatos, key=lambda a: (a.aleatoria, -a.ultima))]
+
+    def _hay_internet(self) -> bool:
+        """Lo último que vio la vigilancia de cortes; sin ella (o recién arrancado), si la PC está conectada."""
+        import jarvis_disparadores
+
+        visto = getattr(self.__dict__.get("homelab_cortes"), "hay_internet", None)
+        return visto if isinstance(visto, bool) else jarvis_disparadores.hay_internet()
 
     def _nombres_de_la_red(self) -> dict[str, str]:
         """Las IP que Jarvis ya conoce, con nombre: router, esta PC, cámaras y tele."""
@@ -101,8 +119,8 @@ class HerramientasMixin:
         import jarvis_routines
 
         base = self.__dict__.get("homelab")
-        if base is None:
-            return
+        if base is None or self.__dict__.get("homelab_cortes") is not None:
+            return  # los anota ``jarvis_cortes``, con más detalle
         try:
             if disparador == jarvis_routines.DISPARADOR_SIN_INTERNET:
                 base.registrar_corte()
@@ -141,15 +159,18 @@ class HerramientasMixin:
     def _tool_network_status(self) -> str:
         import time as _time
 
-        import jarvis_disparadores
+        import jarvis_cortes
         import jarvis_homelab
 
         base = self.__dict__.get("homelab")
         if base is None:
             return "HOME LAB no está disponible."
         ahora = _time.time()
-        partes = ["Internet anda." if jarvis_disparadores.hay_internet() else "Ahora no hay internet."]
+        partes = ["Internet anda." if self._hay_internet() else "Ahora no hay internet."]
         partes.append(jarvis_homelab.resumen_cortes(base.cortes(ahora - 7 * 86400), ahora))
+        causas = jarvis_cortes.resumen_causas(base.cortes_detallados(ahora - 7 * 86400))
+        if causas:
+            partes.append(causas)
         medidas = base.velocidades(1)
         if medidas:
             momento, bajada, subida, latencia = medidas[0]

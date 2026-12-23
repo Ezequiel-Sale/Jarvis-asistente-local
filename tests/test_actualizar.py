@@ -37,9 +37,9 @@ class ActualizarTests(unittest.TestCase):
     def _correr(self, tests_ok=True, compila=True):
         def correr(comando, **kw):
             self.llamadas.append(comando)
-            if "tests/correr.py" in comando:
-                salida = "Ran 12 tests in 1.0s\n\n" + ("OK" if tests_ok else "FAILED (failures=2)")
-                return subprocess.CompletedProcess(comando, 0 if tests_ok else 1, "", salida)
+            if "tests/correr_todo.py" in comando:
+                salida = "12 tests en 9 s: " + ("todo bien." if tests_ok else "FALLARON 1 archivos: test_x.py")
+                return subprocess.CompletedProcess(comando, 0 if tests_ok else 1, salida, "")
             if compila:
                 dist = self.proyecto / "dist" / "Jarvis"
                 dist.mkdir(parents=True, exist_ok=True)
@@ -60,7 +60,7 @@ class ActualizarTests(unittest.TestCase):
     def test_fallan_los_tests_no_compila(self):
         texto = self._actualizar(correr=self._correr(tests_ok=False))
         self.assertIn("fallan los tests", texto)
-        self.assertIn("failures=2", texto)
+        self.assertIn("test_x.py", texto)
         self.assertEqual(len(self.llamadas), 1)
         self.assertEqual(self.lanzado, [])
 

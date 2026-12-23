@@ -254,7 +254,9 @@ def microfono_de_windows() -> str:
 
 def disponible() -> bool:
     import jarvis_core
+    import jarvis_livianas
 
+    jarvis_livianas.preparar()  # sin sklearn ni scipy, que solo sirven para entrenar
     try:
         with jarvis_core.CERROJO_CARGA_NATIVA:  # de a una con MediaPipe y .NET (ver jarvis_core)
             import openwakeword  # noqa: F401
@@ -420,6 +422,9 @@ class DetectorPalabraActivacion(threading.Thread):
         import pyaudio
 
         if self._modelo is None:
+            import jarvis_livianas
+
+            jarvis_livianas.preparar()
             from openwakeword.model import Model
 
             self._modelo = Model(wakeword_models=[MODELO], inference_framework="onnx")

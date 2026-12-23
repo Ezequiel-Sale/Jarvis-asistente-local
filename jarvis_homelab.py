@@ -4,8 +4,9 @@ Decisiones del usuario: una sección nueva «Red» que junta lo que ya había (i
 de Jarvis) con lo nuevo; la velocidad de internet solo cuando la pide; los aparatos nuevos en el wifi se avisan
 en la PC y en el celular.
 
-- **Cortes de internet** (``registrar_corte`` / ``registrar_vuelta``): los avisa ``jarvis_disparadores`` (como
-  siempre); acá se guardan con su inicio y su fin para el historial («¿cuántas veces se cortó esta semana?»).
+- **Cortes de internet**: los detecta ``jarvis_cortes`` (2026-12-23), que pregunta de verdad a internet por cada
+  placa y anota dónde falló (``guardar_corte``). Sin esa vigilancia los avisa ``jarvis_disparadores``
+  (``registrar_corte`` / ``registrar_vuelta``), que solo ve la PC desconectada.
 - **Velocidad** (``medir_velocidad``): baja y sube datos de prueba de Cloudflare (``speed.cloudflare.com``; no
   se manda nada del usuario) y mide la latencia. Solo a pedido.
 - **Aparatos** (``VigilanteAparatos``): cada ``INTERVALO_ESCANEO`` manda un datagrama a cada dirección de la red
@@ -89,6 +90,11 @@ class Base:
             for columna in ("descubierto", "fabricante"):
                 if columna not in columnas:
                     db.execute(f"ALTER TABLE aparatos ADD COLUMN {columna} TEXT")
+            columnas = {fila[1] for fila in db.execute("PRAGMA table_info(cortes)")}
+            for columna, tipo in (("visto", "REAL"), ("donde", "TEXT"), ("conexiones", "TEXT"),
+                                  ("programa", "TEXT"), ("avisos", "TEXT")):
+                if columna not in columnas:
+                    db.execute(f"ALTER TABLE cortes ADD COLUMN {columna} {tipo}")
 
     @contextlib.contextmanager
     def _db(self):
@@ -117,10 +123,30 @@ class Base:
             db.execute("UPDATE cortes SET fin = ? WHERE inicio = ?", (momento, abierto[0]))
             return momento - abierto[0]
 
+    def guardar_corte(self, inicio: float, fin: float | None, visto: float, donde: str, conexiones: str,
+                      programa: str, avisos: str) -> None:
+        """Un corte de ``jarvis_cortes``: se reescribe mientras dura (``visto``: la última lectura mala)."""
+        with self._lock, self._db() as db:
+            db.execute("INSERT OR REPLACE INTO cortes (inicio, fin, visto, donde, conexiones, programa, avisos) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?)", (inicio, fin, visto, donde, conexiones, programa, avisos))
+
+    def cerrar_cortes_abiertos(self) -> None:
+        """Al arrancar: un corte que quedó abierto (Jarvis se cerró en el medio) termina donde se lo vio."""
+        with self._lock, self._db() as db:
+            db.execute("UPDATE cortes SET fin = COALESCE(visto, inicio) WHERE fin IS NULL")
+
     def cortes(self, desde: float) -> list[tuple[float, float | None]]:
+        """Los que dejaron a la PC sin internet (no los de una sola placa con la otra andando)."""
         with self._db() as db:
-            return db.execute("SELECT inicio, fin FROM cortes WHERE inicio >= ? OR fin IS NULL ORDER BY inicio",
-                              (desde,)).fetchall()
+            return db.execute("SELECT inicio, fin FROM cortes WHERE (inicio >= ? OR fin IS NULL) "
+                              "AND COALESCE(donde, '') <> 'placa' ORDER BY inicio", (desde,)).fetchall()
+
+    def cortes_detallados(self, desde: float) -> list[tuple[float, float | None, str, str, str, str]]:
+        """(inicio, fin, dónde, conexiones, programa, avisos) de todos, el más nuevo primero."""
+        with self._db() as db:
+            return db.execute("SELECT inicio, fin, COALESCE(donde, ''), COALESCE(conexiones, ''), "
+                              "COALESCE(programa, ''), COALESCE(avisos, '') FROM cortes "
+                              "WHERE inicio >= ? OR fin IS NULL ORDER BY inicio DESC", (desde,)).fetchall()
 
     # --- Velocidad -----------------------------------------------------------------------------------
 
@@ -421,7 +447,9 @@ _APARATOS = re.compile(r"^(?:jarvis\s+)?(?:que|cuantos)\s+(?:aparatos|dispositiv
                        r"(?:estan\s+)?(?:conectados?\s+)?(?:a|en)\s+(?:la\s+red|el\s+wifi|el\s+wi\s+fi|internet)$")
 _CORTES = re.compile(r"^(?:jarvis\s+)?(?:cuantas\s+veces\s+se\s+(?:corto|cayo)\s+(?:el\s+)?internet"
                      r"(?:\s+esta\s+semana)?|se\s+(?:corto|cayo)\s+(?:el\s+)?internet(?:\s+(?:hoy|esta\s+semana|anoche))?"
-                     r"|como\s+(?:anda|esta)\s+(?:el\s+)?internet|como\s+esta\s+la\s+red)$")
+                     r"|como\s+(?:anda|esta)\s+(?:el\s+)?internet|como\s+esta\s+la\s+red"
+                     r"|por\s+que\s+se\s+(?:corta|corto|cae|cayo)\s+(?:el\s+)?internet"
+                     r"|(?:mostra(?:me)?|muestra(?:me)?|decime|dime)\s+los\s+cortes\s+(?:de\s+(?:la\s+)?(?:red|internet)))$")
 
 
 def detectar(texto: str) -> tuple[str, dict] | None:

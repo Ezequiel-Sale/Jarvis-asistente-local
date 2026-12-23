@@ -33,6 +33,7 @@ SUBTITULOS = {
     "red": "Internet, los aparatos de tu red, las cámaras y los servicios de Jarvis en un solo lugar (Docker está en Sistema). "
            "Por voz: «¿cómo está la red?», «¿qué velocidad tiene internet?».",
 }
+CORTES_A_LA_VISTA = 8  # filas de «Cortes de la semana» en la sección Red
 DIAS_CORTOS = ("LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM")
 BOTONES = (("sistema", "🖥   SISTEMA"), ("programas", "📦   PROGRAMAS"), ("mensajeria", "💬   MENSAJES"),
            ("tareas", "🎬   TAREAS"), ("red", "🌐   RED"))
@@ -396,19 +397,19 @@ class VistasMixin:
     # RED (HOME LAB, 2026-12-06) -------------------------------------------------------------------
     def _datos_red(self) -> dict:
         """Hilo aparte: todo lo de la red (sin Tk)."""
-        import jarvis_disparadores
         import jarvis_homelab
 
         ahora = time.time()
-        datos: dict = {"internet": None, "cortes": "", "velocidad": None, "aparatos": [], "camaras": [],
+        datos: dict = {"internet": None, "cortes": "", "detalle_cortes": [], "velocidad": None, "aparatos": [], "camaras": [],
                        "servicios": [], "escaneo": None}
         try:
-            datos["internet"] = jarvis_disparadores.hay_internet()
+            datos["internet"] = self._hay_internet()
         except Exception:
             pass
         base = self.__dict__.get("homelab")
         if base is not None:
             datos["cortes"] = jarvis_homelab.resumen_cortes(base.cortes(ahora - 7 * 86400), ahora)
+            datos["detalle_cortes"] = base.cortes_detallados(ahora - 7 * 86400)
             medidas = base.velocidades(1)
             datos["velocidad"] = medidas[0] if medidas else None
             datos["aparatos"] = base.aparatos()
@@ -437,6 +438,7 @@ class VistasMixin:
         return datos
 
     def _render_red(self, cuerpo: tk.Frame, datos: dict) -> None:
+        import jarvis_cortes
         import jarvis_homelab
         import jarvis_ui_kit as kit
 
@@ -463,6 +465,15 @@ class VistasMixin:
                        color=CYAN if estado == "responde" else ERROR)
         for nombre, ok in datos["servicios"]:
             self._fila(marco, f"●  {nombre}", detalle="andando" if ok else "sin andar", color=CYAN if ok else MUTED)
+
+        cortes = datos["detalle_cortes"]
+        if cortes:
+            marco = self._seccion(cuerpo, "CORTES DE LA SEMANA", jarvis_cortes.resumen_causas(cortes)
+                                  + (f" Se ven los últimos {CORTES_A_LA_VISTA} de {len(cortes)}."
+                                     if len(cortes) > CORTES_A_LA_VISTA else ""))
+            for corte in cortes[:CORTES_A_LA_VISTA]:
+                titulo, detalle = jarvis_cortes.describir(corte)
+                self._fila(marco, f"●  {titulo}", detalle=detalle, color=ERROR if corte[1] is None else TEXT)
 
         aparatos = datos["aparatos"]
         en_linea = [a for a in aparatos if a.en_linea(ahora)]
