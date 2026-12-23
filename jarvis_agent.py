@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -358,7 +359,67 @@ def precargar_modelo(timeout: float = 90) -> bool:
     """Carga el modelo de chat en la GPU sin generar nada (con el mismo num_ctx que el chat),
     para que la primera pregunta no espere los ~11 s de carga. El de visión no: juntos desbordan
     la GPU y el de lenguaje se vuelve 8 veces más lento (``core.VISION_KEEP_ALIVE``)."""
-    return modelo_cargado() or _precargar(core.MODEL_LLM, NUM_CTX, "de lenguaje", timeout)
+    if not (modelo_cargado() or _precargar(core.MODEL_LLM, NUM_CTX, "de lenguaje", timeout)):
+        return False
+    calentar()
+    return True
+
+
+# --- Leer las instrucciones antes de la primera pregunta (2026-12-22) ---
+# Medido del 14 al 22/12: de 394 s de espera, 248 eran el modelo leyendo los mismos ~11.700 tokens de instrucciones y
+# herramientas (~10 s cada vez). Este modelo (capas recurrentes) solo retoma desde un punto de control, y Ollama los deja
+# a ~1.000 tokens del final y al final de cada consulta. ``calentar`` manda dos: la primera, con las herramientas de siempre y
+# nada más, deja un punto **antes** de donde cada tema agrega las suyas (sin ella quedaba 38 tokens después y no servía);
+# la segunda, con la conversación, deja lista la pregunta que viene. Primera pregunta: de 8,3 a 0,3 s; de otro tema, de 9 a 3 s.
+_preparacion: Callable[[], tuple[ToolRegistry, str | None]] | None = None
+_calentado: tuple | None = None
+_cerrojo_calentar = threading.Lock()
+_consultas_en_curso = 0
+
+
+def configurar_calentamiento(preparacion: Callable[[], tuple[ToolRegistry, str | None]] | None) -> None:
+    """``preparacion()``: el registro de herramientas y la conversación abierta."""
+    global _preparacion, _calentado
+    _preparacion, _calentado = preparacion, None
+
+
+def calentar(*, esperar: bool = False) -> bool:
+    """Lee lo fijo si el modelo se cargó de nuevo o cambiaron las herramientas. Nunca lanza. ``esperar``: si otro hilo
+    está leyendo, después de él se vuelve a mirar (llegaron herramientas nuevas y él empezó con las de antes)."""
+    global _calentado
+    if _preparacion is None or not _cerrojo_calentar.acquire(blocking=esperar):
+        return False
+    try:
+        import jarvis_vram
+
+        registry, conversacion_id = _preparacion()
+        fijas = jarvis_temas.elegir(registry.ollama_tools(), "")
+        clave = (jarvis_vram.pid_del_modelo(core.MODEL_LLM), hash(json.dumps(fijas, sort_keys=True, default=str)))
+        if clave == _calentado:
+            return False
+        inicio = time.perf_counter()
+        _leer_de_antemano([{"role": "user", "content": "."}], fijas)
+        _calentado = clave
+        if not _consultas_en_curso:  # si ya hay una pregunta esperando, que pase ella
+            historial = core.obtener_historial_en_bloques(conversacion_id) if conversacion_id else []
+            mensajes = [{"role": r, "content": c} for r, c in _sin_respuestas_sin_saber(historial, registry)
+                        if r in {"user", "assistant"}] or [{"role": "user", "content": "."}]
+            _leer_de_antemano([_mensaje_sistema(fijas), *mensajes], fijas)
+        logging.info("Instrucciones de la IA leídas de antemano en %.1fs.", time.perf_counter() - inicio)
+        return True
+    except Exception:
+        logging.warning("No pude leer de antemano las instrucciones de la IA.", exc_info=True)
+        return False
+    finally:
+        _cerrojo_calentar.release()
+
+
+def _leer_de_antemano(messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> None:
+    """La misma consulta que haría el chat, sin respuesta (1 token)."""
+    respuesta = requests.post(_url_ollama("/api/chat"), timeout=(3, 90), json={
+        "model": core.MODEL_LLM, "messages": messages, "tools": tools, "stream": False, "think": core.LLM_PIENSA,
+        "keep_alive": KEEP_ALIVE, "options": {"num_ctx": NUM_CTX, "num_predict": 1, "temperature": 0.2}})
+    respuesta.raise_for_status()
 
 
 def _precargar(modelo: str, num_ctx: int, que: str, timeout: float) -> bool:
@@ -614,7 +675,8 @@ def procesar_con_herramientas(
     if not max_total_seconds > 0:
         raise ValueError("El tiempo máximo total debe ser positivo.")
     completadas: list[str] = []
-    global _PENSANDO
+    global _PENSANDO, _consultas_en_curso
+    _consultas_en_curso += 1
     logging.info("Va a la IA%s: «%s».", " (pensando)" if pensar else "", frase_para_log(texto))
     _PENSANDO = pensar
     if pensar:
@@ -641,6 +703,7 @@ def procesar_con_herramientas(
         return "Cancelé la operación. " + _resumen_completadas(completadas)
     finally:
         _PENSANDO = False
+        _consultas_en_curso -= 1
 
 
 # Seguimientos cortos («¿qué más me puedes contar?», «sigue», «¿y eso?»): el modelo a
@@ -726,6 +789,44 @@ def _sin_respuestas_sin_saber(
     return limpio
 
 
+def _mensaje_sistema(tool_schemas: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Las instrucciones fijas. Tienen que salir iguales al calentar y al preguntar: si no, se releen enteras."""
+    contenido = (
+        f"{core.cargar_contexto_db()}\n"
+        "Eres JARVIS, un asistente local. Responde en español y de forma clara. "
+        + INSTRUCCION_SEGUIMIENTO +
+        "Usa herramientas únicamente cuando el usuario solicite explícitamente "
+        "una acción compatible. Una preferencia o un dato que el usuario "
+        "quiera recordar no es una solicitud para ejecutar una herramienta. "
+        "Si un objetivo explícito requiere varias acciones, devuelve todas "
+        "las llamadas necesarias en un único lote y en el orden previsto; "
+        "no dividas un plan en lotes sucesivos. Cada plan será mostrado al "
+        "usuario antes de ejecutar el primer paso. "
+        "Nunca abras un juego salvo que el usuario pida explícitamente abrirlo "
+        "o iniciarlo. No inventes capacidades ni afirmes que una "
+        "acción tuvo éxito si el resultado de la herramienta indica un error "
+        "o cancelación. Sin llamar a una herramienta en esta respuesta, nunca "
+        "digas que hiciste, buscaste o no encontraste algo: no copies respuestas "
+        "anteriores de la conversación. " + INSTRUCCION_SIN_CLICS +
+        "Las herramientas de mayor riesgo pedirán aprobación "
+        "explícita al usuario. Usa las llamadas de herramienta proporcionadas; "
+        "si el modelo no puede emitir llamadas nativas, devuelve únicamente "
+        "uno o varios objetos JSON, cada uno con las claves name y arguments, "
+        "sin texto adicional. Si el usuario pide varios pasos, incluye todas "
+        "las llamadas en esa misma respuesta. Trata cada operación solicitada "
+        "como un paso separado: abrir una pestaña y navegar a una dirección "
+        "requieren ambas herramientas, en ese orden. Para programar rutinas, "
+        "usa schedule_routine con los pasos estructurados; Jarvis pedirá "
+        "confirmación al guardarla y antes de cada ejecución programada."
+    )
+    nombres = {t.get("function", {}).get("name") for t in tool_schemas}
+    if "read_window" in nombres:
+        contenido = contenido.replace(INSTRUCCION_SIN_CLICS, INSTRUCCION_PANTALLA)
+    if HERRAMIENTA_BUSQUEDA in nombres:
+        contenido += INSTRUCCION_BUSQUEDA
+    return {"role": "system", "content": contenido}
+
+
 def _procesar_con_herramientas(
     texto: str,
     conversacion_id: str,
@@ -756,39 +857,7 @@ def _procesar_con_herramientas(
         if recuerdos
         else "No hay recuerdos guardados que coincidan claramente con esta consulta."
     )
-    messages: list[dict[str, Any]] = [
-        {
-            "role": "system",
-            "content": (
-                f"{core.cargar_contexto_db()}\n"
-                "Eres JARVIS, un asistente local. Responde en español y de forma clara. "
-                + INSTRUCCION_SEGUIMIENTO +
-                "Usa herramientas únicamente cuando el usuario solicite explícitamente "
-                "una acción compatible. Una preferencia o un dato que el usuario "
-                "quiera recordar no es una solicitud para ejecutar una herramienta. "
-                "Si un objetivo explícito requiere varias acciones, devuelve todas "
-                "las llamadas necesarias en un único lote y en el orden previsto; "
-                "no dividas un plan en lotes sucesivos. Cada plan será mostrado al "
-                "usuario antes de ejecutar el primer paso. "
-                "Nunca abras un juego salvo que el usuario pida explícitamente abrirlo "
-                "o iniciarlo. No inventes capacidades ni afirmes que una "
-                "acción tuvo éxito si el resultado de la herramienta indica un error "
-                "o cancelación. Sin llamar a una herramienta en esta respuesta, nunca "
-                "digas que hiciste, buscaste o no encontraste algo: no copies respuestas "
-                "anteriores de la conversación. " + INSTRUCCION_SIN_CLICS +
-                "Las herramientas de mayor riesgo pedirán aprobación "
-                "explícita al usuario. Usa las llamadas de herramienta proporcionadas; "
-                "si el modelo no puede emitir llamadas nativas, devuelve únicamente "
-                "uno o varios objetos JSON, cada uno con las claves name y arguments, "
-                "sin texto adicional. Si el usuario pide varios pasos, incluye todas "
-                "las llamadas en esa misma respuesta. Trata cada operación solicitada "
-                "como un paso separado: abrir una pestaña y navegar a una dirección "
-                "requieren ambas herramientas, en ese orden. Para programar rutinas, "
-                "usa schedule_routine con los pasos estructurados; Jarvis pedirá "
-                "confirmación al guardarla y antes de cada ejecución programada."
-            ),
-        }
-    ]
+    messages: list[dict[str, Any]] = []
     messages.extend(
         {"role": role, "content": content}
         for role, content in _sin_respuestas_sin_saber(historial, registry)
@@ -800,11 +869,8 @@ def _procesar_con_herramientas(
 
     previo = next((content for role, content in reversed(historial) if role == "user"), "")
     tool_schemas = jarvis_temas.elegir(registry.ollama_tools(), texto, previo)
-    if any(t.get("function", {}).get("name") == "read_window" for t in tool_schemas):
-        messages[0]["content"] = messages[0]["content"].replace(INSTRUCCION_SIN_CLICS, INSTRUCCION_PANTALLA)
     puede_buscar = any(t.get("function", {}).get("name") == HERRAMIENTA_BUSQUEDA for t in tool_schemas)
-    if puede_buscar:
-        messages[0]["content"] += INSTRUCCION_BUSQUEDA
+    messages.insert(0, _mensaje_sistema(tool_schemas))
     # Lo que cambia en cada consulta (la hora, los recuerdos) va al final del último mensaje (2026-12-13). Este
     # modelo solo reutiliza lo ya procesado desde puntos de control cerca del final de la consulta anterior
     # (~1.000 tokens): en el mensaje de sistema quedaba antes del historial y se procesaba todo de nuevo (~9 s).

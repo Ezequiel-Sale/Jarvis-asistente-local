@@ -1922,7 +1922,7 @@ def detectar_comando_voz(texto: str) -> tuple[str, dict[str, object]] | None:
     return ("set_voice", {"voice": voz.clave}) if voz is not None else None
 
 
-_UNDERVOLT = r"(?:el\s+|mi\s+)?(?:undervolt|under\s+volt|perfil\s+de\s+la\s+(?:gpu|grafica|placa(?:\s+de\s+video)?))"
+_UNDERVOLT = r"(?:el\s+|mi\s+)?(?:w?[ua]nder\s?[vb]ol(?:t|d)?|perfil\s+de\s+la\s+(?:gpu|grafica|placa(?:\s+de\s+video)?))"
 _APLICA_UNDERVOLT = re.compile(
     rf"^(?:aplica|aplicar|aplicame|pon|poner|carga|cargar|activa|activar|reaplica|reaplicar|restaura|restaurar)\s+"
     rf"{_UNDERVOLT}(?:\s+(?:de|a|en)\s+la\s+(?:gpu|grafica|placa(?:\s+de\s+video)?))?$"
@@ -1940,9 +1940,9 @@ _FABRICA_GPU = re.compile(
     rf"(?:\s+(?:de|a|en)\s+{_PLACA})?$"
 )
 _ESTADO_UNDERVOLT = re.compile(
-    rf"^(?:(?:esta|sigue)\s+(?:aplicado|puesto|activo|cargado)\s+{_UNDERVOLT}"
+    rf"^(?:(?:esta|sigue)\s+(?:aplicado|puesto|activo|activado|cargado)\s+{_UNDERVOLT}"
     rf"|(?:como\s+esta|estado\s+de(?:l)?|revisa|revisar|comprueba|comprobar|verifica|verificar)\s+{_UNDERVOLT}"
-    rf"|{_UNDERVOLT}\s+(?:esta|sigue)\s+(?:aplicado|puesto|activo|cargado))$"
+    rf"|{_UNDERVOLT}\s+(?:esta|sigue)\s+(?:aplicado|puesto|activo|activado|cargado))$"
 )
 
 

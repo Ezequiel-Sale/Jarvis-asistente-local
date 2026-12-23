@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import messagebox
 
+import jarvis_agent
 import jarvis_core as core
 import jarvis_health
 import jarvis_ajustes
@@ -777,6 +778,7 @@ class JarvisApp(
                 logging.warning("Ollama no disponible al iniciar: %s", ollama.detalle)
                 self.events.put(("ollama_unavailable", ollama.detalle))
             else:
+                jarvis_agent.configurar_calentamiento(lambda: (self.tool_registry, self.conversation_id))
                 self._preload_llm("arranque")
         except Exception:
             logging.exception("No se pudo comprobar Ollama al iniciar.")
@@ -841,6 +843,12 @@ class JarvisApp(
         """Se llama desde el hilo MCP; el registro de herramientas es seguro entre hilos."""
         nombres = self.mcp.registrar_herramientas(self.tool_registry, servidor, herramientas)
         self.events.put(("mcp_connected", servidor, len(nombres)))
+
+        def releer() -> None:  # cambiaron las herramientas: que la IA las lea antes de la primera pregunta
+            if jarvis_agent.modelo_cargado():
+                jarvis_agent.calentar(esperar=True)
+
+        threading.Thread(target=releer, name="JarvisCalentarIA", daemon=True).start()  # tarda: no frena al hilo de MCP
 
     def _integration_checks(self) -> list[jarvis_health.Comprobacion]:
         checks = [

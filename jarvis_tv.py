@@ -711,14 +711,19 @@ class ControlTV:
     def intentar_en_segundo_plano(self) -> bool:
         """Cada minuto (desde la app): si está vinculada y desconectada, prueba conectarse sin
         avisar. Así, al prender la tele con su control, Jarvis se conecta solo y aprende su MAC.
-        También anota si la tele sigue en la red (``vigilar_red``)."""
+        También anota si la tele sigue en la red (``vigilar_red``).
+
+        Si no responde en su IP, la busca por nombre (3 s): 2026-12-22, el router le dio otra y Jarvis reintentó toda la
+        noche en la vieja; no veía que estaba en HDMI 2 y no saltaba la rutina."""
         try:
             self.vigilar_red()
         except Exception:
             logging.debug("No se pudo revisar si la tele sigue en la red.", exc_info=True)
         if not self.estado.vinculada or self.estado.conectada or self.estado.esperando_codigo:
             return self.estado.conectada
-        return self._conectar_una_vez(silencioso=True)
+        if self._conectar_una_vez(silencioso=True):
+            return True
+        return self.redescubrir() and self._conectar_una_vez(silencioso=True)
 
     def _autorizacion_perdida(self) -> None:
         logging.warning("La tele ya no reconoce a Jarvis: hay que volver a vincular.")

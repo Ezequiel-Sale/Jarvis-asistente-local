@@ -90,11 +90,12 @@ class VigiaTests(unittest.TestCase):
         self.assertFalse(self.vigia.en_entrada())
         self.assertEqual(self.vigia.entrada_vista("hdmi1"), [])
 
-    def test_al_abrir_jarvis_en_hdmi_no_dispara(self):
+    def test_ya_estaba_en_hdmi_al_conectarse(self):
         # 2026-12-10: con la tele ya en HDMI 2 al iniciar Jarvis, el primer repaso disparaba la rutina.
+        # 2026-12-22: sin avisar nada, el monitor 3 quedaba sin extender. Va marcado: solo sirve para los monitores.
         self.assertEqual(self.vigia.observar(True, PAQUETE_ENTRADA), [])
         self.assertTrue(self.vigia.en_entrada())
-        self.assertEqual(self.vigia.entrada_vista("hdmi2"), [])
+        self.assertEqual(self.vigia.entrada_vista("hdmi2"), [(rutinas.DISPARADOR_TELE_ENTRADA, "hdmi2|inicial")])
         self.assertEqual(self.vigia.entrada_vista("hdmi2"), [])
         self.assertEqual(self.vigia.entrada_vista("hdmi1"), [(rutinas.DISPARADOR_TELE_ENTRADA, "hdmi1")])
 
@@ -204,6 +205,24 @@ class UsoComoMonitorTests(unittest.TestCase):
         self.tele(True, PAQUETE_ENTRADA)
         self.host._on_tv_entrada(entrada, True)
         self.reloj.pasar(11_000)
+
+    def test_ya_en_hdmi_solo_acomoda_monitores(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        import jarvis_app_rutinas
+
+        pedidos = []
+        self.host._handle_device_event = lambda *a, **k: pedidos.append((a, k))
+        self.tele(True, PAQUETE_ENTRADA)  # la primera vez que Jarvis la ve ya está en HDMI 2
+        self.host._on_tv_entrada("hdmi2", False)
+        self.assertEqual(pedidos, [((rutinas.DISPARADOR_TELE_ENTRADA, "hdmi2"), {"solo_monitores": True})])
+        paso = lambda *herramientas: SimpleNamespace(steps=[SimpleNamespace(tool=h) for h in herramientas])
+        monitor, otra, mezcla = paso("configure_display"), paso("lights_control"), paso("configure_display", "lights_control")
+        app = Mock(busy=True)
+        with patch.object(rutinas, "rutinas_para_evento", return_value=[monitor, otra, mezcla]):
+            jarvis_app_rutinas.RutinasMixin._handle_device_event(app, "tele_entrada", "hdmi2", solo_monitores=True)
+        self.assertEqual([c.args[0] for c in app._pending_routines.put.call_args_list], [monitor])
 
     def test_salta_al_dejar_hdmi_2_por_lo_que_sea(self):
         for nombre, cambiar in (("apagarla", lambda: self.tele(False)), ("una app", lambda: self.tele(True, YOUTUBE)),

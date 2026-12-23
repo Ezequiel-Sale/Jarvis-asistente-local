@@ -124,6 +124,67 @@ class PreloadTests(unittest.TestCase):
         self.assertTrue(agent.precargar_modelo())
         post.assert_not_called()
 
+    def _calentar(self, veces=1, pid=7, herramientas=None, historial=()):
+        registro = Mock()
+        registro.ollama_tools.side_effect = lambda: herramientas or [
+            {"type": "function", "function": {"name": n}} for n in ("set_system_volume", "lights_control", "web_search")]
+        agent.configurar_calentamiento(lambda: (registro, "c1"))
+        self.addCleanup(agent.configurar_calentamiento, None)
+        with patch("jarvis_agent.requests.post") as post, patch("jarvis_agent.modelo_cargado", return_value=True), \
+                patch("jarvis_vram.pid_del_modelo", side_effect=pid if isinstance(pid, list) else None, return_value=pid), \
+                patch("jarvis_agent.core.cargar_contexto_db", return_value="Contexto."), \
+                patch("jarvis_agent.core.obtener_historial_en_bloques", return_value=list(historial)):
+            for _ in range(veces):
+                self.assertTrue(agent.precargar_modelo())
+        return [c.kwargs["json"] for c in post.call_args_list]
+
+    def test_reads_the_fixed_part_ahead_only_once_per_load(self) -> None:
+        """2026-12-22: 63 % de la espera era releer las instrucciones."""
+        cuerpos = self._calentar(veces=3, historial=[("user", "hola"), ("assistant", "buenas")])
+        self.assertEqual(len(cuerpos), 2)
+        primera, segunda = cuerpos
+        self.assertEqual([m["role"] for m in primera["messages"]], ["user"])  # nada más que las herramientas de siempre
+        self.assertEqual([t["function"]["name"] for t in primera["tools"]], ["set_system_volume", "web_search"])
+        self.assertEqual([m["role"] for m in segunda["messages"]], ["system", "user", "assistant"])
+        self.assertEqual((primera["tools"], primera["options"]["num_ctx"], primera["options"]["num_predict"]),
+                         (segunda["tools"], agent.NUM_CTX, 1))
+        self.assertEqual(len(self._calentar(veces=2, pid=[7, 8])), 4)  # se volvió a cargar: se lee de nuevo
+
+    def test_tools_that_arrive_while_reading_are_read_afterwards(self) -> None:
+        """2026-12-22: MCP se conectó en medio de la lectura y quedó la lista vieja."""
+        import threading
+
+        nombres, leidas, empezo, seguir = ["a"], [], threading.Event(), threading.Event()
+        registro = Mock()
+        registro.ollama_tools.side_effect = lambda: [{"type": "function", "function": {"name": n}} for n in nombres]
+        agent.configurar_calentamiento(lambda: (registro, None))
+        self.addCleanup(agent.configurar_calentamiento, None)
+
+        def leer(_mensajes, herramientas):
+            leidas.append([t["function"]["name"] for t in herramientas])
+            empezo.set()
+            seguir.wait(5)
+
+        with patch.object(agent, "_leer_de_antemano", side_effect=leer), patch("jarvis_vram.pid_del_modelo", return_value=7), \
+                patch("jarvis_agent.core.cargar_contexto_db", return_value=""):
+            primero = threading.Thread(target=agent.calentar)
+            primero.start()
+            empezo.wait(5)
+            nombres.append("archivos")
+            segundo = threading.Thread(target=agent.calentar, kwargs={"esperar": True})
+            segundo.start()
+            self.assertFalse(agent.calentar())  # sin esperar, no se encima
+            seguir.set()
+            primero.join(5)
+            segundo.join(5)
+        self.assertEqual(leidas, [["a"], ["a"], ["a", "archivos"], ["a", "archivos"]])
+
+    def test_a_question_does_not_wait_for_the_second_read_and_failures_are_harmless(self) -> None:
+        with patch.object(agent, "_consultas_en_curso", 1):
+            self.assertEqual(len(self._calentar()), 1)
+        agent.configurar_calentamiento(Mock(side_effect=RuntimeError("roto")))
+        self.assertFalse(agent.calentar())
+
     @patch("jarvis_agent.requests.post")
     @patch("jarvis_agent.modelo_cargado", side_effect=lambda m=None: m == "llm")
     def test_unload_only_what_is_loaded(self, _cargado, post) -> None:

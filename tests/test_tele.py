@@ -455,6 +455,16 @@ class ControlTests(unittest.TestCase):
         self.assertTrue(self.control.intentar_en_segundo_plano())
         self.assertIn("11:22:33:44:55:66", self.control.macs())
 
+    def test_background_retry_finds_the_tv_with_a_new_ip(self) -> None:
+        """2026-12-22: reintentaba cada minuto en la IP vieja y no veía que la tele estaba en HDMI 2."""
+        self._vincular()
+        self.control.desconectar()
+        self.en_la_red = [("TV de prueba", "10.0.0.60")]
+        self.control._responde = lambda ip, *_a: ip == "10.0.0.60"
+        self.control._fabrica = lambda c: _RemotoFalso(c, falla_conexion=c.estado.host != "10.0.0.60")
+        self.assertTrue(self.control.intentar_en_segundo_plano())
+        self.assertEqual(self.control.estado.host, "10.0.0.60")
+
     def test_wake_on_lan_goes_to_the_home_network(self) -> None:
         self.assertEqual(tv.destinos_despertar("192.168.1.102"), ["192.168.1.255", "255.255.255.255"])
         self.assertEqual(tv.destinos_despertar(""), ["255.255.255.255"])

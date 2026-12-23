@@ -176,12 +176,15 @@ class RutinasMixin:
             self.__dict__["_modos"] = {}
         return self.__dict__["_modos"]
 
-    def _handle_device_event(self, trigger: str, detalle: str = "") -> None:
+    def _handle_device_event(self, trigger: str, detalle: str = "", *, solo_monitores: bool = False) -> None:
+        """``solo_monitores``: solo las rutinas que únicamente cambian monitores (``ya_hecho`` evita repetirlas)."""
         try:
             routines = jarvis_routines.rutinas_para_evento(trigger, detalle)
         except Exception:
             logging.exception("No se pudieron cargar las rutinas del evento %s.", trigger)
             return
+        if solo_monitores:
+            routines = [r for r in routines if r.steps and all(p.tool == "configure_display" for p in r.steps)]
         for routine in routines:
             self._pending_routines.put(routine)
         if routines and not self.busy:

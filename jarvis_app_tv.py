@@ -261,6 +261,10 @@ class TvMixin:
                 self._handle_device_event(disparador, detalle)
                 continue
             texto = jarvis_routines.describir_disparador(disparador, "", (), (detalle.split("|")[0],) if detalle else ())
+            if disparador == jarvis_routines.DISPARADOR_TELE_ENTRADA and detalle.endswith("|" + jarvis_tv_eventos.INICIAL):
+                logging.info("Tele: ya estaba en %s.", jarvis_routines.texto_entrada(detalle.split("|")[0]))
+                self._handle_device_event(disparador, detalle.split("|")[0], solo_monitores=True)
+                continue
             logging.info("Tele: %s.", texto)
             self._handle_device_event(disparador, detalle)
 

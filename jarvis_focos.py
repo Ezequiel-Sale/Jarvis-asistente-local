@@ -845,11 +845,11 @@ _ORDENES = (
     ("color", re.compile(r"(?:prende|enciende|encende)\w* " + _LUZ + _LUGAR + r" (?:en |de |a |al )(?:color )?" + _COLOR + _FIN)),
     ("on", re.compile(r"(?:prende|prendeme|enciende|encende|encendeme|activa|activame)\w* " + _LUZ + _LUGAR + _FIN)),
     ("off", re.compile(r"(?:apaga|apagame|desactiva|desactivame)\w* " + _LUZ + _LUGAR + _FIN)),
-    ("brightness", re.compile(r"(?:pone|pon|poneme|deja|dejame|baja|sube|ajusta)\w* " + _LUZ + _LUGAR
+    ("brightness", re.compile(r"(?:pone|pon|poneme|deja|dejame|baja|sube|ajusta|cambia|coloca)\w* (?:el brillo (?:de |a |en )?)?" + _LUZ + _LUGAR
                               + r" (?:al|a|en) (?P<nivel>\d{1,3})(?: ?%| por ?ciento)?" + _FIN)),
-    ("brightness", re.compile(_LUZ + _LUGAR + r" (?:al|a) (?P<nivel>\d{1,3})(?: ?%| por ?ciento)?" + _FIN)),
-    ("maximo", re.compile(r"(?:(?:pone|pon|deja|sube)\w* )?" + _LUZ + _LUGAR + r" (?:al|a) (?:maximo|tope|full)" + _FIN)),
-    ("minimo", re.compile(r"(?:(?:pone|pon|deja|baja)\w* )?" + _LUZ + _LUGAR + r" (?:al|a) minimo" + _FIN)),
+    ("brightness", re.compile(r"(?:(?:el )?brillo (?:de |a |en )?)?" + _LUZ + _LUGAR + r" (?:al|a) (?P<nivel>\d{1,3})(?: ?%| por ?ciento)?" + _FIN)),
+    ("maximo", re.compile(r"(?:(?:pone|pon|deja|sube)\w* )?(?:(?:el )?brillo (?:de |a |en )?)?" + _LUZ + _LUGAR + r" (?:al|a) (?:maximo|tope|full)" + _FIN)),
+    ("minimo", re.compile(r"(?:(?:pone|pon|deja|baja)\w* )?(?:(?:el )?brillo (?:de |a |en )?)?" + _LUZ + _LUGAR + r" (?:al|a) minimo" + _FIN)),
     ("brighter", re.compile(r"(?:(?:pone|pon)\w* )?" + _LUZ + _LUGAR + r" mas (?:fuerte|alta|brillante)" + _FIN)),
     ("dimmer", re.compile(r"(?:(?:pone|pon)\w* )?" + _LUZ + _LUGAR + r" mas (?:baja|tenue|suave|bajita)" + _FIN)),
     ("dimmer", re.compile(r"(?:baja|bajale)\w* (?:el brillo (?:de |a )?)?" + _LUZ + _LUGAR + _FIN)),

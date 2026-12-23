@@ -30,6 +30,9 @@ PISTA_MINIMA_VOZ = 0.8  # s de voz para darle a Whisper la pista de palabras
 # tele: −0,05 a 0,17). Entre este piso y el umbral se transcribe igual: si es una orden que Jarvis
 # conoce, se hace; si no, se avisa en vez de quedarse callado.
 PARECIDO_DUDOSO = 0.18
+# 2026-12-22: de 320 dudosas en 26 días, casi todas eran la tele (mediana 0,21; las tuyas, 0,53) y cada una avisaba.
+# Se siguen revisando por si son una orden, pero el aviso queda para las que de verdad pueden ser tuyas.
+PARECIDO_AVISO = 0.28
 
 
 def palabra_suelta_desconocida(texto: str, orden_directa) -> bool:
@@ -736,9 +739,11 @@ class VozMixin:
             logging.info("Voz dudosa (parecido %.2f) pero es una orden que Jarvis conoce: se acepta.",
                          resultado.similitud)
             return frase_continua(texto, hablando, resultado.segundos_voz)
-        logging.info("Voz dudosa (parecido %.2f) y no es una orden conocida: se descarta y se avisa.",
-                     resultado.similitud)
-        self.events.put(("speaker_unsure",))
+        avisar = resultado.similitud >= PARECIDO_AVISO
+        logging.info("Voz dudosa (parecido %.2f) y no es una orden conocida: se descarta%s.",
+                     resultado.similitud, " y se avisa" if avisar else "")
+        if avisar:
+            self.events.put(("speaker_unsure",))
         return None
 
     def _known_command(self, texto: str) -> bool:
@@ -879,9 +884,11 @@ class VozMixin:
             return False
         self._last_speaker_check = resultado
         if resultado.similitud is not None:
-            logging.info("Voz %s (parecido %.2f, %.1f s de voz, exigencia %s).",
+            original = getattr(resultado, "registrada", None)  # para medir cuánto ayuda lo aprendido
+            aprendido = f", con la registrada {original:.2f}" if original is not None and resultado.similitud - original >= 0.005 else ""
+            logging.info("Voz %s (parecido %.2f, %.1f s de voz, exigencia %s%s).",
                          "reconocida" if resultado.aceptada else "ajena: ignorada",
-                         resultado.similitud, resultado.segundos_voz, self._speaker_strictness)
+                         resultado.similitud, resultado.segundos_voz, self._speaker_strictness, aprendido)
         elif not resultado.aceptada:
             logging.info("Sonido demasiado corto para reconocer la voz (%.2f s): ignorado.", resultado.segundos_voz)
         return not resultado.aceptada

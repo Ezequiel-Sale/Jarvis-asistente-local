@@ -171,6 +171,52 @@ def _host(**estado) -> Mock:
     return host
 
 
+class LearnedPrintTests(unittest.TestCase):
+    """2026-12-22: la huella aprende de tus frases, sin pisar la registrada ni correrse hacia otra voz."""
+
+    TUYA = np.array([1.0, 0, 0, 0])
+    CORTA = np.array([0.6, 0.8, 0, 0])  # así suenan tus órdenes cortas: parecido 0,6 con la registrada
+    OTRA = np.array([0.3, 0, 0.954, 0])
+
+    def setUp(self) -> None:
+        carpeta = tempfile.TemporaryDirectory()
+        self.addCleanup(carpeta.cleanup)
+        self.v = h.Verificador(Path(carpeta.name))
+        self.v.guardar_huella([self.TUYA] * 4)
+
+    def test_short_orders_look_more_like_you_after_learning(self) -> None:
+        dudosa = np.array([0.3, 0.954, 0, 0])
+        antes = self.v.parecido(dudosa)
+        for _ in range(h.APRENDIDAS_MINIMO - 1):
+            self.assertTrue(self.v.aprender(np.array([0.75, 0.66, 0, 0]), 0.8))
+        self.assertEqual(self.v.parecido(dudosa), antes)  # con pocas frases todavía no se usa
+        self.v.aprender(np.array([0.75, 0.66, 0, 0]), 0.8)
+        self.assertLess(antes, h.EXIGENCIAS["media"])
+        self.assertGreater(self.v.parecido(dudosa), h.EXIGENCIAS["alta"])
+        self.assertAlmostEqual(self.v.parecido(self.TUYA), 1.0)
+        self.assertLess(self.v.parecido(self.OTRA), h.EXIGENCIAS["media"])
+        otro = h.Verificador(self.v.carpeta)  # reiniciar Jarvis no lo pierde
+        self.assertAlmostEqual(otro.parecido(dudosa), self.v.parecido(dudosa), places=4)
+        self.v.guardar_huella([self.TUYA] * 4)  # volver a registrarse empieza de cero
+        self.assertEqual(self.v.parecido(dudosa), antes)
+        self.assertEqual(h.Verificador(self.v.carpeta).parecido(dudosa), antes)
+
+    def test_never_learns_from_others_noise_or_long_chunks(self) -> None:
+        for huella, segundos in ((self.OTRA, 1.0), (self.TUYA, 0.3), (self.TUYA, 12.0)):
+            self.assertFalse(self.v.aprender(huella, segundos))
+        # Aunque la aprendida ya se le parezca, manda la registrada: no se corre de a poco hacia otra voz.
+        for _ in range(60):
+            self.v.aprender(np.array([0.75, 0.66, 0, 0]), 1.0)
+        corrida = np.array([0.4, 0.917, 0, 0])
+        self.assertGreater(self.v.parecido(corrida), 0.9)
+        self.assertFalse(self.v.aprender(corrida, 1.0))
+
+    def test_a_learned_print_far_from_yours_is_not_used(self) -> None:
+        for _ in range(60):
+            self.v.aprender(self.CORTA, 1.0)  # todas iguales: 0,6 de la registrada, demasiado lejos
+        self.assertAlmostEqual(self.v.parecido(np.array([0.0, 1.0, 0, 0])), 0.0)
+
+
 class AppFilterTests(unittest.TestCase):
     def test_filter_off_never_checks(self) -> None:
         host = _host(_speaker_filter=False)
@@ -220,11 +266,14 @@ class AppFilterTests(unittest.TestCase):
 
     @patch("jarvis_core.procesar_stt", return_value="contame algo de historia")
     def test_unsure_voice_with_a_chat_is_dropped_with_a_warning(self, _stt: Mock) -> None:
-        host = _host(_last_speaker_check=h.Resultado(False, 0.22, 0.6))
+        host = _host(_last_speaker_check=h.Resultado(False, 0.30, 0.6))
         host._known_command = lambda texto: JarvisApp._known_command(host, texto)
         host._is_known_order = lambda _t: False
         self.assertIsNone(JarvisApp._unsure_voice_decision(host, "f.wav", False))
         self.assertEqual(host.events.get_nowait(), ("speaker_unsure",))
+        host._last_speaker_check = h.Resultado(False, 0.22, 0.6)  # la tele (2026-12-22): se descarta sin avisar
+        self.assertIsNone(JarvisApp._unsure_voice_decision(host, "f.wav", False))
+        self.assertTrue(host.events.empty())
 
     @patch("audio_capture.limpiar_audio")
     def test_worker_gives_the_unsure_voice_a_second_chance(self, _limpiar: Mock) -> None:

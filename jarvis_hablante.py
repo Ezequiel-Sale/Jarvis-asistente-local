@@ -12,6 +12,13 @@ datos y de GitHub). Nunca se guarda el audio. Verificación: similitud coseno en
 huella de la frase y la tuya; si queda por debajo del umbral de la exigencia elegida,
 la frase se descarta. Las frases cortas traen menos información, así que el umbral baja
 un poco para ellas.
+
+Huella aprendida (2026-12-22): la registrada sale de seis frases largas de un momento, y las órdenes cortas o con el
+ventilador se le parecen menos. ``Verificador`` promedia aparte las frases que ya se parecen mucho a la **registrada**
+(``APRENDE_DESDE``) y compara con la que dé más de las dos. La registrada nunca se pisa y es la única que decide de qué se
+aprende: así la aprendida no se puede ir corriendo hacia otra voz. Volver a registrarse la borra. Medido con seis voces de
+Piper con ruido de ventilador: en frases cortas, el parecido propio subió de 0,56 a 0,62 (el 10 % peor, de 0,41 a 0,48) y no
+pasó ninguna voz ajena.
 """
 
 from __future__ import annotations
@@ -44,6 +51,13 @@ DESCUENTO_CORTA = 0.06
 # s de voz: con menos no se puede decidir. Era 0,5 y dejaba pasar ruidos de 0,4 s (un ventilador,
 # un directo) que Whisper convertía en órdenes inventadas (2026-11-16); con 0,25 casi todo se verifica.
 MINIMO_AUDIO = 0.25
+
+APRENDE_DESDE = 0.50  # parecido con la huella registrada (las voces ajenas del registro real: 0,12 de mediana)
+APRENDE_SEGUNDOS = (0.4, 6.0)  # s de voz: ni un ruido ni un trozo largo que puede traer la tele
+APRENDIDAS_MINIMO = 20  # frases antes de usarla
+APRENDIDAS_TOPE = 150  # desde acá las nuevas pesan 1/150: sigue a tu voz sin cambiar de golpe
+APRENDIDA_CERCA = 0.70  # si se aleja más que esto de la registrada, no se usa
+GUARDAR_CADA = 5  # frases aprendidas entre dos guardados
 
 # Frases para registrarse: variadas, en español, de 3–4 s cada una.
 FRASES_REGISTRO = (
@@ -183,6 +197,7 @@ class Resultado:
     aceptada: bool
     similitud: float | None  # None: no se pudo medir (se deja pasar)
     segundos_voz: float
+    registrada: float | None = None  # el parecido con la huella registrada, sin lo aprendido
 
 
 # --- Modelo y huella guardada -----------------------------------------------------------
@@ -196,6 +211,10 @@ class Verificador:
         self._cerrojo = threading.Lock()
         self._huella: np.ndarray | None = None
         self._huella_leida = False
+        self._aprendida: np.ndarray | None = None  # promedio normalizado de lo aprendido
+        self._aprendidas = 0
+        self._sin_guardar = 0
+        self._cerrojo_aprender = threading.Lock()
 
     @property
     def ruta_modelo(self) -> Path:
@@ -241,6 +260,9 @@ class Verificador:
             try:
                 datos = json.loads(self.ruta_huella.read_text(encoding="utf-8"))
                 self._huella = np.asarray(datos["huella"], dtype=np.float64)
+                if isinstance(datos.get("aprendida"), list) and len(datos["aprendida"]) == len(self._huella):
+                    self._aprendida = np.asarray(datos["aprendida"], dtype=np.float64)
+                    self._aprendidas = int(datos.get("aprendidas") or 0)
             except FileNotFoundError:
                 self._huella = None
             except (ValueError, KeyError, TypeError):
@@ -262,11 +284,50 @@ class Verificador:
             "creada": time.strftime("%Y-%m-%d %H:%M"), "huella": [round(float(v), 6) for v in media],
         }))
         self._huella, self._huella_leida = media, True
+        self._aprendida, self._aprendidas, self._sin_guardar = None, 0, 0
         return coherencia
+
+    def parecido(self, huella: np.ndarray) -> float:
+        """Con la registrada o con la aprendida, la que dé más."""
+        propia = self.huella()
+        valor = similitud(huella, propia)
+        aprendida = self._aprendida
+        if aprendida is None or self._aprendidas < APRENDIDAS_MINIMO or similitud(aprendida, propia) < APRENDIDA_CERCA:
+            return valor
+        return max(valor, similitud(huella, aprendida))
+
+    def aprender(self, huella: np.ndarray, segundos: float) -> bool:
+        """Suma esa frase si se parece mucho a la huella **registrada**. Nunca guarda audio."""
+        propia = self.huella()
+        if propia is None or not APRENDE_SEGUNDOS[0] <= segundos <= APRENDE_SEGUNDOS[1] or similitud(huella, propia) < APRENDE_DESDE:
+            return False
+        with self._cerrojo_aprender:
+            nueva = huella / (np.linalg.norm(huella) + 1e-9)
+            peso = 1.0 / min(self._aprendidas + 1, APRENDIDAS_TOPE)
+            self._aprendida = nueva if self._aprendida is None else self._aprendida * (1 - peso) + nueva * peso
+            self._aprendidas += 1
+            self._sin_guardar += 1
+            if self._sin_guardar >= GUARDAR_CADA:
+                self._guardar_aprendida()
+        return True
+
+    def _guardar_aprendida(self) -> None:
+        import jarvis_respaldo
+
+        try:
+            datos = json.loads(self.ruta_huella.read_text(encoding="utf-8"))
+            datos.update(aprendida=[round(float(v), 6) for v in self._aprendida], aprendidas=self._aprendidas)
+            jarvis_respaldo.escribir_seguro(self.ruta_huella, json.dumps(datos))
+            self._sin_guardar = 0
+        except (OSError, ValueError):
+            logging.warning("No se pudo guardar lo aprendido de tu voz.", exc_info=True)
+        if self._aprendidas == APRENDIDAS_MINIMO:
+            logging.info("Solo mi voz: ya aprendí de %d frases tuyas; desde ahora también comparo con eso.", self._aprendidas)
 
     def borrar_huella(self) -> None:
         self.ruta_huella.unlink(missing_ok=True)
         self._huella, self._huella_leida = None, True
+        self._aprendida, self._aprendidas, self._sin_guardar = None, 0, 0
 
     def buscar_tramo(self, muestras: np.ndarray, exigencia: str, *,
                      de_punta_a_punta: bool = False) -> tuple[int, int, float] | None:
@@ -288,7 +349,7 @@ class Verificador:
                 parecidos.append(None)
                 continue
             huella, _ = self.huella_de(muestras[inicio:inicio + ventana])
-            parecidos.append(similitud(huella, propia) if huella is not None else None)
+            parecidos.append(self.parecido(huella) if huella is not None else None)
         umbral = umbral_para(exigencia, VENTANA_TRAMO)  # ventana corta: con el descuento
         validos = [(p, i) for i, p in enumerate(parecidos) if p is not None and p >= umbral]
         if not validos:
@@ -317,5 +378,6 @@ class Verificador:
         huella, segundos = self.huella_de(leer_wav(ruta_wav))
         if huella is None:
             return Resultado(corta_pasa, None, segundos)
-        valor = similitud(huella, propia)
-        return Resultado(valor >= umbral_para(exigencia, segundos), valor, segundos)
+        valor, original = self.parecido(huella), similitud(huella, propia)
+        self.aprender(huella, segundos)
+        return Resultado(valor >= umbral_para(exigencia, segundos), valor, segundos, original)

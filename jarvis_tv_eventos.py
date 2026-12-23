@@ -23,6 +23,7 @@ import jarvis_routines as rutinas
 import jarvis_tv
 
 PAQUETE_ENTRADA = "com.tcl.tv"  # lo que informa la TCL al mostrar una entrada HDMI
+INICIAL = "inicial"  # la tele ya estaba en esa entrada cuando Jarvis la vio por primera vez
 PAQUETE_PROTECTOR = "com.google.android.apps.tv.dreamx"
 
 
@@ -35,7 +36,9 @@ class VigiaTV:
         self.entrada: str | None = None  # «hdmi2» mientras muestra esa entrada
         self.pedir_entrada = False       # la última observación pasó a una entrada: hay que preguntar cuál
         # Ya estaba en una entrada al abrir Jarvis: la primera que se lea solo se anota (2026-12-10: al iniciar
-        # Jarvis con la tele en HDMI 2 saltaba la rutina «al cambiar a HDMI 2»).
+        # Jarvis con la tele en HDMI 2 saltaba la rutina «al cambiar a HDMI 2»). 2026-12-22: se informa como «inicial»: si la
+        # tele ya estaba ahí cuando Jarvis se conectó, el monitor quedaba sin extender. Con esa marca solo corren las
+        # rutinas que únicamente acomodan monitores: si ya están así, no preguntan.
         self._entrada_inicial = False
 
     def _detalle(self, paquete: str) -> str:
@@ -98,12 +101,12 @@ class VigiaTV:
         if not self.en_entrada():
             return []
         if recien:
-            self.entrada = entrada
+            self.entrada, self._entrada_inicial = entrada, False
             return [(rutinas.DISPARADOR_TELE_ENTRADA, entrada or "")]
         if entrada and entrada != self.entrada:
             self.entrada = entrada
             if self._entrada_inicial:
                 self._entrada_inicial = False
-                return []
+                return [(rutinas.DISPARADOR_TELE_ENTRADA, f"{entrada}|{INICIAL}")]
             return [(rutinas.DISPARADOR_TELE_ENTRADA, entrada)]
         return []
