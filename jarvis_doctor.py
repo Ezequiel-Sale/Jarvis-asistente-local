@@ -264,7 +264,7 @@ def consultar(question: str, hours: int = 48) -> str:
 
 _PREFIJO = r"^(?:(?:hey|oye)\s+)?(?:jarvis\s+)?(?:(?:me\s+)?(?:podes|puedes|podrias)\s+(?:decir|fijarte|revisar)\s+)?"
 _CUELGUE = re.compile(_PREFIJO + r"(?:por\s*que|que\s+paso\s+que)\s+(?:se\s+)?(?:colgo|tildo|apago|reinicio|trabo|cayo|"
-                      r"crasheo)\s*(?:la\s+pc|la\s+compu\w*|el\s+equipo|windows)?"
+                      r"crasheo)\s*(?:(?:la|mi)\s+pc|(?:la|mi)\s+compu\w*|(?:el|mi)\s+equipo|windows)?"
                       r"(?:\s+(?:anoche|ayer|hoy|recien|esta\s+manana|esta\s+noche|antes))?$")
 _DISCOS = re.compile(_PREFIJO + r"(?:esta|estan|como\s+esta|como\s+estan)\s+(?:sano|sanos|bien)?\s*"
                      r"(?:el\s+disco|los\s+discos|el\s+ssd|el\s+disco\s+duro)(?:\s+(?:sano|sanos|bien))?$")
@@ -272,13 +272,31 @@ _ERRORES = re.compile(_PREFIJO + r"(?:hubo|hay|tuve|tuvo)\s+(?:algun\s+)?(?:erro
                       r"(?:\s+en\s+(?:la\s+pc|la\s+compu\w*|el\s+equipo|windows))?"
                       r"(?:\s+(?:hoy|ayer|anoche|esta\s+semana|ultimamente))?$")
 
+# «Revisa los errores recientes», «Revisa la salud de los discos», «Recién se reinició mi PC. Revisa por qué fue.»
+# (2026-12-23, desde el celular: iban a la IA, de 8 a 30 s). «… más en detalle» sigue siendo de la IA.
+_REVISA = _PREFIJO + r"(?:revis|fijate|mir|mostr|muestr|chequ|verific|comprob|comprueb|analiz)\w*\s+"
+_CUANDO = r"(?:\s+(?:de\s+)?(?:hoy|ayer|anoche|(?:de\s+)?esta\s+semana|recientes?|ultimos|ultimas))?"
+_DE_LA_PC = r"(?:\s+(?:de|en)\s+(?:(?:la|mi)\s+(?:pc|compu\w*)|(?:el|mi)\s+equipo|windows)|\s+del\s+equipo)?"
+_REVISA_DISCOS = re.compile(_REVISA + r"(?:(?:la\s+salud|el\s+estado)\s+(?:de\s+(?:los|mis)\s+discos?|del\s+(?:disco(?:\s+duro)?|ssd))"
+                            r"|(?:los|mis)\s+discos|el\s+(?:disco(?:\s+duro)?|ssd))$")
+_REVISA_ERRORES = re.compile(_REVISA + r"(?:si\s+(?:hay|hubo)\s+|(?:los|las)\s+)?(?:ultimos\s+|ultimas\s+)?(?:errores|fallas)"
+                             + _DE_LA_PC + _CUANDO + _DE_LA_PC + "$")
+_REVISA_CUELGUES = re.compile(_REVISA + r"(?:los\s+)?(?:ultimos\s+)?(?:crash(?:es)?|cuelgues|reinicios|apagones)"
+                              + _DE_LA_PC + _CUANDO + _DE_LA_PC + "$")
+_EQUIPO = r"(?:(?:la|mi)\s+(?:pc|compu\w*)|(?:el|mi)\s+equipo|windows)"
+_SE_COLGO = r"se\s+(?:me\s+)?(?:colgo|tildo|apago|reinicio|trabo|crasheo)"
+_RECIEN = r"(?:\s+(?:sol[ao]|recien|hoy|ayer|anoche|de\s+la\s+nada))*"
+_PASO_Y_REVISA = re.compile(
+    _PREFIJO + r"(?:(?:recien|hoy|ayer|anoche)\s+)?(?:" + _SE_COLGO + r"\s+" + _EQUIPO + "|" + _EQUIPO + r"\s+" + _SE_COLGO + ")"
+    + _RECIEN + r"\s+(?:(?:revis|fijate|mir|averigu|decime|dime)\w*\s+)?por\s*que(?:\s+(?:fue|paso|habra\s+sido))?$")
+
 
 def detectar(texto: str) -> tuple[str, dict[str, object]] | None:
     consulta = _normal(texto or "")
-    if _CUELGUE.match(consulta):
+    if _CUELGUE.match(consulta) or _REVISA_CUELGUES.match(consulta) or _PASO_Y_REVISA.match(consulta):
         return ("pc_doctor", {"question": "crashes", "hours": 24 * 7 if "semana" in consulta else 48})
-    if _DISCOS.match(consulta):
+    if _DISCOS.match(consulta) or _REVISA_DISCOS.match(consulta):
         return ("pc_doctor", {"question": "disks"})
-    if _ERRORES.match(consulta):
+    if _ERRORES.match(consulta) or _REVISA_ERRORES.match(consulta):
         return ("pc_doctor", {"question": "errors", "hours": 24 * 7 if "semana" in consulta else 24})
     return None

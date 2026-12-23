@@ -86,6 +86,19 @@ class FrasesTests(unittest.TestCase):
         self.assertEqual(d.detectar("¿Hubo errores esta semana?"), ("pc_doctor", {"question": "errors", "hours": 168}))
         self.assertIsNone(d.detectar("¿Por qué se apagó la tele?"))
 
+    def test_check_phrases(self):
+        for frase, pregunta in (("Revisa los errores recientes", "errors"), ("revisá si hubo errores en la pc hoy", "errors"),
+                                ("Revisa la salud de los discos", "disks"), ("revisá los discos", "disks"),
+                                ("revisá los crashes", "crashes"), ("¿Por qué se reinició mi PC?", "crashes"),
+                                ("Recién se reinició mi PC. Revisa por qué fue.", "crashes"),
+                                ("mi pc se apagó sola, fijate por qué", "crashes")):
+            with self.subTest(frase=frase), banco_de_frases.aparatos_inventados():
+                ruta = banco_de_frases.ruta_de(frase)
+                self.assertEqual((ruta.herramienta, (ruta.argumentos or {}).get("question")), ("pc_doctor", pregunta))
+        for frase in ("Revisa los crashes más en detalle", "revisá los errores del código", "revisá el disco de Pink Floyd",
+                      "se reinició la tele, revisá por qué fue"):
+            self.assertIsNone(d.detectar(frase), frase)
+
     def test_routed_and_offered_by_topic(self):
         with banco_de_frases.aparatos_inventados():  # lo escrito y lo dicho pasan por el mismo enrutador
             self.assertEqual(banco_de_frases.ruta_de("¿están sanos los discos?").herramienta, "pc_doctor")

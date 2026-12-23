@@ -25,6 +25,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import jarvis_cam_ritmo
 import jarvis_docker
 
 log = logging.getLogger(__name__)
@@ -371,10 +372,81 @@ def foto_hd(camara_frigate: str) -> bytes:
 
 def vivo(camara_frigate: str, hd: bool = False):
     """El video en MJPEG (``multipart/x-mixed-replace``) para el celular: el secundario (640×720) o, con ``hd``,
-    el principal reducido a 1080 de ancho. Devuelve la respuesta HTTP abierta: se lee hasta cerrarla."""
+    el principal reducido a 1080 de ancho. Devuelve algo que se lee hasta cerrarlo, como una respuesta HTTP."""
     sufijo = "_vivo_hd" if hd else "_vivo"
     url = f"http://127.0.0.1:{PUERTO_GO2RTC}/api/stream.mjpeg?src={urllib.parse.quote(camara_frigate)}{sufijo}"
-    return urllib.request.urlopen(url, timeout=15)  # noqa: S310 (127.0.0.1)
+
+    def abrir():
+        return urllib.request.urlopen(url, timeout=15)  # noqa: S310 (127.0.0.1)
+
+    # En alta no hace falta el puente: la app deja el video chico a la vista hasta que llega el grande.
+    return VivoConPuente(abrir, None if hd else lambda: cuadro(camara_frigate))
+
+
+PAUSA_PUENTE = 0.2  # Frigate analiza 5 cuadros por segundo: más seguido repetiría la misma imagen
+
+
+class VivoConPuente:
+    """El video en vivo con imagen desde el primer instante y a ritmo parejo (2026-12-23, pedidos del usuario:
+    tardaba en conectar y andaba a saltos).
+
+    La cámara manda un cuadro completo cada ~4 s y sin él no hay video, así que abrirlo lleva de 4 a 12 s. Mientras
+    tanto se manda la última imagen que ya tiene Frigate (30 ms), unas 5 por segundo. Después el video sale con el
+    ritmo de ``jarvis_cam_ritmo``, 2 s más tarde."""
+
+    headers = {"Content-Type": "multipart/x-mixed-replace; boundary=frame"}
+
+    def __init__(self, abrir, foto):
+        self._abrir, self._foto = abrir, foto
+        self._error = None
+        self._cerrado = threading.Event()
+        self._ritmo = jarvis_cam_ritmo.Ritmo()
+        self._ultima, self._primera = b"", True
+        threading.Thread(target=self._recibir, name="JarvisCamaraVivo", daemon=True).start()
+
+    def _recibir(self) -> None:
+        try:
+            fuente = self._abrir()
+            try:
+                pendiente = bytearray()
+                while not self._cerrado.is_set() and (trozo := fuente.read1(65536)):
+                    pendiente += trozo
+                    for imagen in jarvis_cam_ritmo.separar_jpeg(pendiente):
+                        self._ritmo.poner(imagen)
+            finally:
+                fuente.close()
+        except Exception as error:
+            self._error = error
+        finally:
+            self._ritmo.terminar()
+
+    def read(self, cuanto: int = 0) -> bytes:
+        """La próxima imagen, cuando toca mostrarla (``cuanto`` no se usa). Vacío si el video terminó."""
+        while self._foto is not None and not self._ritmo.listo():
+            if not self._primera:
+                self._cerrado.wait(PAUSA_PUENTE)
+            self._primera = False
+            try:
+                foto = self._foto()
+            except Exception:
+                continue  # sin imagen todavía: se espera el video
+            if foto and foto != self._ultima:
+                self._ultima = foto
+                return self._parte(foto)
+        imagen = self._ritmo.sacar()
+        if imagen is None:
+            if self._error is not None:
+                raise OSError(f"Se cortó el video: {self._error}")
+            return b""
+        return self._parte(imagen)
+
+    @staticmethod
+    def _parte(imagen: bytes) -> bytes:
+        return b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n%s\r\n" % (len(imagen), imagen)
+
+    def close(self) -> None:
+        self._cerrado.set()  # el hilo que recibe cierra la conexión
+        self._ritmo.terminar(descartar=True)
 
 
 # Los clips de Frigate son el video principal tal cual (2304×2592, H.264 nivel 5.1): muchos celulares no

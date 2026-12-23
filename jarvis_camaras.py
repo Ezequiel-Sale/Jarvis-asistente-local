@@ -242,6 +242,10 @@ class Central:
             worker = jarvis_cam_video.CaptureWorker(url, camara["nombre"], prefer=calidad)
             worker.jarvis_url = url
             worker.lens = self.estado(camara).lente
+            if f":{jarvis_cam_video.RESTREAM_PORT}/" in url:  # por Frigate: su última imagen, mientras abre el video
+                import jarvis_frigate
+
+                worker.still = lambda nombre=jarvis_frigate.nombre_frigate(camara): jarvis_frigate.cuadro(nombre)
             self._videos[ip] = worker
             worker.start()
         else:

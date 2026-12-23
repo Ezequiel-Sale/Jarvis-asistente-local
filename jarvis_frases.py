@@ -111,6 +111,7 @@ _VOS = {"poner": "poné", "hacer": "hacé", "decir": "decí", "ir": "andá", "tr
 # Rodeos: «¿me podés abrir…?», «quiero que abras…», «necesito abrir…», «hacé el favor de…».
 _ENTRADA = re.compile(
     r"^(?:(?:hey|ey|oye|che|eh|ah|bueno|dale|ok|okay|listo|entonces|ahora|por\s+favor|porfa(?:vor)?|a\s+ver|mir[aá]"
+    r"|pregunta(?=\s*[:,])"  # «Pregunta: ¿el undervolt está activado?» (2026-12-22)
     r"|(?:a?jarvis|jatvis|yarvis|jarbis|jarvi|charvis|llarvis|harvis))(?:\s*[,:;.…]+\s*|\s+))+",
     re.IGNORECASE)
 _RODEO = re.compile(

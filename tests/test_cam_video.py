@@ -1,7 +1,10 @@
+import threading
 import time
 import unittest
+
 from unittest import mock
 
+import cv2
 import numpy as np
 
 import jarvis_cam_video
@@ -79,6 +82,34 @@ class CaptureWorkerTests(unittest.TestCase):
             finally:
                 worker.stop()
         self.assertIn("subtype=1", opened[0])
+
+    def test_shows_frigates_last_image_until_the_video_opens(self):
+        abierto = threading.Event()
+        foto = cv2.imencode(".png", np.full((72, 64, 3), 200, np.uint8))[1].tobytes()
+
+        def fake_open(url, timeout_ms):
+            abierto.wait(5)
+            return FakeCapture(True, 10_000)
+
+        pedidas = []
+        with mock.patch.object(jarvis_cam_video, "_open_rtsp_stream", fake_open), \
+                mock.patch.object(jarvis_cam_video, "BRIDGE_SECONDS", 0.01):
+            worker = CaptureWorker("rtsp://127.0.0.1:8554/frente", "test")
+            worker.still = lambda: pedidas.append(1) or foto
+            worker.start()
+            try:
+                self.assertTrue(wait_for(lambda: worker.latest_frame()[0] is not None))
+                self.assertIs(worker.phase, StreamPhase.CONNECTING)  # todavía no es el video
+                self.assertEqual(worker.latest_frame()[0].shape, (72, 64, 3))
+                abierto.set()
+                self.assertTrue(wait_for(lambda: worker.phase is StreamPhase.LIVE))
+                time.sleep(0.05)
+                antes = len(pedidas)
+                time.sleep(0.1)
+                self.assertEqual(len(pedidas), antes)  # con el video andando no se piden más fotos
+            finally:
+                abierto.set()
+                worker.stop()
 
     def test_backoff_when_nothing_opens_and_retry_now(self):
         calls = []

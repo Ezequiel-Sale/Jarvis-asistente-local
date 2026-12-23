@@ -121,6 +121,12 @@ class OrdenesNuevasTests(ConBanco):
             with self.subTest(frase=frase):
                 self.directa(frase, herramienta, argumentos)
 
+    def test_misheard_and_announced(self) -> None:
+        self.directa("Entre la luz de la PC", "lights_control", {"light": "la pc", "action": "on"})
+        self.directa("Pregunta: el underbolt está activado?", "get_gpu_profile_status")
+        self.directa("Aplique el Wunderbolt", "apply_gpu_profile")
+        self.assertIsNone(banco.ruta_de("entre la luz y la sombra").tipo)
+
     def test_music_by_artist(self) -> None:
         self.assertEqual(banco.ruta_de("poné una canción de La Renga").argumentos, ("La Renga", 1))
         self.assertEqual(banco.ruta_de("poné algo de cuarteto").argumentos, ("cuarteto", 1))

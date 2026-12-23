@@ -451,6 +451,44 @@ class CelularTests(unittest.TestCase):
         fuente.close.assert_called_once()
         self.servicio.vivo.assert_called_with("frente", False)
 
+    def test_en_vivo_manda_la_ultima_imagen_hasta_que_abre_el_video(self):
+        import threading
+
+        abre, fuente = threading.Event(), Mock()
+        fuente.read1.side_effect = [b"--frame\r\n\xff\xd8VID", b"EO\xff\xd9\r\n", b""]
+        fotos = iter([b"F1", b"F1", OSError("Frigate ocupado"), b"F2"])
+
+        def foto():
+            valor = next(fotos, b"F2")
+            if isinstance(valor, Exception):
+                raise valor
+            if valor == b"F2":
+                abre.set()
+            return valor
+
+        with patch.object(F, "PAUSA_PUENTE", 0.01):
+            vivo = F.VivoConPuente(lambda: (abre.wait(5), fuente)[1], foto)
+            self.assertIn(b"\r\n\r\nF1\r\n", vivo.read())
+            self.assertIn(b"\r\n\r\nF2\r\n", vivo.read())  # la repetida no se manda y el error no corta
+            self.assertIn(b"Content-Length: 9\r\n\r\n\xff\xd8VIDEO\xff\xd9\r\n", vivo.read())
+            self.assertEqual(vivo.read(), b"")
+        vivo.close()
+        fuente.close.assert_called_once()
+
+    def test_en_vivo_que_no_abre_o_se_cierra_antes(self):
+        import threading
+
+        vivo = F.VivoConPuente(Mock(side_effect=TimeoutError()), None)
+        with self.assertRaises(OSError):
+            vivo.read()
+        abre, cerrada, fuente = threading.Event(), threading.Event(), Mock()
+        fuente.close.side_effect = cerrada.set
+        vivo = F.VivoConPuente(lambda: (abre.wait(5), fuente)[1], lambda: b"F")
+        vivo.close()  # el celular cerró la vista mientras abría: la conexión no puede quedar colgada
+        abre.set()
+        self.assertTrue(cerrada.wait(5))
+        self.assertEqual(vivo.read(), b"")
+
     def _token(self):
         from test_movil import _vincular
 

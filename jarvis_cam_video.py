@@ -16,6 +16,8 @@ from enum import Enum
 import cv2
 import numpy as np
 
+import jarvis_cam_ritmo
+
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 import os
 
@@ -46,6 +48,8 @@ def _rtsp_quality_urls(url):
 
 
 def _open_rtsp_stream(url, timeout_ms=10000):
+    if f":{RESTREAM_PORT}/" in url:  # las GEOTEK por Frigate: llega a los golpes, se muestra parejo
+        return jarvis_cam_ritmo.CapturaPareja(url, timeout_ms / 1000)
     os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
     return cv2.VideoCapture(
         url,
@@ -80,6 +84,7 @@ log = logging.getLogger(__name__)
 BASE_RETRY_SECONDS = 1.0
 MAX_RETRY_SECONDS = 30.0
 OPEN_TIMEOUT_MS = 5000
+BRIDGE_SECONDS = 0.2
 
 
 class StreamPhase(Enum):
@@ -179,6 +184,7 @@ class CaptureWorker:
         self.quality = None
         self.using_fallback = False
         self.retry_at = None  # time.monotonic() del próximo reintento
+        self.still = None  # función que da la última imagen (JPEG) al instante, para no esperar en negro
         self.lens = "both"
         # Zoom digital de Jarvis (2026-12-14): (factor, centro x, centro y), el centro como fracción del cuadro
         # (ya separadas las lentes). Se recorta el cuadro original antes de escalar, para perder lo menos posible.
@@ -263,7 +269,10 @@ class CaptureWorker:
         """Reproduce `url` hasta que falle. Devuelve True si llegó a mostrar video."""
         cap = None
         got_frames = False
+        opened = threading.Event()
         try:
+            if self.still is not None:
+                threading.Thread(target=self._bridge, args=(opened,), name=f"Bridge-{self.label}", daemon=True).start()
             cap = _open_rtsp_stream(url, timeout_ms=OPEN_TIMEOUT_MS)
             if not cap.isOpened():
                 log.info("%s: no se pudo abrir %s", self.label, self.quality or "stream")
@@ -274,6 +283,7 @@ class CaptureWorker:
                     if got_frames:
                         log.info("%s: stream interrumpido", self.label)
                     return got_frames
+                opened.set()
                 self._publish(frame)
                 if not got_frames:
                     got_frames = True
@@ -282,9 +292,26 @@ class CaptureWorker:
         except Exception:
             log.exception("%s: error de captura", self.label)
         finally:
+            opened.set()
             if cap is not None:
                 cap.release()
         return got_frames
+
+    def _bridge(self, opened):
+        """Mientras se abre el video (4–6 s: hay que esperar el próximo cuadro completo de la cámara), muestra la
+        última imagen que ya tiene Frigate, unas 5 por segundo (2026-12-23)."""
+        last = None
+        while not (opened.is_set() or self._stop.is_set()):
+            try:
+                data = self.still()
+                if data and data != last:
+                    last = data
+                    frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+                    if frame is not None and not opened.is_set():
+                        self._publish(frame)
+            except Exception as error:
+                log.debug("%s: sin imagen inmediata (%s)", self.label, error)
+            opened.wait(BRIDGE_SECONDS)
 
     def _publish(self, frame):
         frame = split_lenses(frame, self.lens)
