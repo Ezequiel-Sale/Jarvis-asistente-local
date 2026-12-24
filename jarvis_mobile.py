@@ -1184,6 +1184,7 @@ class ServidorMovil:
             raiz = jarvis_aura3d.carpeta().resolve()
             archivo = (raiz / ruta[len("/api/aura3d/archivos/"):]).resolve()
             if raiz not in archivo.parents or archivo.suffix not in jarvis_aura3d.ARCHIVOS or not archivo.is_file():
+                logging.warning("AURA 3D: el celular pidió un archivo que no existe: %r.", ruta[-80:])
                 raise _Error(404, "Ese archivo de la habitación no existe.")
             return 200, jarvis_aura3d.ARCHIVOS[archivo.suffix], archivo.read_bytes()
         if metodo == "GET" and ruta == "/api/aura3d/estado":

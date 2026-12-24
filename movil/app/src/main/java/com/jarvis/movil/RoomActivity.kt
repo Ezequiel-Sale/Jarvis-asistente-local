@@ -60,6 +60,7 @@ class RoomActivity : JarvisActivity() {
         notice = TextView(this).apply {
             textSize = 13f
             setTextColor(getColor(R.color.error))
+            setBackgroundColor(getColor(R.color.bg))  // tapa los botones de la vista: encima no se leía
             setPadding(dp(16), dp(12), dp(16), dp(12))
             visibility = View.GONE
         }
@@ -117,6 +118,7 @@ class RoomActivity : JarvisActivity() {
             if (url.host != "aura.jarvis") return WebResourceResponse("text/plain", "utf-8", 404, "Fuera de la habitacion", emptyMap(), ByteArrayInputStream(ByteArray(0)))
             val path = url.path?.trimStart('/').orEmpty().ifEmpty { "index.html" }
             if (!Regex("[A-Za-z0-9_./-]{1,80}").matches(path) || ".." in path) return null
+            if (path == "favicon.ico") return missing(404)  // el WebView lo pide solo; no es de la habitación
             val mime = when (path.substringAfterLast('.')) {
                 "html" -> "text/html"
                 "js" -> "text/javascript"
@@ -127,10 +129,14 @@ class RoomActivity : JarvisActivity() {
                 val bytes = jarvisApi()?.getBytes("/api/aura3d/archivos/$path", 20000) ?: return null
                 WebResourceResponse(mime, "utf-8", ByteArrayInputStream(bytes))
             } catch (e: Exception) {
-                ui.post { showNotice("No pude cargar la habitación: ${e.message ?: "sin conexión"}") }
-                WebResourceResponse("text/plain", "utf-8", 502, "Sin conexion", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                // Solo avisa si falta algo de la página: un pedido de más no es un error de la habitación (2026-12-24).
+                if (mime != "text/plain") ui.post { showNotice("No pude cargar la habitación: ${e.message ?: "sin conexión"}") }
+                missing(502)
             }
         }
+
+        private fun missing(code: Int) =
+            WebResourceResponse("text/plain", "utf-8", code, "No disponible", emptyMap(), ByteArrayInputStream(ByteArray(0)))
     }
 
     /** Lo que la página puede pedirle a la app: abrir la vista de un aparato, o prender o apagar un foco o un enchufe

@@ -212,6 +212,7 @@ class MovilTests(unittest.TestCase):
         estado, cuerpo = self.pedir("GET", "/api/aura3d/archivos/index.html")
         self.assertEqual(estado, 200)
         self.assertIn(b"escena.js", cuerpo)
+        self.assertIn(b'rel="icon" href="data:,"', cuerpo)  # sin esto algunos WebView piden favicon.ico, que no existe
         self.assertEqual(self.pedir("GET", "/api/aura3d/archivos/vendor/three.module.min.js")[0], 200)
 
 
