@@ -40,6 +40,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
@@ -101,6 +102,13 @@ class ScreenActivity : Activity() {
     private var recorder: Recorder? = null
     private var question: AlertDialog? = null
     private var questionId: String? = null
+
+    /** Las preguntas abiertas en la PC, de la más vieja a la más nueva; se muestran de a una. */
+    private var asking = emptyList<JSONObject>()
+    private val answered = HashSet<String>()
+
+    /** La pregunta que está pidiendo la huella: mientras tanto, las demás esperan. */
+    private var authenticating: String? = null
 
     @Volatile
     private var generation = 0
@@ -570,6 +578,10 @@ class ScreenActivity : Activity() {
         val client = api() ?: return
         val on = !touchpadOn
         if (!on) setTouchpad(false)
+        // Si se pudo tocar el botón, no hay ninguna huella a la vista: nada de antes puede trabar este pedido.
+        Lock.cancel()
+        authenticating = null
+        answered.clear()
         thread {
             try {
                 val reply = client.postJson("/api/control", JSONObject().put("on", on))
@@ -752,6 +764,12 @@ class ScreenActivity : Activity() {
         mic.iconButton(R.drawable.ic_mic)
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        question?.dismiss()
+        question = null
+    }
+
     private fun loadMonitors(client: Api, mine: Int) {
         try {
             val reply = client.getJson("/api/screens")
@@ -929,25 +947,20 @@ class ScreenActivity : Activity() {
                 val initial = last < 0
                 val reply = client.getJson("/api/events?since=$last&wait=${if (initial) 0 else 25}", 40000)
                 last = reply.getInt("last")
-                if (initial) continue  // lo anterior ya se vio en el chat
-                val events = reply.getJSONArray("events")
-                val pending = if (reply.isNull("pending")) null else reply.optString("pending")
+                val events = if (initial) JSONArray() else reply.getJSONArray("events")  // lo anterior ya se vio en el chat
                 ui.post {
                     if (mine != generation) return@post
+                    if (initial) setTouchpad(reply.optBoolean("control"))
                     for (i in 0 until events.length()) {
                         val event = events.getJSONObject(i)
                         val text = event.optString("text")
                         when (event.optString("type")) {
                             "live", "assistant", "notice" ->
                                 if (text.isNotEmpty() && !event.optBoolean("camera")) showReply(text)
-                            "question" -> if (event.optString("qid") == pending) ask(event)
                             "control" -> setTouchpad(event.optBoolean("active"))
-                            "resolved" -> if (event.optString("qid") == questionId) {
-                                question?.dismiss()
-                                question = null
-                            }
                         }
                     }
+                    syncQuestions(reply.optJSONArray("questions"))
                 }
             } catch (e: ApiException) {
                 if (e.code == 401) return
@@ -963,30 +976,80 @@ class ScreenActivity : Activity() {
         reply.visibility = View.VISIBLE
     }
 
-    private fun ask(event: JSONObject) {
-        val qid = event.optString("qid")
-        question?.dismiss()
-        questionId = qid
-        fun answer(approve: Boolean) {
-            val client = api()
-            thread {
-                try {
-                    client?.postJson("/api/answer", JSONObject().put("qid", qid).put("approve", approve))
-                } catch (e: Exception) {
-                    ui.post { toast(e.message ?: "No pude enviar la respuesta.") }
+    /**
+     * Lo que la PC sigue esperando. Una pregunta nueva no tapa a la que se está respondiendo ni a su huella:
+     * espera su turno (2026-12-24: la de una rutina dejaba sin poder aprobar el control del mouse).
+     */
+    private fun syncQuestions(open: JSONArray?) {
+        asking = if (open == null) emptyList() else List(open.length()) { open.getJSONObject(it) }
+        val ids = asking.map { it.optString("qid") }.toSet()
+        answered.retainAll(ids)
+        if (questionId != null && questionId !in ids) {  // se respondió en la PC, o venció
+            question?.dismiss()
+            question = null
+            questionId = null
+        }
+        if (authenticating != null && authenticating !in ids) {
+            authenticating = null
+            Lock.cancel()
+        }
+        showNextQuestion()
+    }
+
+    private fun showNextQuestion() {
+        if (question != null || authenticating != null || isFinishing || isDestroyed) return
+        ask(asking.firstOrNull { it.optString("qid") !in answered } ?: return)
+    }
+
+    private fun answer(qid: String, approve: Boolean) {
+        val client = api() ?: return
+        answered += qid
+        thread {
+            try {
+                client.postJson("/api/answer", JSONObject().put("qid", qid).put("approve", approve))
+            } catch (e: Exception) {
+                ui.post {
+                    toast(if (e is ApiException) e.message ?: "No pude enviar la respuesta."
+                          else "No pude enviar la respuesta: prueba otra vez.")
+                    if (e !is ApiException) {  // sin conexión: la pregunta sigue abierta
+                        answered -= qid
+                        showNextQuestion()
+                    }
                 }
             }
         }
+        showNextQuestion()
+    }
+
+    private fun ask(event: JSONObject) {
+        val qid = event.optString("qid")
+        questionId = qid
         question = AlertDialog.Builder(this)
             .setTitle("Jarvis pregunta")
             .setMessage(event.optString("text"))
             .setPositiveButton(event.optString("yes", "SÍ")) { _, _ ->
+                question = null
+                questionId = null
                 if (event.optBoolean("high")) {
+                    authenticating = qid
                     Lock.authenticate(this, "Confirmar acción", event.optString("text").take(120),
-                        onSuccess = { answer(true) })
-                } else answer(true)
+                        onSuccess = {
+                            if (authenticating == qid) authenticating = null
+                            answer(qid, true)
+                        },
+                        onFail = {  // cancelada o no reconocida: vuelve a preguntar
+                            if (authenticating == qid) {
+                                authenticating = null
+                                showNextQuestion()
+                            }
+                        })
+                } else answer(qid, true)
             }
-            .setNegativeButton(event.optString("no", "NO")) { _, _ -> answer(false) }
+            .setNegativeButton(event.optString("no", "NO")) { _, _ ->
+                question = null
+                questionId = null
+                answer(qid, false)
+            }
             .setCancelable(false)
             .show()
     }

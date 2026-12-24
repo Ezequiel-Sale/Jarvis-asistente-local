@@ -222,6 +222,7 @@ class Vinculacion:
             self._guardar(PREFERENCIA_DISPOSITIVOS, "[]")
 
 
+VIDA_PREGUNTA = 310.0  # s que una confirmación sigue en el celular si nadie la cierra (la más larga espera 300)
 INTERVALO_EN_VIVO = 0.4  # segundos entre actualizaciones de la respuesta en vivo
 
 
@@ -373,7 +374,9 @@ class ServidorMovil:
         self._imagenes: dict[str, bytes] = {}
         self._fotos: dict[str, bytes] = {}  # fotos de los avisos (cámaras), en orden de llegada
         self._foto_numero = 0
-        self._pendiente: str | None = None
+        # Preguntas sin responder, en orden de llegada (2026-12-24: había lugar para una sola y la de una rutina
+        # dejaba sin respuesta posible a la del mouse).
+        self._abiertas: dict[str, dict] = {}
         self._http: ThreadingHTTPServer | None = None
         self.direccion: str | None = None
         self._vivo_enviado = 0.0  # última vez que se publicó la respuesta en vivo
@@ -483,16 +486,38 @@ class ServidorMovil:
     def pregunta(self, qid: str, texto: str, si: str, no: str, imagen: bytes | None = None,
                  alto_riesgo: bool = False) -> None:
         """``alto_riesgo``: el celular pide huella antes de enviar el SÍ."""
-        self._imagenes.clear()
         if imagen:
             self._imagenes[qid] = imagen
-        self._pendiente = qid
-        self.registro.publicar("question", qid=qid, text=texto, yes=si, no=no, image=bool(imagen),
-                               high=bool(alto_riesgo))
+        datos = {"qid": qid, "text": texto, "yes": si, "no": no, "image": bool(imagen), "high": bool(alto_riesgo)}
+        self._abiertas[qid] = {"datos": datos, "desde": time.monotonic()}
+        self.registro.publicar("question", **datos)
+
+    def repetir_pregunta(self, qid: str) -> bool:
+        """Vuelve a mostrar en el celular una pregunta que sigue abierta (y renueva su plazo)."""
+        abierta = self._abiertas.pop(qid, None)
+        if abierta is None:
+            return False
+        self._abiertas[qid] = {**abierta, "desde": time.monotonic()}
+        self.registro.publicar("question", **abierta["datos"])
+        return True
+
+    def preguntas_abiertas(self, ahora: float | None = None) -> list[dict]:
+        """Las que todavía se pueden responder, de la más vieja a la más nueva."""
+        ahora = time.monotonic() if ahora is None else ahora
+        for qid, abierta in list(self._abiertas.items()):
+            if ahora - abierta["desde"] > VIDA_PREGUNTA:  # nadie la cerró: no queda para siempre en el celular
+                self._abiertas.pop(qid, None)
+                self._imagenes.pop(qid, None)
+        return [abierta["datos"] for abierta in list(self._abiertas.values())]
+
+    @property
+    def _pendiente(self) -> str | None:
+        """La última pregunta abierta (la app anterior al 2026-12-24 solo conoce esta)."""
+        abiertas = self.preguntas_abiertas()
+        return abiertas[-1]["qid"] if abiertas else None
 
     def pregunta_resuelta(self, qid: str, texto: str) -> None:
-        if self._pendiente == qid:
-            self._pendiente = None
+        self._abiertas.pop(qid, None)
         self._imagenes.pop(qid, None)
         self.registro.publicar("resolved", qid=qid, text=texto)
 
@@ -879,7 +904,8 @@ class ServidorMovil:
                 raise _Error(400, "Parámetros no válidos.") from error
             eventos = self.registro.desde(desde, espera)
             return self._json({"events": eventos, "last": self.registro.ultimo,
-                               "busy": bool(self.ocupado()), "pending": self._pendiente})
+                               "busy": bool(self.ocupado()), "pending": self._pendiente,
+                               "questions": self.preguntas_abiertas(), "control": self.control_activo()})
         if metodo == "GET" and ruta.startswith("/api/image/"):
             imagen = self._fotos.get(ruta.rsplit("/", 1)[1])
             if imagen is None:
@@ -907,8 +933,6 @@ class ServidorMovil:
                 elif not self.control_permitido():
                     raise _Error(403, "El control desde el celular está desactivado en los Ajustes de Jarvis.")
                 elif not self.control_activo():
-                    if self.ocupado() and self._pendiente is not None:
-                        raise _Error(409, "Jarvis está esperando otra confirmación.")
                     self.eventos_app.put(("mobile_control_request",))
                     return self._json({"allowed": True, "active": False, "pending": True})
             return self._json({"allowed": bool(self.control_permitido()), "active": self.control_activo()})
@@ -1215,7 +1239,7 @@ class ServidorMovil:
         if metodo == "POST" and ruta == "/api/answer":
             datos = self._cuerpo_json(cuerpo)
             qid = str(datos.get("qid", ""))
-            if qid != self._pendiente:
+            if all(p["qid"] != qid for p in self.preguntas_abiertas()):
                 raise _Error(409, "Esa confirmación ya se respondió o venció.")
             self.eventos_app.put(("mobile_answer", qid, bool(datos.get("approve"))))
             return self._json({"ok": True})

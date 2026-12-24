@@ -93,6 +93,8 @@ class AvisoFlotante:
         self._pregunta: tuple[str, object, object] | None = None
         self._pasos: list[tuple[str, str, str]] = []  # (texto, riesgo, color del tema)
         self._botones = ("SÍ", "NO")
+        self._clave: object = None  # de quién es la pregunta que se ve
+        self._debajo: list[tuple] = []  # las que esperan: (clave, pregunta, pasos, botones)
 
     # --- API -------------------------------------------------------------------
 
@@ -110,20 +112,33 @@ class AvisoFlotante:
         self._estado = ""
         self._mostrar(fijo=False, segundos=segundos_visible(self._respuesta))
 
-    def pregunta(self, texto: str, al_si, al_no, *, pasos=(), si: str = "SÍ", no: str = "NO") -> None:
+    def pregunta(self, texto: str, al_si, al_no, *, pasos=(), si: str = "SÍ", no: str = "NO",
+                 clave: object = None) -> None:
         """Confirmación pendiente: queda visible hasta que se responda.
 
         ``pasos``: (texto, riesgo, color) de cada paso de un plan, para aprobarlo o cancelarlo sin
-        abrir Jarvis (2026-11-20, pedido del usuario: con Jarvis minimizado solo se veía la pregunta)."""
+        abrir Jarvis (2026-11-20, pedido del usuario: con Jarvis minimizado solo se veía la pregunta).
+        Si ya había otra (con otra ``clave``), espera debajo y vuelve cuando esta se responda."""
+        if self._pregunta is not None and clave is not self._clave:
+            self._debajo.append((self._clave, self._pregunta, self._pasos, self._botones))
+        self._clave = clave
         self._pregunta = (recortar(texto, 160), al_si, al_no)
         self._pasos = [(recortar(p[0], 120), p[1], p[2]) for p in pasos]
         self._botones = (si, no)
         self._respuesta = ""  # la respuesta anterior ya no viene al caso
         self._mostrar(fijo=True)
 
-    def quitar_pregunta(self, resultado: str = "") -> None:
+    def quitar_pregunta(self, resultado: str = "", clave: object = None) -> None:
+        if clave is not None and clave is not self._clave:  # no es la que se ve
+            self._debajo = [d for d in self._debajo if d[0] is not clave]
+            return
         if self._pregunta is None:
             return
+        if self._debajo:
+            self._clave, self._pregunta, self._pasos, self._botones = self._debajo.pop()
+            self._mostrar(fijo=True)
+            return
+        self._clave = None
         self._pregunta = None
         self._pasos = []
         self._botones = ("SÍ", "NO")

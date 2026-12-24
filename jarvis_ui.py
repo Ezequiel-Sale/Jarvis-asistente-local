@@ -2028,7 +2028,8 @@ class JarvisUIMixin(OrbeMixin):
                 except Exception:
                     datos = None
             qid = "q" + secrets.token_hex(4)
-            self._mobile_callbacks = {qid: (aprobar_cb, rechazar_cb)}
+            # Se suman: una pregunta nueva no deja sin respuesta a otra que sigue abierta (2026-12-24).
+            self._mobile_callbacks = {**getattr(self, "_mobile_callbacks", {}), qid: (aprobar_cb, rechazar_cb)}
             movil.pregunta(qid, texto, si, no, datos, alto_riesgo=alto_riesgo)
             return qid
 
@@ -2352,6 +2353,7 @@ class JarvisUIMixin(OrbeMixin):
             imagen=None,
             alto_riesgo: bool | None = None,
             pasos=(),
+            foco: bool = True,
         ) -> tuple[tk.Frame, tk.Frame]:
             """Confirmación como tarjeta dentro del chat (antes eran ventanas aparte).
 
@@ -2361,12 +2363,22 @@ class JarvisUIMixin(OrbeMixin):
             resultado en lugar de los botones (``tarjeta.jarvis_resolver``).
 
             ``alto_riesgo`` (por defecto: las tarjetas rojas) hace que el celular pida
-            huella antes de aprobar.
+            huella antes de aprobar. ``foco=False``: la tarjeta no toma el teclado (hay otra esperando ENTER).
             """
             if alto_riesgo is None:
                 alto_riesgo = color == ERROR
-            aprobar_cb = al_aprobar or (lambda: self._resolve_plan_approval(True))
-            rechazar_cb = al_rechazar or (lambda: self._resolve_plan_approval(False))
+            esperada = getattr(self, "_pending_plan_reply", None)
+
+            def decidir(valor: bool) -> None:
+                # Una tarjeta vieja (contestada tarde desde el celular) nunca aprueba el plan que vino después.
+                if getattr(self, "_pending_plan_reply", None) is esperada:
+                    self._resolve_plan_approval(valor)
+                else:
+                    resolver(False, "✕  VENCIÓ")
+
+            aprobar_cb = al_aprobar or (lambda: decidir(True))
+            rechazar_cb = al_rechazar or (lambda: decidir(False))
+            clave = object()  # a qué tarjeta pertenece la pregunta del aviso flotante
             qid_movil = self._mobile_question(
                 resumen or titulo.capitalize(), aprobar, rechazar, aprobar_cb, rechazar_cb, imagen,
                 alto_riesgo=alto_riesgo,
@@ -2375,7 +2387,7 @@ class JarvisUIMixin(OrbeMixin):
             if en_aviso:
                 # En la bandeja: la pregunta va al aviso flotante y no se roba el foco.
                 self.floating.pregunta(resumen or titulo.capitalize(), aprobar_cb, rechazar_cb,
-                                       pasos=pasos, si=aprobar, no=rechazar)
+                                       pasos=pasos, si=aprobar, no=rechazar, clave=clave)
             else:
                 self._bring_chat_forward()
             fila = tk.Frame(self.messages, bg=PANEL)
@@ -2417,7 +2429,7 @@ class JarvisUIMixin(OrbeMixin):
             def resolver(aprobado: bool, texto: str | None = None) -> None:
                 aviso = getattr(self, "floating", None)
                 if aviso is not None:
-                    aviso.quitar_pregunta(texto or (f"✓ {aprobar}" if aprobado else f"✕ {rechazar}"))
+                    aviso.quitar_pregunta(texto or (f"✓ {aprobar}" if aprobado else f"✕ {rechazar}"), clave=clave)
                 if isinstance(qid_movil, str):
                     getattr(self, "_mobile_callbacks", {}).pop(qid_movil, None)
                     self.mobile.pregunta_resuelta(
@@ -2434,11 +2446,13 @@ class JarvisUIMixin(OrbeMixin):
                 tarjeta.configure(highlightbackground=BORDER)
 
             tarjeta.jarvis_resolver = resolver
+            tarjeta.jarvis_qid = qid_movil
             tarjeta.after_idle(lambda: tarjeta.winfo_exists() and self._fade_in(fila))
             for widget in (tarjeta, self._plan_approve_button, self._plan_reject_button):
                 widget.bind("<Return>", lambda _e: (aprobar_cb(), "break")[1])
                 widget.bind("<Escape>", lambda _e: (rechazar_cb(), "break")[1])
-            tarjeta.after_idle(tarjeta.focus_set)
+            if foco:
+                tarjeta.after_idle(tarjeta.focus_set)
             self.chat_canvas.after_idle(self._force_scroll_bottom)
             return tarjeta, cuerpo
 

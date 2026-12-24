@@ -69,7 +69,6 @@ class JarvisService : Service() {
     private var micAllowed = false
     private var connected = true
     private var nextAlertId = 100
-    private var pendingQuestion: String? = null
 
     @Volatile
     private var headsetAt = 0L
@@ -188,9 +187,10 @@ class JarvisService : Service() {
                     Wake.refresh(this, client)  // datos para encender la PC cuando esté apagada
                     continue  // lo anterior ya se vio
                 }
-                val pending = if (reply.isNull("pending")) null else reply.optString("pending")
+                val asked = reply.optJSONArray("questions")
+                val open = List(asked?.length() ?: 0) { asked!!.getJSONObject(it).optString("qid") }
                 val events = reply.getJSONArray("events")
-                for (i in 0 until events.length()) handle(client, events.getJSONObject(i), pending)
+                for (i in 0 until events.length()) handle(client, events.getJSONObject(i), open)
             } catch (e: ApiException) {
                 if (e.code == 401) {
                     stopSelf()
@@ -211,7 +211,7 @@ class JarvisService : Service() {
         refreshForeground()
     }
 
-    private fun handle(client: Api, event: JSONObject, pending: String?) {
+    private fun handle(client: Api, event: JSONObject, open: List<String>) {
         val text = event.optString("text")
         val visible = Lock.visible
         when (event.optString("type")) {
@@ -225,14 +225,12 @@ class JarvisService : Service() {
                     if (prefs.getBoolean("leer", false) || fromHeadset) Speaker.say(this, client, text)
                 }
             }
-            "question" -> if (!visible && event.optString("qid") == pending) notifyQuestion(event)
+            // También con otra vista de la app abierta (Luces, Música…): esas no muestran preguntas.
+            "question" -> if (!Lock.asksHere && event.optString("qid") in open) notifyQuestion(event)
             // Lo que Jarvis manda a propósito se avisa siempre, aunque la app esté a la vista.
             "file" -> notifyFile(event)
             "clipboard" -> notifyClipboard(event.optString("text"))
-            "resolved" -> if (event.optString("qid") == pendingQuestion) {
-                manager.cancel(ID_QUESTION)
-                pendingQuestion = null
-            }
+            "resolved" -> manager.cancel(event.optString("qid"), ID_QUESTION)
         }
     }
 
@@ -317,20 +315,20 @@ class JarvisService : Service() {
     private fun notifyQuestion(event: JSONObject) {
         val qid = event.optString("qid")
         val high = event.optBoolean("high")
-        pendingQuestion = qid
+        val code = 1000 + (qid.hashCode() and 0xFFFFFF) * 3  // cada pregunta, su notificación y sus botones
         val yesLabel = (if (high) "🔒 " else "") + event.optString("yes", "SÍ")
         // Riesgo alto: el SÍ abre la app para pedir la huella; si no, responde desde aquí.
         val yes = if (high) {
-            PendingIntent.getActivity(this, 11,
+            PendingIntent.getActivity(this, code,
                 Intent(this, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     .putExtra(NotifyReceiver.EXTRA_QID, qid)
                     .putExtra(NotifyReceiver.EXTRA_APPROVE, true)
                     .putExtra(NotifyReceiver.EXTRA_TEXT, event.optString("text")),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        } else NotifyReceiver.answerIntent(this, qid, true, 12)
-        val no = NotifyReceiver.answerIntent(this, qid, false, 13)
-        manager.notify(ID_QUESTION, Notification.Builder(this, CHANNEL_QUESTIONS)
+        } else NotifyReceiver.answerIntent(this, qid, true, code + 1)
+        val no = NotifyReceiver.answerIntent(this, qid, false, code + 2)
+        manager.notify(qid, ID_QUESTION, Notification.Builder(this, CHANNEL_QUESTIONS)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle("Jarvis pregunta")
             .setContentText(event.optString("text"))

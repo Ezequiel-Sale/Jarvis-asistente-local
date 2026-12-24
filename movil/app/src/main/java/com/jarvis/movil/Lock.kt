@@ -32,8 +32,24 @@ object Lock {
     private var started = 0
     private var hiddenAt = 0L
     private var unlocked = false
-    private var pending: (() -> Unit)? = null
-    private var pendingFail: (() -> Unit)? = null
+    /**
+     * El pedido de huella que está a la vista. Hay uno solo: Android cancela el anterior si se pide otro,
+     * así que el que llega mientras tanto espera su turno (2026-12-24).
+     */
+    private class Running(val activity: Activity, val onSuccess: () -> Unit, val onFail: () -> Unit) {
+        val signal = CancellationSignal()
+        val since = SystemClock.elapsedRealtime()
+        var done = false
+    }
+
+    private const val STALE_MS = 60_000L
+    private var running: Running? = null
+    private val waiting = ArrayDeque<() -> Unit>()
+
+    /** Si la pantalla a la vista muestra las preguntas de Jarvis (si no, van a una notificación). */
+    @Volatile
+    var asksHere = false
+        private set
 
     /** Si alguna pantalla de la app está a la vista (el servicio no notifica entonces). */
     val visible: Boolean
@@ -49,13 +65,17 @@ object Lock {
     /** Llamar en onStart de cada pantalla: tapa el contenido si hay que desbloquear. */
     fun onStart(activity: Activity, root: ViewGroup) {
         val first = started++ == 0
+        asksHere = activity is MainActivity || activity is ScreenActivity
         if (first && unlocked && SystemClock.elapsedRealtime() - hiddenAt > GRACE_MS) unlocked = false
         if (!unlocked && enabled(activity) && available(activity)) showCover(activity, root)
     }
 
     fun onStop() {
         started = maxOf(0, started - 1)
-        if (started == 0) hiddenAt = SystemClock.elapsedRealtime()
+        if (started == 0) {
+            hiddenAt = SystemClock.elapsedRealtime()
+            asksHere = false
+        }
     }
 
     private fun showCover(activity: Activity, root: ViewGroup) {
@@ -85,10 +105,26 @@ object Lock {
     }
 
     private fun unlock(activity: Activity, cover: View) {
-        authenticate(activity, "Desbloquear Jarvis", "Usa tu huella o el bloqueo del teléfono", onSuccess = {
-            unlocked = true
-            (cover.parent as? ViewGroup)?.removeView(cover)
-        })
+        authenticate(activity, "Desbloquear Jarvis", "Usa tu huella o el bloqueo del teléfono", unlocking = true,
+            onSuccess = { (cover.parent as? ViewGroup)?.removeView(cover) })
+    }
+
+    private fun end(request: Running, ok: Boolean) {
+        if (request.done) return
+        request.done = true
+        if (running === request) running = null
+        if (ok) {
+            unlocked = true  // quien puso la huella para una acción no la pone otra vez para abrir la app
+            request.onSuccess()
+        } else request.onFail()
+        while (running == null) (waiting.removeFirstOrNull() ?: return).invoke()
+    }
+
+    /** Cierra el pedido de huella a la vista (la acción venció, o quedó uno viejo): cuenta como no puesta. */
+    fun cancel() {
+        val request = running ?: return
+        request.signal.cancel()
+        end(request, false)
     }
 
     /** Pide huella; si el teléfono no tiene bloqueo, sigue sin pedir nada. */
@@ -98,12 +134,25 @@ object Lock {
         subtitle: String,
         onSuccess: () -> Unit,
         onFail: () -> Unit = {},
+        unlocking: Boolean = false,
     ) {
+        if (activity.isDestroyed || activity.isFinishing) return onFail()
+        if (unlocking && unlocked) return onSuccess()
         if (!available(activity)) {
             Toast.makeText(activity, "Tu celular no tiene bloqueo de pantalla: no puedo pedir huella.", Toast.LENGTH_LONG).show()
             onSuccess()
             return
         }
+        val current = running
+        if (current != null) {
+            if (current.activity === activity && SystemClock.elapsedRealtime() - current.since < STALE_MS) {
+                waiting.addLast { authenticate(activity, title, subtitle, onSuccess, onFail, unlocking) }
+                return
+            }
+            cancel()  // quedó de otra pantalla o de hace rato: no traba al nuevo
+        }
+        val request = Running(activity, onSuccess, onFail)
+        running = request
         if (Build.VERSION.SDK_INT >= 29) {
             val builder = BiometricPrompt.Builder(activity).setTitle(title).setSubtitle(subtitle)
             if (Build.VERSION.SDK_INT >= 30) {
@@ -114,10 +163,10 @@ object Lock {
                 @Suppress("DEPRECATION")
                 builder.setDeviceCredentialAllowed(true)
             }
-            builder.build().authenticate(CancellationSignal(), activity.mainExecutor,
+            builder.build().authenticate(request.signal, activity.mainExecutor,
                 object : BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
-                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = onFail()
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = end(request, true)
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = end(request, false)
                 })
             return
         }
@@ -126,11 +175,9 @@ object Lock {
         @Suppress("DEPRECATION")
         val intent: Intent? = keyguard?.createConfirmDeviceCredentialIntent(title, subtitle)
         if (intent == null) {
-            onSuccess()
+            end(request, true)
             return
         }
-        pending = onSuccess
-        pendingFail = onFail
         @Suppress("DEPRECATION")
         activity.startActivityForResult(intent, REQUEST_CODE)
     }
@@ -138,11 +185,7 @@ object Lock {
     /** Llamar desde onActivityResult de cada pantalla (solo se usa en Android 8–9). */
     fun onActivityResult(requestCode: Int, resultCode: Int): Boolean {
         if (requestCode != REQUEST_CODE) return false
-        val ok = pending
-        val fail = pendingFail
-        pending = null
-        pendingFail = null
-        if (resultCode == Activity.RESULT_OK) ok?.invoke() else fail?.invoke()
+        running?.let { end(it, resultCode == Activity.RESULT_OK) }
         return true
     }
 }

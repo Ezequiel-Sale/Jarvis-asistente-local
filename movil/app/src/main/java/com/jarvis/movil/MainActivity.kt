@@ -151,7 +151,7 @@ class MainActivity : Activity() {
         val approve = intent.getBooleanExtra(NotifyReceiver.EXTRA_APPROVE, false)
         val text = intent.getStringExtra(NotifyReceiver.EXTRA_TEXT) ?: ""
         intent.removeExtra(NotifyReceiver.EXTRA_QID)  // que no se repita al girar o volver
-        getSystemService(android.app.NotificationManager::class.java).cancel(JarvisService.ID_QUESTION)
+        getSystemService(android.app.NotificationManager::class.java).cancel(qid, JarvisService.ID_QUESTION)
         Lock.authenticate(this, "Confirmar acción", text.take(120), onSuccess = {
             NotifyReceiver.send(this, qid, approve) { error ->
                 ui.post { toast(error?.let { "No se envió: $it" } ?: "Respuesta enviada a Jarvis.") }
@@ -305,13 +305,14 @@ class MainActivity : Activity() {
                     val wait = if (initial) 0 else 25
                     val reply = client.getJson("/api/events?since=$last&wait=$wait", 40000)
                     val events = reply.getJSONArray("events")
-                    val pending = if (reply.isNull("pending")) null else reply.optString("pending")
+                    val asked = reply.optJSONArray("questions") ?: JSONArray()
+                    val open = List(asked.length()) { asked.getJSONObject(it) }
                     val nowBusy = reply.optBoolean("busy")
                     last = reply.getInt("last")
                     ui.post {
                         if (mine == generation) {
                             connected = true
-                            render(events, pending, initial)
+                            render(events, open, initial)
                             busy = nowBusy
                             if (initial) mode = if (nowBusy) "processing" else "idle"
                             if (!nowBusy && mode == "processing") mode = "idle"
@@ -341,7 +342,8 @@ class MainActivity : Activity() {
         Thread.sleep(3000)
     }
 
-    private fun render(events: JSONArray, pending: String?, initial: Boolean) {
+    private fun render(events: JSONArray, open: List<JSONObject>, initial: Boolean) {
+        val openIds = open.map { it.optString("qid") }.toSet()
         if (initial && events.length() == 0) {
             addNotice("Conectado con Jarvis. Escribe una orden o pulsa el micrófono para hablar.")
         }
@@ -363,12 +365,21 @@ class MainActivity : Activity() {
                 "notice" -> addNotice(text)
                 "notifications" -> showUnread(event.optInt("unread"))
                 "state" -> mode = event.optString("mode", "idle")
-                "question" -> addQuestion(event, pending)
+                "question" -> addQuestion(event, event.optString("qid") in openIds)
                 "resolved" -> questions[event.optString("qid")]?.let {
                     it.buttons.visibility = View.GONE
                     it.result.text = text
                     it.result.visibility = View.VISIBLE
                 }
+            }
+        }
+        // Una que sigue abierta pero ya no entra en el historial reciente; y las que nadie cerró a tiempo.
+        for (event in open) if (event.optString("qid") !in questions) addQuestion(event, true)
+        for ((qid, card) in questions) {
+            if (qid !in openIds && card.buttons.visibility == View.VISIBLE) {
+                card.buttons.visibility = View.GONE
+                card.result.text = "Venció"
+                card.result.visibility = View.VISIBLE
             }
         }
         if (events.length() > 0) scroll.post { scroll.smoothScrollTo(0, messages.height) }
@@ -504,8 +515,9 @@ class MainActivity : Activity() {
         messages.addView(notice)
     }
 
-    private fun addQuestion(event: JSONObject, pending: String?) {
+    private fun addQuestion(event: JSONObject, open: Boolean) {
         val qid = event.optString("qid")
+        if (qid in questions) return  // la PC la repitió: la tarjeta ya está
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val high = event.optBoolean("high")
@@ -520,7 +532,7 @@ class MainActivity : Activity() {
             textSize = 16f
             setPadding(0, dp(4), 0, dp(8))
         })
-        if (event.optBoolean("image") && qid == pending) {
+        if (event.optBoolean("image") && open) {
             val image = ImageView(this).apply {
                 adjustViewBounds = true
                 setPadding(0, 0, 0, dp(8))
@@ -568,7 +580,7 @@ class MainActivity : Activity() {
             neon(primary = false)
             setOnClickListener { answer(false) }
         }
-        finishQuestion(event, pending, qid, card, buttons, result, yes, no)
+        finishQuestion(event, open, qid, card, buttons, result, yes, no)
     }
 
     private fun send(qid: String, approve: Boolean, buttons: View, result: TextView) {
@@ -580,13 +592,19 @@ class MainActivity : Activity() {
             try {
                 client?.postJson("/api/answer", JSONObject().put("qid", qid).put("approve", approve))
             } catch (e: Exception) {
-                ui.post { result.text = e.message ?: "No pude enviar la respuesta." }
+                ui.post {
+                    if (e is ApiException) result.text = e.message ?: "No pude enviar la respuesta."
+                    else {  // sin conexión: se puede volver a intentar
+                        result.text = "No pude enviar la respuesta: prueba otra vez."
+                        buttons.visibility = View.VISIBLE
+                    }
+                }
             }
         }
     }
 
     private fun finishQuestion(
-        event: JSONObject, pending: String?, qid: String, card: LinearLayout,
+        event: JSONObject, open: Boolean, qid: String, card: LinearLayout,
         buttons: LinearLayout, result: TextView, yes: Button, no: Button,
     ) {
         val half = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -596,7 +614,7 @@ class MainActivity : Activity() {
         })
         card.addView(buttons)
         card.addView(result)
-        if (qid != pending) {  // del historial: ya se respondió o venció
+        if (!open) {  // del historial: ya se respondió o venció
             buttons.visibility = View.GONE
             result.text = "Sin respuesta pendiente"
             result.visibility = View.VISIBLE

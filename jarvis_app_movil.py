@@ -364,23 +364,34 @@ class MovilMixin:
         self.mobile.activar_control(bool(enable))
         return "Control desde el celular activado." if enable else "Control desde el celular cortado."
 
+    CONTROL_REQUEST_SECONDS = 120
+
     def _on_mobile_control_request(self) -> None:
         """El celular pide el control: tarjeta roja (riesgo alto); en el celular pide huella."""
         if not self._mobile_control_enabled or self.mobile.control_activo():
             return
         if self._control_card is not None and self._control_card.winfo_exists():
+            # Ya estaba preguntado: se vuelve a mostrar en el celular, con el plazo de nuevo entero.
+            self._control_card.jarvis_renovar()
             return
-        estado = {"resuelto": False}
+        estado = {"resuelto": False, "plazo": None}
 
-        def responder(permitir: bool) -> None:
+        def responder(permitir: bool, vencio: bool = False) -> None:
             if estado["resuelto"]:
                 return
             estado["resuelto"] = True
-            if tarjeta.winfo_exists():
-                tarjeta.jarvis_resolver(permitir, "✓  CONTROL PERMITIDO" if permitir else "✕  NO PERMITIDO")
-            self._control_card = None
+            if estado["plazo"] is not None:
+                self.root.after_cancel(estado["plazo"])
+            if self._control_card is tarjeta:
+                self._control_card = None
+            tarjeta.jarvis_resolver(permitir, "✓  CONTROL PERMITIDO" if permitir else
+                                    "✕  VENCIÓ" if vencio else "✕  NO PERMITIDO")
+            logging.info("Control desde el celular: %s.", "permitido" if permitir else
+                         "venció sin respuesta" if vencio else "no permitido")
             if not permitir:
-                self.mobile.registro.publicar("notice", text="No se permitió controlar la PC.")
+                self.mobile.registro.publicar(
+                    "notice", text="Venció el pedido de control: vuelve a tocar el mouse." if vencio
+                    else "No se permitió controlar la PC.")
                 return
 
             def activar() -> None:
@@ -393,12 +404,28 @@ class MovilMixin:
 
             threading.Thread(target=activar, name="JarvisControlMovil", daemon=True).start()
 
+        def renovar() -> None:
+            if estado["plazo"] is not None:
+                self.root.after_cancel(estado["plazo"])
+            estado["plazo"] = self.root.after(self.CONTROL_REQUEST_SECONDS * 1000, lambda: responder(False, True))
+            if isinstance(tarjeta.jarvis_qid, str):
+                self.mobile.repetir_pregunta(tarjeta.jarvis_qid)
+
+        logging.info("El celular pidió el control del mouse y el teclado.")
+        # Puede llegar con otra confirmación abierta (la de una rutina): esa conserva el teclado y sus botones.
+        otra = self._pending_plan_reply is not None
+        botones = self._plan_approve_button, self._plan_reject_button
         tarjeta, cuerpo = self._confirmation_card(
             titulo="¿EL CELULAR PUEDE CONTROLAR LA PC?", color=ERROR, aprobar="PERMITIR", rechazar="NO",
             voz=False, resumen="¿Permito que el celular controle el mouse y el teclado de la PC?",
             pista="ENTER permite · ESC rechaza.",
             al_aprobar=lambda: responder(True), al_rechazar=lambda: responder(False),
+            foco=not otra,
         )
+        if otra:
+            self._plan_approve_button, self._plan_reject_button = botones
+        tarjeta.jarvis_renovar = renovar
+        estado["plazo"] = self.root.after(self.CONTROL_REQUEST_SECONDS * 1000, lambda: responder(False, True))
         self._control_card = tarjeta
         tk.Label(cuerpo, text="Podrá mover el mouse, hacer clic y escribir. Se corta al cerrar la vista de "
                  "pantalla del celular, con un clic en el aviso de arriba o tras 2 minutos sin usarlo.",

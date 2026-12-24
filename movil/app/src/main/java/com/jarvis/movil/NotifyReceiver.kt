@@ -77,7 +77,7 @@ class NotifyReceiver : BroadcastReceiver() {
         if (intent.action != ACTION_ANSWER) return
         val qid = intent.getStringExtra(EXTRA_QID) ?: return
         val result = goAsync()
-        context.getSystemService(NotificationManager::class.java).cancel(JarvisService.ID_QUESTION)
+        context.getSystemService(NotificationManager::class.java).cancel(qid, JarvisService.ID_QUESTION)
         send(context, qid, intent.getBooleanExtra(EXTRA_APPROVE, false)) { error ->
             if (error != null) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
