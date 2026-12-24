@@ -93,6 +93,7 @@ from jarvis_app_monitores import MonitoresMixin
 from jarvis_app_pantalla import PantallaMixin
 from jarvis_app_movil import MovilMixin
 from jarvis_app_ajustes import AjustesMixin
+from jarvis_app_barra import BarraMixin
 from jarvis_app_juego import JuegoMixin
 from jarvis_app_tv import TvMixin
 from jarvis_app_enchufes import EnchufesMixin
@@ -130,6 +131,7 @@ class JarvisApp(
     PantallaMixin,
     MovilMixin,
     AjustesMixin,
+    BarraMixin,
     JuegoMixin,
     TvMixin,
     FocosMixin,
@@ -149,6 +151,7 @@ class JarvisApp(
 ):
     def __init__(self, root: tk.Tk, icon_path: Path) -> None:
         self.root = root
+        self._icon_path = icon_path
         self.root.title("J.A.R.V.I.S. | Asistente local")
         self.root.geometry("1020x760")
         self.root.minsize(760, 580)
@@ -409,6 +412,7 @@ class JarvisApp(
             self.events.put(("tray_error", str(error)))
         self.global_hotkey_listener = GlobalHotkeyListener(self.events)
         self.global_hotkey_listener.start()
+        self.root.after(1_500, self._iniciar_campo_barra)  # jarvis_app_barra
         self.headphones_watcher = HeadphonesWatcher(self.events)
         self.headphones_watcher.start()
         # Rutinas «al conectar un pendrive», «al abrir Spotify», «al quedarme sin internet».
@@ -1365,6 +1369,8 @@ class JarvisApp(
                             self._set_status("BANDEJA NO DISPONIBLE", ERROR)
                     elif event[0] == "global_microphone_hotkey":
                         self._on_orb_click()
+                    elif event[0] == "campo_barra_hotkey":
+                        self._escribir_en_la_barra()
                     elif event[0] == "gesture":
                         self._on_gesture(event[1])
                     elif event[0] == "claude_progress":
@@ -1610,6 +1616,7 @@ class JarvisApp(
         de_la_ventana("la ventana compacta", self._close_compact_window)
         if getattr(self, "floating", None) is not None:
             de_la_ventana("el aviso flotante", self.floating.destruir)
+        de_la_ventana("el campo de la barra de tareas", self._cerrar_campo_barra)
         if self._routines_panel is not None:
             de_la_ventana("el panel de rutinas", self._routines_panel.close)
         self._set_status("DETENIENDO SERVICIOS DOCKER…", CYAN)

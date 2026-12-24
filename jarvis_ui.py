@@ -1343,6 +1343,10 @@ class JarvisUIMixin(OrbeMixin):
                  "Con Jarvis en la bandeja, una burbuja en la esquina muestra lo que entendió y la "
                  "respuesta, y las confirmaciones con SÍ / NO, sin quitarte el foco.",
                  "floating_button", "▤  AVISO FLOTANTE …", self._toggle_floating)
+            fila("Campo en la barra de tareas",
+                 "Un campo junto a la bandeja, en todas las pantallas, para escribirle a Jarvis sin abrir su ventana "
+                 "(clic o Mayús + F9; Esc lo suelta). La respuesta sale en el aviso flotante de esa pantalla.",
+                 "campo_barra_button", "⌨  CAMPO EN LA BARRA …", self._toggle_campo_barra)
             cuerpo = grupos["juego"]
             fila("Mantener el undervolt de la GPU",
                  "Cada minuto comprueba que la GPU tenga aplicado tu perfil de Adrenalin (undervolt.xml en "
@@ -1972,7 +1976,11 @@ class JarvisUIMixin(OrbeMixin):
         def _floating_active(self) -> bool:
             """El aviso se usa cuando la ventana principal no está a la vista."""
             aviso = getattr(self, "floating", None)
-            if aviso is None or not getattr(self, "_floating_enabled", True):
+            if aviso is None:
+                return False
+            if getattr(self, "_orden_de_barra", False) is True:  # se escribió en la barra: la respuesta va al lado
+                return True
+            if not getattr(self, "_floating_enabled", True):
                 return False
             try:
                 return self.root.state() in ("withdrawn", "iconic")

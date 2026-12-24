@@ -342,6 +342,9 @@ class OrbeMixin:
             )
         if self._orb_mode != getattr(self, "_floating_mode", "idle"):
             self._floating_mode = self._orb_mode
+            campo = getattr(self, "campo_barra", None)
+            if campo is not None:
+                campo.estado({"listening": "Te escucho…", "processing": "Procesando…"}.get(self._orb_mode, ""))
             movil = getattr(self, "mobile", None)
             if movil is not None and movil.activo():
                 movil.estado(self._orb_mode)

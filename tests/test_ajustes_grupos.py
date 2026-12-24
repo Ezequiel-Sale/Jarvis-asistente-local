@@ -39,7 +39,8 @@ class GruposTests(unittest.TestCase):
         esperados = {"voz": (v.audio_toggle_button, v.wakeword_button, v.interrupt_button, v.speaker_button),
                      "gestos": (v.gestures_button, v.gesture_sensitivity_scale),
                      "pantallas": (v.monitor_canvas, v.taskbar_button),
-                     "apariencia": (v._theme_buttons["nebula"], v.floating_button, v.animations_button),
+                     "apariencia": (v._theme_buttons["nebula"], v.floating_button, v.animations_button,
+                                    v.campo_barra_button),
                      "juego": (v.gpu_profile_button, v.game_quiet_button, v.frigate_desde_entry),
                      "conexiones": (v.tv_settings_status, v.search_info),
                      "inicio": (v.autostart_button, v.morning_brief_button)}

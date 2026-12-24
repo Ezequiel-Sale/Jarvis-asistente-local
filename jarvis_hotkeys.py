@@ -4,6 +4,7 @@ import queue
 import threading
 
 GLOBAL_HOTKEY_ID = 1
+BARRA_HOTKEY_ID = 2  # Mayús + F9: escribir en la barra de tareas (2026-12-24)
 
 WM_HOTKEY = 0x0312
 
@@ -12,6 +13,7 @@ WM_QUIT = 0x0012
 VK_F9 = 0x78
 
 MOD_NOREPEAT = 0x4000
+MOD_SHIFT = 0x0004
 
 class GlobalHotkeyListener(threading.Thread):
     def __init__(self, events: queue.Queue[tuple]) -> None:
@@ -68,6 +70,8 @@ class GlobalHotkeyListener(threading.Thread):
             return
 
         self.events.put(("global_hotkey_ready",))
+        if not register_hotkey(None, BARRA_HOTKEY_ID, MOD_NOREPEAT | MOD_SHIFT, VK_F9):
+            logging.warning("Mayús + F9 ya lo usa otro programa: el campo de la barra se abre con un clic.")
         message = wintypes.MSG()
         try:
             if self._stop_requested.is_set():
@@ -80,8 +84,11 @@ class GlobalHotkeyListener(threading.Thread):
                     break
                 if message.message == WM_HOTKEY and message.wParam == GLOBAL_HOTKEY_ID:
                     self.events.put(("global_microphone_hotkey",))
+                elif message.message == WM_HOTKEY and message.wParam == BARRA_HOTKEY_ID:
+                    self.events.put(("campo_barra_hotkey",))
         finally:
             unregister_hotkey(None, GLOBAL_HOTKEY_ID)
+            unregister_hotkey(None, BARRA_HOTKEY_ID)
 
     def stop(self) -> None:
         self._stop_requested.set()

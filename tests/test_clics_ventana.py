@@ -134,6 +134,40 @@ class ClicsTests(unittest.TestCase):
         self.assertTrue(self.hasta(lambda: "Para revisar" in self.textos(self.app._vista_discos.contenido)), self.fallas)
         self.assertEqual("\n".join(self.fallas), "")
 
+    def test_escribir_en_la_barra_de_tareas(self):
+        """Prenderlo en Ajustes, escribir y Enter: la orden entra como en el chat (2026-12-24)."""
+        import jarvis_barra
+        from test_campo_barra import _Windows
+
+        w = _Windows()
+        lector = Mock(medidas={h: w.medida(h) for h in w.lista}, claro=False)
+        for parche in (patch.object(jarvis_barra, "Windows", return_value=w),
+                       patch.object(jarvis_barra, "Lector", return_value=lector)):
+            parche.start()
+            self.addCleanup(parche.stop)
+        app = self.app
+        app.campo_barra, app._barra_vigila, app._campo_barra_activo = None, None, False
+        app.floating, app._add_message = Mock(visible=Mock(return_value=False)), Mock()
+        app.busy = app._closing = False
+        app.recorder = app._pending_plan_reply = None
+        app._refresh_tv_views = Mock()  # Ajustes muestra también la tele, que acá no hay
+        self.addCleanup(app._cerrar_campo_barra)
+        app._show_page("ajustes")
+        app.campo_barra_button.invoke()
+        self.assertIn("SÍ", app.campo_barra_button.cget("text"))
+        self.assertEqual(core.obtener_preferencia("campo_barra"), "1")
+        self.assertTrue(self.hasta(lambda: app.campo_barra.campos), self.fallas)
+        campo = app.campo_barra.campos[102]
+        campo.escribir("andá al chat")
+        with patch.object(app, "_start_busy", side_effect=AssertionError("no hacía falta la IA")):
+            campo.entrada.event_generate("<Return>") if campo.ventana.focus_get() is campo.entrada else campo._enviar()
+            self.assertTrue(self.hasta(lambda: app._current_page == "chat"), self.fallas)
+        app._add_message.assert_any_call("user", "andá al chat")
+        self.assertEqual(w.activadas, [555])
+        app.campo_barra_button.invoke()
+        self.assertIsNone(app.campo_barra)
+        self.assertEqual("\n".join(self.fallas), "")
+
     def _costumbres(self, *acciones):
         """Una semana de prender la PC y pedir siempre lo mismo."""
         ahora = datetime.now()

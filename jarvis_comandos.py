@@ -97,6 +97,7 @@ CATALOGO: tuple[Seccion, ...] = (
         "Te dice los temas o ejemplos de uno, y abre esta lista."),
        ("Cerrá la ventana de comandos", "Cierra esta lista."),
        ("F9 o el botón 🎙 MIC", "Graba lo que dices sin usar «Hey Jarvis»."),
+       ("Mayús + F9 o el campo de la barra de tareas", "Escribirle a Jarvis sin abrir su ventana, en cualquier pantalla."),
        ("Sí / No", "Responde cualquier confirmación, sin decir «Hey Jarvis»."),
        ("Cancela / Callate / Basta", "Detiene lo que esté haciendo o diciendo (también con Esc). Con la escucha continua "
         "te oye aunque esté ocupado; si pedís otra cosa mientras tanto, la hace al terminar."),

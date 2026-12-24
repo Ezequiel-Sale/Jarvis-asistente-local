@@ -83,6 +83,7 @@ class AvisoFlotante:
     def __init__(self, root: tk.Tk, al_abrir) -> None:
         self.root = root
         self.al_abrir = al_abrir
+        self.punto: tuple[int, int] | None = None  # sale en la pantalla de ese punto (orden de la barra)
         self.ventana: tk.Toplevel | None = None
         self._ocultar_id: str | None = None
         self._vigilar_id: str | None = None
@@ -209,17 +210,24 @@ class AvisoFlotante:
         self._vigilar_id = None
         if not self.visible():
             return
-        if (dpi_de_avisos(self.root), area_de_trabajo(self.root)) != self._lugar:
+        if self._pantalla() != self._lugar:
             self._dibujar(self.ventana)
         self._vigilar_id = self.root.after(REVISAR_MONITOR_MS, self._vigilar_monitor)
+
+    def _pantalla(self) -> tuple[int, tuple[int, int, int, int]]:
+        """(DPI, área de trabajo) de donde sale el aviso: el monitor principal, o el de ``punto``."""
+        if self.punto is not None:
+            import jarvis_widget_juegos
+
+            if area := jarvis_widget_juegos.area_de_trabajo(*self.punto):
+                return jarvis_widget_juegos.dpi_en(area[2] - 1, area[3] - 1), area
+        return dpi_de_avisos(self.root), area_de_trabajo(self.root)
 
     def _dibujar(self, ventana: tk.Toplevel) -> None:
         """Contenido, tamaño y posición, con las medidas del monitor principal de este momento."""
         for hijo in ventana.winfo_children():
             hijo.destroy()
-        area = area_de_trabajo(self.root)
-        dpi = dpi_de_avisos(self.root)
-        self._lugar = (dpi, area)
+        dpi, area = self._lugar = self._pantalla()
 
         def px(valor: float) -> int:
             return round(valor * dpi / 96)
