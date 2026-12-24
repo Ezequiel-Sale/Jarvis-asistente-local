@@ -180,6 +180,22 @@ class VariasTests(ConBanco):
             ruta = banco.ruta_de(frase)
             self.assertIn("ventiladores", str([p.argumentos for p in ruta.partes] or ruta.argumentos), banco.en_una_linea(ruta))
 
+    def test_lights_that_follow_the_music(self) -> None:
+        """2026-12-24: qué luces siguen la música; nombrar dos con «y» es una sola orden."""
+        for frase, argumentos in (
+                ("sincronizá las luces con la música", {"action": "music", "enabled": True}),
+                ("sincronizá la luz de la PC y los ventiladores con la música", {"light": "la pc y de ventiladores", "action": "music", "enabled": True}),
+                ("sincronizá la luz de la PC con la de los ventiladores de la PC con la música", {"light": "la pc y de ventiladores", "action": "music", "enabled": True}),
+                ("sincronizá con la música la luz de la PC y los ventiladores", {"light": "la pc y de ventiladores", "action": "music", "enabled": True}),
+                ("sincronizá los ventiladores y la luz de la PC con la música", {"light": "ventiladores y de pc", "action": "music", "enabled": True}),
+                ("sacá la luz del cuarto de la música", {"light": "cuarto", "action": "music_remove"}),
+                ("dejá de sincronizar los ventiladores", {"light": "ventiladores", "action": "music_remove"}),
+                ("sumá la luz del cuarto a la música", {"light": "cuarto", "action": "music_add"}),
+                ("dejá de sincronizar las luces", {"action": "music", "enabled": False})):
+            self.directa(frase, "lights_control", argumentos)
+        self.assertEqual(self.partes("prendé la tele y sincronizá la luz de la PC y los ventiladores con la música")[1:],
+                         [("lights_control", {"light": "la pc y de ventiladores", "action": "music", "enabled": True})])
+
     def test_the_other_light(self) -> None:
         self.assertEqual(self.partes("apagá la luz de la pc y prendé la del cuarto")[1], ("lights_control", {"light": "cuarto", "action": "on"}))
 

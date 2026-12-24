@@ -39,7 +39,7 @@ import jarvis_core
 import jarvis_ventiladores
 
 ACCIONES = ("on", "off", "toggle", "brightness", "brighter", "dimmer", "color", "white", "scene", "timer",
-            "do_not_disturb", "music", "game")
+            "do_not_disturb", "music", "music_add", "music_remove", "game")
 PASO_BRILLO = 25  # «subí / bajá la luz»
 ESPERA_SEGUNDOS = 4
 ESPERA_REINTENTO_S = 0.8
@@ -119,6 +119,7 @@ class Foco:
     clave: str
     version: float = 3.5
     lugar: str = ""
+    musica: bool = True  # sigue la música cuando no se dice qué luces (2026-12-24)
 
     @property
     def es_placa(self) -> bool:
@@ -159,7 +160,8 @@ def cargar(archivo: Path | None = None) -> list[Foco]:
     for item in datos.get("focos", []) if isinstance(datos, dict) else []:
         try:
             focos.append(Foco(str(item["nombre"]), str(item["id"]), str(item.get("ip") or ""),
-                              str(item["clave"]), float(item.get("version") or 3.5), str(item.get("lugar") or "")))
+                              str(item["clave"]), float(item.get("version") or 3.5), str(item.get("lugar") or ""),
+                              item.get("musica") is not False))
         except (KeyError, TypeError, ValueError):
             logging.warning("Un foco de %s está incompleto: se ignora.", archivo.name)
     return focos
@@ -168,7 +170,7 @@ def cargar(archivo: Path | None = None) -> list[Foco]:
 def guardar(focos: list[Foco], archivo: Path | None = None) -> None:
     archivo = archivo or ruta()
     datos = {"focos": [{"nombre": f.nombre, "lugar": f.lugar, "id": f.id, "ip": f.ip, "clave": f.clave,
-                        "version": f.version} for f in focos]}
+                        "version": f.version, "musica": f.musica} for f in focos]}
     with _lock:
         temporal = archivo.with_suffix(".tmp")
         temporal.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -231,6 +233,15 @@ def editar(foco_id: str, *, nombre: str | None = None, lugar: str | None = None,
             guardar(focos, archivo)
             return foco
     raise FocoNoEncontrado("Ese foco ya no está en Jarvis.")
+
+
+def elegir_musica(ids: set[str], archivo: Path | None = None) -> None:
+    """Guarda qué luces siguen la música cuando no se dice cuáles."""
+    focos = cargar(archivo)
+    if {f.id for f in focos if f.musica} != ids:
+        for foco in focos:
+            foco.musica = foco.id in ids
+        guardar(focos, archivo)
 
 
 def quitar(foco_id: str, archivo: Path | None = None) -> None:
@@ -492,6 +503,12 @@ def _estado_crudo(dispositivo) -> dict:
         except ValueError:
             brillo = 100
     temporizador = dps.get(_dp(dispositivo, "timer", "26"))
+    escena_datos = str(dps.get(_dp(dispositivo, "scene", "25")) or "") if modo == "escena" else ""
+    if escena_datos and not getattr(dispositivo, "brillo_aparte", False):
+        try:  # sus colores y su velocidad, sin el brillo (ese va aparte)
+            escena_datos = escena_con_brillo(escena_datos, 100)
+        except ValueError:
+            escena_datos = ""
     return {
         "encendida": bool(dps.get(_dp(dispositivo, "switch", "20"))),
         "modo": modo,
@@ -499,6 +516,7 @@ def _estado_crudo(dispositivo) -> dict:
         "temperatura": int(round((dps.get(_dp(dispositivo, "colourtemp", "23")) or 0) / maximo * 100)),
         "color": _hex_a_rgb(color_hex) if len(color_hex) >= 12 else None,
         "escena": _escena_de(str(dps.get(_dp(dispositivo, "scene", "25")) or "")) if modo == "escena" else None,
+        "escena_datos": escena_datos or None,
         "minutos_restantes": int(temporizador) // 60 if isinstance(temporizador, int) and temporizador > 0 else 0,
         "no_molestar": dps.get("34") if "34" in dps else None,
     }
@@ -702,18 +720,16 @@ def controlar(accion: str, luz: str | None = None, *, nivel: int | None = None, 
         if activado is False:
             return jarvis_focos_juego.VIGIA.detener()
         return jarvis_focos_juego.VIGIA.iniciar()
-    # La música sin decir qué luz es para todas (y para cortarla no hace falta decirlo).
-    elegidos = elegir(luz or ("todas" if accion == "music" else None), focos)
     import jarvis_focos_musica
+
+    if accion.startswith("music"):
+        return _controlar_musica(accion, luz, focos, activado is not False, archivo, estilo=estilo, sensibilidad=nivel, color=rgb)
+    elegidos = elegir(luz, focos)
 
     if accion == "do_not_disturb":  # es para después de un corte de luz: los ventiladores no lo tienen
         elegidos = [f for f in elegidos if not f.es_placa]
         if not elegidos:
             raise ValueError("Los ventiladores no tienen «no molestar».")
-    if accion == "music":
-        if activado is False:
-            return jarvis_focos_musica.SINCRO.detener()
-        return jarvis_focos_musica.SINCRO.iniciar(elegidos, estilo=estilo, sensibilidad=nivel, color=rgb)
     if accion not in ("timer", "do_not_disturb"):
         jarvis_focos_musica.SINCRO.soltar(elegidos)  # una orden a mano corta la música en esos focos
     for foco in elegidos:
@@ -725,6 +741,46 @@ def controlar(accion: str, luz: str | None = None, *, nivel: int | None = None, 
                                                 activado), focos=focos, archivo=archivo)
     return _texto(accion, elegidos, nivel=nivel, color=color, temperatura=temperatura, escena=escena,
                   minutos=minutos, activado=activado)
+
+
+def _controlar_musica(accion: str, luz: str | None, focos: list[Foco], activado: bool, archivo: Path | None, **ajustes) -> str:
+    """La música, con las luces que el usuario eligió (2026-12-24, pedido suyo: antes, todas o una). Nombrarlas las deja
+    elegidas para la próxima; sin nombrarlas, las que ya siguen (cambiar el estilo) o las elegidas. ``music_add`` y
+    ``music_remove`` suman o sacan algunas, también con la música andando y sin cortarla en las demás."""
+    from jarvis_focos_musica import SINCRO
+
+    if accion == "music" and not activado:
+        return SINCRO.detener()
+    if not focos:
+        raise FocosNoConfigurados("No hay focos configurados en Jarvis todavía.")
+    con_musica = SINCRO.activa and SINCRO.guion is None
+    siguen = {f.id for f in SINCRO.focos} if con_musica else {f.id for f in focos if f.musica}
+    if accion == "music":
+        if luz:
+            siguen = {f.id for f in elegir(luz, focos)}
+        elif con_musica and not any(ajustes.values()):  # «sincronizá las luces»: también la que se había soltado a mano
+            siguen |= {f.id for f in focos if f.musica}
+        elegidos = [f for f in focos if f.id in siguen] or focos
+        if luz:
+            elegir_musica({f.id for f in elegidos}, archivo)
+        return SINCRO.iniciar(elegidos, **ajustes)
+    nombradas = elegir(luz, focos)
+    ids = {f.id for f in nombradas}
+    quedan = [f for f in focos if f.id in (siguen | ids if accion == "music_add" else siguen - ids)]
+    if not quedan:
+        if con_musica:
+            return SINCRO.detener()  # era la única: se corta, y queda elegida para la próxima
+        raise ValueError("Tiene que quedar al menos una luz para la música.")
+    elegir_musica({f.id for f in quedan}, archivo)
+    if con_musica:
+        SINCRO.cambiar_focos(quedan)
+    cuales = _cuales(nombradas)
+    n = "n" if len(nombradas) > 1 or nombradas[0].es_placa else ""
+    if accion == "music_add":
+        verbo = f"ahora sigue{n}" if con_musica else f"va{n} a seguir"
+    else:
+        verbo = f"ya no sigue{n}" if con_musica else f"no va{n} a seguir"
+    return f"{cuales[0].upper()}{cuales[1:]} {verbo} la música."
 
 
 def _cuales(focos: list[Foco]) -> str:
@@ -794,7 +850,7 @@ def describir_estado(luz: str | None = None, *, archivo: Path | None = None) -> 
 def comprobar(argumentos: dict, *, archivo: Path | None = None) -> tuple[bool, str]:
     """Relee los focos tras ``lights_control`` y dice si quedaron como se pidió (para el verificador)."""
     accion = argumentos.get("action")
-    if accion in ("toggle", "brighter", "dimmer", "music", "game", "do_not_disturb"):
+    if accion in ("toggle", "brighter", "dimmer", "music", "music_add", "music_remove", "game", "do_not_disturb"):
         return True, "No hay un estado fijo que comprobar."
     focos = cargar(archivo)
     for foco in elegir(argumentos.get("light"), focos):
@@ -829,6 +885,7 @@ _TONO = r"(?P<tono>calida|calido|neutra|neutro|natural|fria|frio)"
 _ESCENA = (r"(?P<escena>" + "|".join(sorted({"arco iris", "arcoiris", "oceano", "policia", "velas", "respiracion",
                                               *NOMBRES_ESCENA}, key=len, reverse=True)) + r")")
 _FIN = r"(?: por favor)?"
+_SOLO = r"(?:solo |solamente |nada mas |unicamente )?"
 _PONER = r"(?:pone|pon|poneme|coloca|cambia|deja|activa|activame)\w* "
 _JUEGO = r"(?:(?:el |este )?juego|(?:el )?gta(?: ?(?:vi|6|seis))?)"
 _ORDENES = (
@@ -838,7 +895,15 @@ _ORDENES = (
                         + r" (?:con|a|siga|sigan)(?: (?:con|a))? " + _JUEGO + _FIN)),
     ("music_off", re.compile(r"(?:para|frena|deten|apaga|desactiva|corta|saca)\w* (?:la )?(?:sincronizacion|sincro|musica)"
                              r"(?: (?:de|en|con) " + _LUZ + _LUGAR + r")?" + _FIN)),
-    ("music", re.compile(r"(?:sincroniza|sincronizame|conecta|pone|pon|activa|que|hace)\w* (?:que )?" + _LUZ + _LUGAR
+    # Qué luces la siguen (2026-12-24): sumar o sacar una sin cortarla en las demás.
+    ("music_remove", re.compile(r"(?:saca|quita)\w* (?:a )?" + _LUZ + _LUGAR + r" de (?:la )?(?:sincronizacion|sincro|musica)" + _FIN)),
+    ("music_remove", re.compile(r"(?:deja|dejes|para)\w* de sincronizar " + _LUZ + _LUGAR + r"(?: con (?:la )?musica)?" + _FIN)),
+    ("music_remove", re.compile(r"que " + _LUZ + _LUGAR + r" (?:no siga|deje de seguir|no sigan|dejen de seguir) (?:mas )?(?:la )?musica" + _FIN)),
+    ("music_add", re.compile(r"(?:suma|agrega|anade|inclui|incluye|mete)\w* (?:tambien )?(?:a )?" + _LUZ + _LUGAR
+                             + r" (?:a|en|con) (?:la )?(?:sincronizacion|sincro|musica)" + _FIN)),
+    ("music_add", re.compile(r"que " + _LUZ + _LUGAR + r" tambien (?:siga|sigan) (?:la )?musica" + _FIN)),
+    ("music", re.compile(r"(?:sincroniza|sincronizame|conecta)\w* (?:con )?(?:la )?musica (?:con |a |en )?" + _SOLO + _LUZ + _LUGAR + _FIN)),
+    ("music", re.compile(r"(?:sincroniza|sincronizame|conecta|pone|pon|activa|que|hace)\w* (?:que )?" + _SOLO + _LUZ + _LUGAR
                          + r" (?:con|a|al ritmo de|siga|sigan|baile|bailen)(?: (?:con|a|al ritmo de))? (?:la )?musica" + _FIN)),
     ("timer", re.compile(r"(?:apaga|apagame)\w* " + _LUZ + _LUGAR + r" (?:en|dentro de) (?P<minutos>\d{1,4}) (?P<unidad>minutos?|min|horas?)" + _FIN)),
     # «Prendé la luz del cuarto en azul» (2026-12-20): prenderla en un color es ponerla de ese color.
@@ -874,6 +939,10 @@ _LUZ_VENTILADORES = re.compile(r"(?:(?:tod[ao]s )?(?:(?:la|las|el|los) )?(?:luz|
                                + _VENTILADORES.pattern)
 
 
+# «… y la de los ventiladores», «… con la luz del cuarto» → «… y de ventiladores»
+_OTRA_LUZ = re.compile(r"(?<!musica) (?:y|e|con) (?:tambien )?(?:(?:con )?(?:la|las|el|los) (?:de )?)?(?:(?:la |las |el )?(?:luz|luces|foco) )?(?:del |de )(?:la |las |el |los )?")
+
+
 def detectar(texto: str, *, archivo: Path | None = None) -> tuple[str, dict] | None:
     """«Prendé la luz», «apagá todas las luces», «poné la luz del cuarto al 30 %», «luz azul», «luz cálida»,
     «escena lectura», «modo fiesta», «apagá la luz en 30 minutos», «sincronizá la luz con la música»,
@@ -893,6 +962,8 @@ def detectar(texto: str, *, archivo: Path | None = None) -> tuple[str, dict] | N
         return None
     if ventiladores and any(f.es_placa for f in focos):
         consulta = " ".join(_LUZ_VENTILADORES.sub(" la luz de ventiladores ", consulta).split())
+    if "musica" in consulta or "sincro" in consulta:  # «la luz de la PC con la de los ventiladores», «la del cuarto y la de la PC»
+        consulta = _OTRA_LUZ.sub(" y de ", consulta)
     coincidencia = _ESTADO.fullmatch(consulta)
     if coincidencia:
         argumentos = _lugar(coincidencia, consulta, focos)
@@ -905,7 +976,12 @@ def detectar(texto: str, *, archivo: Path | None = None) -> tuple[str, dict] | N
         if argumentos is None:
             return None
         grupos = coincidencia.groupdict()
+        if accion == "music_off" and argumentos.get("light") not in (None, "todas"):
+            accion = "music_remove"  # «pará la sincronización de los ventiladores»: las demás siguen
+        if accion == "music_remove" and argumentos.get("light") in (None, "todas"):
+            accion = "music_off"
         if accion == "music_off":
+            argumentos.pop("light", None)
             argumentos.update(action="music", enabled=False)
             return "lights_control", argumentos
         if accion in ("game", "game_off"):
@@ -916,6 +992,8 @@ def detectar(texto: str, *, archivo: Path | None = None) -> tuple[str, dict] | N
         argumentos["action"] = accion
         if accion == "music":
             argumentos["enabled"] = True
+            if not re.search(r"\b(?:todas|todos|ambas|ambos|dos)\b", consulta) and argumentos.get("light") == "todas":
+                del argumentos["light"]  # «las luces»: las que el usuario eligió para la música
         elif accion == "timer":
             minutos = int(grupos["minutos"]) * (60 if grupos["unidad"].startswith("hora") else 1)
             argumentos["minutes"] = max(1, min(MAX_MINUTOS, minutos))

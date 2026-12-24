@@ -1181,6 +1181,8 @@ class ServidorMovil:
             # La habitación 3D (aura3d/): la app la carga en un WebView y pide cada archivo con su token.
             import jarvis_aura3d
 
+            if ruta.endswith("/vivo.json"):  # las luces que siguen la música, varias veces por segundo
+                return self._json(jarvis_aura3d.en_vivo())
             raiz = jarvis_aura3d.carpeta().resolve()
             archivo = (raiz / ruta[len("/api/aura3d/archivos/"):]).resolve()
             if raiz not in archivo.parents or archivo.suffix not in jarvis_aura3d.ARCHIVOS or not archivo.is_file():

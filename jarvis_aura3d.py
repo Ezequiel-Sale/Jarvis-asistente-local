@@ -181,6 +181,9 @@ class Servidor:
 
             def do_GET(self) -> None:
                 ruta = self.path.split("?", 1)[0].lstrip("/") or "index.html"
+                if ruta == "vivo.json":
+                    self._responder(200, json.dumps(en_vivo()).encode(), ARCHIVOS[".json"])
+                    return
                 archivo = (servidor.raiz / ruta).resolve()
                 if servidor.raiz not in archivo.parents or archivo.suffix not in ARCHIVOS or not archivo.is_file():
                     self._responder(404)
@@ -256,9 +259,18 @@ def estado_para_pagina(luces: dict | None, enchufes: dict | None, tele=None, fri
     datos: dict = {"luces": [], "enchufes": [], "camaras": {}}
     for foco in (luces or {}).get("focos") or []:
         estado = foco.get("estado") or {}
-        datos["luces"].append({"id": foco["id"], "encendida": bool(estado.get("encendida")) and not foco.get("error"),
-                               "brillo": estado.get("brillo") or 100,
-                               "color": _color_hex(jarvis_ui_luces.color_de_estado(estado)) if estado.get("encendida") else None})
+        encendida = bool(estado.get("encendida")) and not foco.get("error")
+        musica = luces.get("musica") or {}
+        sigue = foco["id"] in (musica.get("focos") or []) and estado.get("modo") == "musica"
+        luz = {"id": foco["id"], "encendida": encendida, "brillo": estado.get("brillo") or 100,
+               "color": _color_hex(jarvis_ui_luces.color_de_estado(estado)) if estado.get("encendida") else None,
+               # Lo mismo que dice la vista Luces: «Escena Océano · 100 %».
+               "detalle": jarvis_ui_luces.detalle_foco(foco.get("estado"), foco.get("error"), sigue, musica.get("juego"))}
+        if encendida and (escena := _escena(estado)):
+            luz["escena"] = escena
+        if encendida and sigue:
+            luz["en_vivo"] = True  # la página le pide el color de cada momento a ``vivo.json``
+        datos["luces"].append(luz)
     for enchufe in (enchufes or {}).get("enchufes") or []:
         estado = enchufe.get("estado") or {}
         datos["enchufes"].append({"id": enchufe["id"], "encendido": bool(estado.get("encendido")) and not enchufe.get("error"),
@@ -284,6 +296,30 @@ def estado_para_pagina(luces: dict | None, enchufes: dict | None, tele=None, fri
         except (OSError, ValueError, KeyError):
             logging.warning("AURA 3D: no se pudo ubicar los aparatos en la habitación.", exc_info=True)
     return datos
+
+
+def _escena(estado: dict) -> dict | None:
+    """Los pasos de la escena que tiene la luz, para moverla igual que el aro de la vista Luces (2026-12-24: el modelo
+    pintaba cualquier escena de violeta fijo)."""
+    import jarvis_focos
+    import jarvis_ventiladores
+
+    if estado.get("modo") != "escena":
+        return None
+    try:
+        datos = estado.get("escena_datos") or jarvis_focos.datos_escena(estado.get("escena") or "")
+        escena = jarvis_ventiladores.Escena(datos)
+    except ValueError:
+        return None
+    return {"pasos": ["#%02x%02x%02x" % c for c in escena.pasos], "vuelta": round(escena.vuelta_s, 2),
+            "salta": escena.salta, "gira": escena.gira}
+
+
+def en_vivo() -> dict:
+    """``vivo.json``: el color de este momento de las luces que siguen la música o un juego."""
+    import jarvis_focos_musica
+
+    return {"luces": jarvis_focos_musica.SINCRO.en_vivo()}
 
 
 def _color_hex(color: str) -> str:

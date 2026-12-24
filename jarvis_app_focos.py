@@ -99,9 +99,11 @@ class FocosMixin:
             except RuntimeError as error:
                 item["error"] = str(error)
             resultado.append(item)
+        con_musica = sincro.activa and sincro.guion is None
+        elegidas = [f.id for f in sincro.focos] if con_musica else [f.id for f in lista if f.musica] or [f.id for f in lista]
         return {"focos": resultado, "nube": jarvis_focos_nube.configurada(),
                 "musica": {"activa": sincro.activa, "focos": [f.id for f in sincro.focos] if sincro.activa else [],
-                           "estilo": sincro.estilo, "error": sincro.error,
+                           "elegidas": elegidas, "estilo": sincro.estilo, "error": sincro.error,
                            "juego": sincro.guion.nombre if sincro.activa and sincro.guion is not None else None}}
 
     def _luces_cargar(self) -> None:
@@ -148,6 +150,7 @@ class FocosMixin:
             "lights": [{"id": f["id"], "name": f["nombre"], "place": f["lugar"], "state": f["estado"],
                         "error": f["error"]} for f in datos["focos"]],
             "music": {"active": datos["musica"]["activa"], "lights": datos["musica"]["focos"],
+                      "chosen": datos["musica"]["elegidas"],
                       "game": datos["musica"].get("juego"), "style": datos["musica"]["estilo"], "styles": [
                           {"key": k, "name": jarvis_focos_musica.NOMBRES_ESTILO[k]} for k in jarvis_focos_musica.ESTILOS]},
             "scenes": [{"key": n, "name": jarvis_focos.NOMBRES_ESCENA[n], "effect": n in jarvis_focos.EFECTOS,

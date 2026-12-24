@@ -423,9 +423,7 @@ class MusicaTests(unittest.TestCase):
         self.assertEqual(analizador.procesar(muestras, 1.0)[0], 0)
 
 
-class MusicaVariosFocosTests(Base):
-    """2026-12-17 (pedido del usuario): los dos focos siguen la música a la vez."""
-
+class _ConMusica(Base):
     def setUp(self):
         super().setUp()
         self.escribir("Cuarto", "PC")
@@ -458,6 +456,10 @@ class MusicaVariosFocosTests(Base):
         while not condicion():
             self.assertLess(time.monotonic(), limite, que)
             time.sleep(0.01)
+
+
+class MusicaVariosFocosTests(_ConMusica):
+    """2026-12-17 (pedido del usuario): los dos focos siguen la música a la vez."""
 
     def test_los_dos_reciben_los_mismos_colores_y_vuelven_como_estaban(self):
         self.focos_falsos["id1"].dps["20"] = True
@@ -511,10 +513,101 @@ class MusicaVariosFocosTests(Base):
 
     def test_frases_para_los_dos(self):
         for frase in ("sincroniza los dos focos con la música", "que las dos luces sigan la música",
-                      "sincroniza ambos focos con la música", "sincroniza las luces con la música"):
+                      "sincroniza ambos focos con la música", "sincroniza todas las luces con la música"):
             with self.subTest(frase=frase):
                 self.assertEqual(focos.detectar(frase),
                                  ("lights_control", {"light": "todas", "action": "music", "enabled": True}))
+        self.assertEqual(focos.detectar("sincroniza las luces con la música"),  # las que eligió el usuario
+                         ("lights_control", {"action": "music", "enabled": True}))
+
+
+class ElegirLasDeLaMusicaTests(_ConMusica):
+    """2026-12-24 (pedido del usuario): elegir qué luces siguen la música, p. ej. la de la PC y los ventiladores."""
+
+    def setUp(self):
+        super().setUp()
+        focos.guardar([*focos.cargar(), focos.Foco("Living", "id2", "", "clave")])
+        self.focos_falsos["id2"] = FocoDeMusica()
+        self.addCleanup(setattr, musica.SINCRO, "sensibilidad", musica.SINCRO.sensibilidad)
+        self.addCleanup(musica.SINCRO.detener)
+
+    def _siguen(self):
+        return {f.id for f in musica.SINCRO.focos} if musica.SINCRO.activa else set()
+
+    def _elegidas(self):
+        return {f.id for f in focos.cargar() if f.musica}
+
+    def test_nombrarlas_las_deja_elegidas(self):
+        self.assertIn("«PC», «Living»", focos.controlar("music", "pc y living", activado=True))
+        self.assertEqual((self._siguen(), self._elegidas()), ({"id1", "id2"}, {"id1", "id2"}))
+        focos.controlar("music", activado=False)
+        focos.controlar("music", activado=True, estilo="pulso")  # sin decir cuáles: las mismas
+        self.assertEqual(self._siguen(), {"id1", "id2"})
+        self._esperar(lambda: self._colores("id1") and self._colores("id2"), "no llegaron los colores")
+        self.assertEqual(self.focos_falsos["id0"].ordenes, [])
+
+    def test_sumar_y_sacar_sin_cortar_a_las_demas(self):
+        self.focos_falsos["id0"].dps.update({"20": True, "21": "white"})
+        focos.controlar("music", "cuarto y pc", activado=True)
+        self._esperar(lambda: self._colores("id0") and self._colores("id1"), "no arrancó")
+        hilo = musica.SINCRO._hilo
+        emisor = musica.SINCRO._emisores["id1"]
+        self.assertEqual(focos.controlar("music_remove", "cuarto"), "La luz «Cuarto» ya no sigue la música.")
+        self.assertEqual((self._siguen(), self._elegidas()), ({"id1"}, {"id1"}))
+        self.assertEqual(self.focos_falsos["id0"].dps["21"], "white")  # volvió a como estaba
+        cuantos = len(self._colores("id0"))
+        self.assertEqual(focos.controlar("music_add", "living"), "La luz «Living» ahora sigue la música.")
+        self._esperar(lambda: len(self._colores("id2")) > 3, "la nueva no recibe colores")
+        self.assertEqual(len(self._colores("id0")), cuantos)
+        self.assertIs(musica.SINCRO._hilo, hilo)
+        self.assertIs(musica.SINCRO._emisores["id1"], emisor)  # la que ya la seguía no se cortó
+        self.assertEqual(focos.controlar("music", activado=True, estilo="suave", nivel=90).split()[0], "Ahora")
+        self.assertEqual(self._siguen(), {"id1", "id2"})
+
+    def test_sin_musica_solo_se_elige_y_queda_al_menos_una(self):
+        self.assertEqual(focos.controlar("music_remove", "cuarto"), "La luz «Cuarto» no va a seguir la música.")
+        focos.controlar("music_remove", "pc")
+        with self.assertRaisesRegex(ValueError, "al menos una"):
+            focos.controlar("music_remove", "living")
+        self.assertEqual((self._elegidas(), musica.SINCRO.activa), ({"id2"}, False))
+        focos.controlar("music", activado=True)
+        self.assertEqual(self._siguen(), {"id2"})
+        self.assertEqual(focos.controlar("music_remove", "living"), "Las luces dejaron de seguir la música.")
+        self.assertEqual((self._elegidas(), musica.SINCRO.activa), ({"id2"}, False))
+
+    def test_una_orden_a_mano_suelta_solo_esa(self):
+        focos.controlar("music", "todas", activado=True)
+        self._esperar(lambda: all(self._colores(i) for i in ("id0", "id1", "id2")), "no arrancó")
+        focos.controlar("off", "cuarto")
+        self.assertEqual(self._siguen(), {"id1", "id2"})
+        self.assertFalse(self.focos_falsos["id0"].dps["20"])
+        self.assertEqual(self._elegidas(), {"id0", "id1", "id2"})  # para la próxima sigue elegida
+
+    def test_el_color_de_cada_momento_para_la_habitacion(self):
+        self.assertEqual(musica.SINCRO.en_vivo(), {})
+        focos.controlar("music", "pc", activado=True)
+        self._esperar(lambda: self._colores("id1"), "no arrancó")
+        vivo = musica.SINCRO.en_vivo()
+        self.assertEqual(set(vivo), {"id1"})
+        self.assertRegex(vivo["id1"]["color"], "^#[0-9a-f]{6}$")
+
+    def test_frases(self):
+        for frase, accion, nombres in (
+                ("sincronizá la luz de la PC con la del living con la música", "music", ["PC", "Living"]),
+                ("sincronizá la luz del cuarto y la de la PC con la música", "music", ["Cuarto", "PC"]),
+                ("sincronizá con la música la luz de la PC y del living", "music", ["PC", "Living"]),
+                ("sincronizá solo la luz de la PC con la música", "music", ["PC"]),
+                ("sacá la luz del cuarto de la música", "music_remove", ["Cuarto"]),
+                ("dejá de sincronizar la luz de la PC", "music_remove", ["PC"]),
+                ("que la luz del cuarto no siga la música", "music_remove", ["Cuarto"]),
+                ("sumá la luz del cuarto a la música", "music_add", ["Cuarto"]),
+                ("que la luz del living también siga la música", "music_add", ["Living"])):
+            with self.subTest(frase=frase):
+                herramienta, argumentos = focos.detectar(frase)
+                self.assertEqual((herramienta, argumentos["action"]), ("lights_control", accion))
+                self.assertEqual([f.nombre for f in focos.elegir(argumentos["light"], focos.cargar())], nombres)
+        for frase in ("dejá de sincronizar las luces", "pará la sincronización"):
+            self.assertEqual(focos.detectar(frase), ("lights_control", {"action": "music", "enabled": False}))
 
 
 class OrdenesConAlgoMasTests(Base):
@@ -1220,12 +1313,13 @@ class MovilTests(Base):
         host = Mock()
         host._luces_leer.return_value = {"focos": [{"id": "a", "nombre": "Cuarto", "lugar": "", "estado": None,
                                                     "error": None}], "nube": True,
-                                         "musica": {"activa": False, "focos": [], "estilo": "ritmo", "error": None}}
+                                         "musica": {"activa": False, "focos": [], "elegidas": ["a"], "estilo": "ritmo", "error": None}}
         datos = JarvisApp._lights_for_mobile(host)
         self.assertEqual(datos["lights"][0]["name"], "Cuarto")
         self.assertEqual(len(datos["scenes"]), len(focos.TODAS_LAS_ESCENAS))
         self.assertEqual(datos["scenes"][0]["colors"], focos.colores_escena("noche"))
         self.assertEqual([e["key"] for e in datos["music"]["styles"]], list(musica.ESTILOS))
+        self.assertEqual(datos["music"]["chosen"], ["a"])
 
 
 class RegistroTests(unittest.TestCase):

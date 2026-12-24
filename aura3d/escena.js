@@ -23,7 +23,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false; // la escena es quieta: las sombras se recalculan solo cuando cambia algo
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMapping = THREE.NeutralToneMapping; // ACES corría los tonos: el azul salía violeta y el rojo, naranja (2026-12-24)
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.autoClear = false; // primero el cielo (telón de fondo, cielo.js), después la habitación encima
 const scene = new THREE.Scene();
@@ -195,6 +195,35 @@ function marcar(objeto, id) {
   return objeto;
 }
 
+// El color de una luz en este momento (2026-12-24, pedido del usuario: que coincida con la vista Luces). Una escena
+// recorre sus pasos como el aro de esa vista; con la música, el color llega de Jarvis (VIVO, ver seguirVivo).
+// Devuelve {color: tono puro, fuerza: 0 a 1, aro: 16 colores o null}.
+const LED_ARO = 16;
+let VIVO = {};
+const hexARgb = (h) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+function pasoDeEscena(escena, t, corrido) {
+  const n = escena.pasos.length, lugar = (t / escena.vuelta + corrido) % 1 * n, i = Math.floor(lugar) % n;
+  const r = escena.salta ? 0 : lugar - Math.floor(lugar), k = r * r * (3 - 2 * r);
+  const a = hexARgb(escena.pasos[i]), b = hexARgb(escena.pasos[(i + 1) % n]);
+  return a.map((x, j) => x + (b[j] - x) * k);
+}
+function luzAhora(e, conAro) {
+  const vivo = e.en_vivo && VIVO[e.id], brillo = (vivo ? vivo.brillo : e.brillo ?? 100) / 100;
+  let rgb, aro = null;
+  if (vivo) {
+    rgb = hexARgb(vivo.color).map(x => x * brillo); if (conAro && vivo.aro) aro = vivo.aro.map(hexARgb);
+  } else if (e.escena) {
+    const t = performance.now() / 1000, paso = (d) => pasoDeEscena(e.escena, t, d).map(x => x * brillo);
+    if (conAro && e.escena.gira) aro = Array.from({ length: LED_ARO }, (_, i) => paso(i / LED_ARO));
+    rgb = paso(0);
+  } else rgb = hexARgb(e.color || '#ffd9a6').map(x => x * brillo);
+  if (aro) rgb = [0, 1, 2].map(j => aro.reduce((s, c) => s + c[j], 0) / aro.length); // lo que sale de la torre: la mezcla
+  const fuerza = Math.max(...rgb) / 255, puro = rgb.map(x => x / (255 * fuerza || 1));
+  return { color: new THREE.Color().setRGB(...puro, THREE.SRGBColorSpace), fuerza, aro };
+}
+const intensidad = (maxima, fuerza) => maxima * (0.05 + 0.95 * fuerza); // al 10 % se tiene que notar que está al 10 %
+const textoLuz = (e, on, prendida, apagada) => e.detalle || (on ? `${prendida} · ${Math.round(e.brillo ?? 100)} %` : apagada);
+
 // Foco en la pared (luz ambiental, p. ej. detrás de los monitores): un aplique chico y una luz que apunta a la
 // pared, así ilumina solo esa pared (con la silueta de lo que tenga adelante) y no el cuarto entero.
 function focoDePared(a) {
@@ -209,15 +238,19 @@ function focoDePared(a) {
   luz.position.set(0.22, 0, 0); // las tres: una SpotLight nace en y = 1 y la luz salía un metro arriba del foco
   luz.target.position.set(-1, 0, 0); g.add(luz, luz.target);
   luz.castShadow = true; luz.shadow.mapSize.set(1024, 1024); luz.shadow.bias = -0.002; luz.shadow.normalBias = 0.02;
-  return { objeto: marcar(g, a.id), dePared: true, mostrar(e) {
-    const on = !!e.encendida, brillo = (e.brillo ?? 100) / 100, color = new THREE.Color(e.color || '#ffd9a6');
+  const pintar = (e) => {
+    const on = !!e.encendida, { color, fuerza } = luzAhora(e);
+    luz.intensity = on ? intensidad(luz.userData.maxima, fuerza) : 0; luz.color.copy(color);
+    bulbo.material.emissive.copy(color); bulbo.material.emissiveIntensity = on ? 0.6 + 1.4 * fuerza : 0.04;
+  };
+  return { objeto: marcar(g, a.id), dePared: true, pintar, mostrar(e) {
     // Con lugar adelante, la luz se separa y baña la pared. Pegada (detrás de los monitores) se abre casi 180° y
     // cae más despacio, para que el halo asome por todos lados; ahí no hace falta sombra: no hay nada en el medio.
     const lugar = luz.position.x = lugarParaLaLuz(g, a.id), pegada = lugar < 0.45;
     luz.angle = pegada ? 1.54 : 1.25; luz.penumbra = pegada ? 0.25 : 1; luz.decay = pegada ? 0.3 : 1.2; luz.castShadow = !pegada; luz.distance = pegada ? 1.8 : 3;
-    luz.intensity = on ? (pegada ? 2 + 8 * brillo : (2 + 7 * brillo) * Math.pow(lugar, 1.2)) : 0; luz.color.copy(color);
-    bulbo.material.emissive.copy(color); bulbo.material.emissiveIntensity = on ? 2 + 3 * brillo : 0.04;
-    return on ? `Prendida · ${Math.round(brillo * 100)} %` : 'Apagada';
+    luz.userData.maxima = pegada ? 10 : 9 * Math.pow(lugar, 1.2);
+    pintar(e);
+    return textoLuz(e, e.encendida, 'Prendida', 'Apagada');
   } };
 }
 // Cuánto se puede separar la luz de la pared sin pasar lo que el foco tenga adelante (los monitores).
@@ -254,13 +287,12 @@ const ARMAR = {
     bulbo.position.y = 2.18; g.add(bulbo);
     const luz = new THREE.PointLight('#ffd9a6', 9, 0, 2); luz.position.y = 2.14; luz.castShadow = true;
     luz.shadow.mapSize.set(2048, 2048); luz.shadow.bias = -0.0015; luz.shadow.normalBias = 0.02; luz.shadow.radius = 6; g.add(luz);
-    return { objeto: marcar(g, a.id), mostrar(e) {
-      const on = !!e.encendida, brillo = (e.brillo ?? 100) / 100;
-      const color = new THREE.Color(e.color || '#ffd9a6');
-      luz.intensity = on ? 2 + 9 * brillo : 0; luz.color.copy(color);
-      bulbo.material.emissive.copy(color); bulbo.material.emissiveIntensity = on ? 2 + 4 * brillo : 0.04;
-      return on ? `Prendida · ${Math.round(brillo * 100)} %` : 'Apagada';
-    } };
+    const pintar = (e) => {
+      const on = !!e.encendida, { color, fuerza } = luzAhora(e);
+      luz.intensity = on ? intensidad(11, fuerza) : 0; luz.color.copy(color);
+      bulbo.material.emissive.copy(color); bulbo.material.emissiveIntensity = on ? 0.6 + 1.9 * fuerza : 0.04;
+    };
+    return { objeto: marcar(g, a.id), pintar, mostrar(e) { pintar(e); return textoLuz(e, e.encendida, 'Prendida', 'Apagada'); } };
   },
   // La torre de la PC (2026-12-21): lateral de vidrio hacia el cuarto (-x) y los ventiladores encendidos adentro.
   torre(a) {
@@ -270,12 +302,16 @@ const ARMAR = {
     caja(g, 0.012, alto - 0.02, largo, chapa, ancho / 2 - 0.006, alto / 2 + 0.01, 0);
     for (const z of [-largo / 2 + 0.006, largo / 2 - 0.006]) caja(g, ancho, alto - 0.02, 0.012, chapa, 0, alto / 2 + 0.01, z);
     caja(g, 0.02, 0.1, largo - 0.03, chapa, 0.02, 0.09, 0); // la tapa de la fuente
-    const luces = [];
+    const luces = [], aros = [];
+    // Los LED del aro, uno por uno: la escena gira y la música hace el ecualizador, como en los ventiladores de verdad.
+    const pixeles = new Uint8Array(LED_ARO * 4).fill(255), dibujoAro = new THREE.DataTexture(pixeles, LED_ARO, 1);
+    dibujoAro.colorSpace = THREE.SRGBColorSpace; dibujoAro.wrapS = THREE.RepeatWrapping;
+    dibujoAro.magFilter = dibujoAro.minFilter = THREE.LinearFilter; dibujoAro.needsUpdate = true;
     const ventilador = (x, y, z, giro) => {
       const f = new THREE.Group(); f.position.set(x, y, z); f.rotation.y = giro; g.add(f);
-      const aro = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.006, 12, 40), mat({ color: '#e9edf2', emissive: '#ffffff', emissiveIntensity: 2 }));
-      const centro = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 24), mat({ color: '#e9edf2', emissive: '#ffffff', emissiveIntensity: 1 }));
-      centro.rotation.x = Math.PI / 2; f.add(aro, centro); luces.push(aro, centro);
+      const aro = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.006, 12, 40), mat({ color: '#2a2e34', emissive: '#ffffff', emissiveIntensity: 2, emissiveMap: dibujoAro }));
+      const centro = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 24), mat({ color: '#2a2e34', emissive: '#ffffff', emissiveIntensity: 1 }));
+      centro.rotation.x = Math.PI / 2; f.add(aro, centro); aros.push(aro); luces.push(centro);
       for (let i = 0; i < 7; i++) {
         const aspa = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.034, 0.003), mat({ color: '#30343b', roughness: 0.6 })), v = i / 7 * Math.PI * 2;
         aspa.position.set(Math.sin(v) * 0.031, Math.cos(v) * 0.031, 0); aspa.rotation.z = -v + 0.5; f.add(aspa);
@@ -288,12 +324,17 @@ const ARMAR = {
     vidrio.rotation.y = -Math.PI / 2; vidrio.position.set(-ancho / 2, alto / 2 + 0.01, 0); g.add(vidrio);
     const luz = new THREE.PointLight('#ffffff', 0.6, 1.6, 2); luz.position.set(-0.16, 0.28, 0); g.add(luz);
     // dePared: como la luz ambiental, no cuenta para la luz general del cuarto.
-    return { objeto: marcar(g, a.id), dePared: true, mostrar(e) {
-      const on = !!e.encendida, brillo = (e.brillo ?? 100) / 100, color = new THREE.Color(e.color || '#ffffff');
-      luz.intensity = on ? 0.15 + 0.7 * brillo : 0; luz.color.copy(color);
-      for (const m of luces) { m.material.emissive.copy(color); m.material.emissiveIntensity = on ? 0.6 + 2.4 * brillo : 0.02; }
-      return on ? `Prendidos · ${Math.round(brillo * 100)} %` : 'Apagados';
-    } };
+    const pintar = (e) => {
+      const on = !!e.encendida, { color, fuerza, aro } = luzAhora(e, true);
+      luz.intensity = on ? intensidad(0.9, fuerza) : 0; luz.color.copy(color);
+      for (const m of luces) { m.material.emissive.copy(color); m.material.emissiveIntensity = on ? 0.1 + 1.2 * fuerza : 0.02; }
+      const liso = [color.r, color.g, color.b].map(x => x * fuerza), c = new THREE.Color().setRGB(...liso);
+      const uno = [c.r, c.g, c.b].map(x => Math.round(255 * (x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055)));
+      for (let i = 0; i < LED_ARO; i++) pixeles.set((aro ? aro[i] : uno).map(x => Math.max(0, Math.min(255, Math.round(x)))), i * 4);
+      dibujoAro.needsUpdate = true;
+      for (const m of aros) m.material.emissiveIntensity = on ? 1 : 0.02;
+    };
+    return { objeto: marcar(g, a.id), dePared: true, pintar, mostrar(e) { pintar(e); return textoLuz(e, e.encendida, 'Prendidos', 'Apagados'); } };
   },
   enchufe(a) {
     const enPared = a.pared && GIRO_PARED[a.pared] != null;
@@ -513,7 +554,7 @@ const SE_ALTERNA = new Set(['luz', 'enchufe']);
 function alternar(id) {
   const ap = APARATOS[id]; if (!ap || !SE_ALTERNA.has(ap.fuente) || !ap.ultimo || ap.sinVincular) return;
   const clave = ap.fuente === 'luz' ? 'encendida' : 'encendido';
-  ap.ultimo = { ...ap.ultimo, [clave]: !ap.ultimo[clave] };
+  ap.ultimo = { ...ap.ultimo, [clave]: !ap.ultimo[clave], detalle: '' };
   if (!ap.ultimo[clave] && 'potencia' in ap.ultimo) ap.ultimo.potencia = 0;
   ap.texto = ap.mostrar(ap.ultimo);
   ambiente(); mostrarGlobo(); sombrasYDibujar();
@@ -535,7 +576,7 @@ function abrir(id) {
 }
 
 // --- Estado en vivo ----------------------------------------------------------------------------------
-// datos: {luces: [{id, encendida, color, brillo}], enchufes: [{id, encendido, potencia}], tele: {encendida, app},
+// datos: {luces: [{id, encendida, color, brillo, detalle, escena: {pasos, vuelta, salta, gira}, en_vivo}], enchufes: [{id, encendido, potencia}], tele: {encendida, app},
 //         camaras: {frente: {vivo}, salon: {vivo}}}. Cada aparato toma el suyo (por «clave» o el primero).
 function elegir(lista, clave) { return (lista || []).find(x => x.id === clave) || (clave ? null : (lista || [])[0]); }
 // Fase 5 (2026-12-16): Jarvis manda dónde va cada foco y enchufe real (datos.aparatos). Los de habitacion.json
@@ -552,7 +593,7 @@ function rearmar(ap, x, y, z, pared) {
   for (const o of [ap.objeto, ap.extra]) if (o) { scene.remove(o); o.traverse(h => { if (h.isMesh) { h.geometry.dispose(); h.material.dispose(); } }); }
   Object.assign(ap, { x, y, z, pared: pared || '' });
   const nuevo = ARMAR[ap.tipo]({ ...ap, carga: ap.pared ? null : ap.carga });
-  ap.objeto = nuevo.objeto; ap.extra = nuevo.extra || null; ap.mostrar = nuevo.mostrar; ap.dePared = !!nuevo.dePared;
+  ap.objeto = nuevo.objeto; ap.extra = nuevo.extra || null; ap.mostrar = nuevo.mostrar; ap.pintar = nuevo.pintar; ap.dePared = !!nuevo.dePared;
   ap.texto = ap.mostrar(ap.ultimo || { encendida: false, encendido: false });
   if (resaltado === ap.id) brillar(ap.id, true);
 }
@@ -603,7 +644,30 @@ function dejarEn(px, py) {
   fetch('ubicar', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Aura-Clave': permiso },
                     body: JSON.stringify({ clave: ap.clave || ap.id, x, y, z, pared: enPared }) }).catch(() => {});
 }
+// Las luces que se mueven: las que tienen una escena de más de un color y las que siguen la música. Solo mientras
+// Jarvis siga mandando el estado (en otra pestaña deja de hacerlo): quieta u oculta, la página no gasta placa de video.
+const ESPERA_ESTADO_MS = 12000, CUADROS_LUCES = 12;
+let ultimoEstado = -1e9, siguiendo = false;
+const alDia = () => performance.now() - ultimoEstado < ESPERA_ESTADO_MS && !document.hidden;
+const seMueve = (ap) => ap.fuente === 'luz' && ap.pintar && ap.ultimo?.encendida
+  && (ap.ultimo.en_vivo || ap.ultimo.escena && new Set(ap.ultimo.escena.pasos).size > 1);
+const hayLucesEnMovimiento = () => alDia() && Object.values(APARATOS).some(seMueve);
+function pintarLuces() { for (const ap of Object.values(APARATOS)) if (seMueve(ap)) ap.pintar(ap.ultimo); }
+async function seguirVivo() {
+  if (siguiendo) return;
+  siguiendo = true;
+  try {
+    while (alDia() && Object.values(APARATOS).some(ap => ap.ultimo?.en_vivo)) {
+      const r = await fetch('vivo.json', { cache: 'no-store' }); if (!r.ok) break;
+      VIVO = (await r.json()).luces || {};
+      if (!Object.keys(VIVO).length) break; // terminó: el próximo estado trae cómo quedaron
+      await new Promise(listo => setTimeout(listo, 70));
+    }
+  } catch { /* sin conexión: se prueba de nuevo con el próximo estado */ }
+  siguiendo = false;
+}
 function estado(datos) {
+  ultimoEstado = performance.now();
   if (datos.aparatos) ubicar(datos.aparatos);
   if (datos.cielo !== undefined && JSON.stringify(datos.cielo) !== JSON.stringify(datosCielo)) {
     datosCielo = datos.cielo; afuera?.estado(datosCielo); mostrarAfuera();
@@ -619,6 +683,7 @@ function estado(datos) {
   ambiente();
   mostrarGlobo();
   sombrasYDibujar();
+  seguirVivo();
 }
 
 // El cartel de afuera («Afuera · 18 °C · parcialmente nublado») y el reloj del cielo (amanecer y atardecer).
@@ -630,9 +695,10 @@ function mostrarAfuera() {
 }
 setInterval(() => { if (afuera) { afuera.reloj(); dibujar(); } }, 60_000);
 // Lo que se mueve en el cielo (nubes, lluvia, nieve, relámpagos), a pocos cuadros por segundo y solo a la vista.
-let ultimoLatido = 0;
+let ultimoLatido = 0, ultimasLuces = 0;
 function latido(t) {
   requestAnimationFrame(latido);
+  if (t - ultimasLuces >= 1000 / CUADROS_LUCES - 2 && hayLucesEnMovimiento()) { ultimasLuces = t; pintarLuces(); dibujar(); }
   const fps = afuera && !document.hidden ? afuera.fps() : 0;
   if (!fps || t - ultimoLatido < 1000 / fps - 2) return;
   const dt = ultimoLatido ? Math.min(0.15, (t - ultimoLatido) / 1000) : 0; ultimoLatido = t;

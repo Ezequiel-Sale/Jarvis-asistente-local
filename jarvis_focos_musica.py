@@ -10,7 +10,8 @@ sale de lo agudo o grave que suena), «suave» (el color gira despacio y el bril
 «pulso» (un color fijo que late con los graves). ``sensibilidad`` 1-100: más golpes (umbral más bajo) y más brillo.
 
 Al detenerla, cada foco vuelve al estado que tenía (modo, color, brillo, escena y encendido). Una orden a mano a
-un foco (``jarvis_focos.controlar``) lo suelta antes (``soltar``), sin restaurarlo.
+un foco (``jarvis_focos.controlar``) lo suelta antes (``soltar``), sin restaurarlo; los demás siguen. Qué luces la
+siguen lo elige el usuario (``Foco.musica``, 2026-12-24) y se puede cambiar sin cortarla (``cambiar_focos``).
 
 El foco acepta una sola conexión a la vez (2026-12-15: con la música andando, leer su estado desde la vista abría
 otra, el foco la rechazaba —«Check device key or version»— y Jarvis lo daba por perdido unos segundos). Por eso,
@@ -506,6 +507,7 @@ class SincroMusica:
         self.bandas: tuple[tuple[float, ...], float] | None = None  # lo que suena (``Espectro``) y cuándo se oyó
         self._encargos: queue.Queue = queue.Queue()
         self._cambio = False
+        self._emisores: dict[str, _Emisor] = {}  # se reemplaza entero: el bucle lo recorre mientras cambia
         self._inicio = 0.0
         self._sin_respuesta: set[str] = set()  # elegidos que ahora no contestan: no están siguiendo la música
         self._extras: dict[str, dict] = {}  # lo encargado durante la música (temporizador, «no molestar»)
@@ -533,13 +535,23 @@ class SincroMusica:
             self._color = color or self._color
             self._cambio = True
             return f"Ahora la música usa el estilo {NOMBRES_ESTILO[self.estilo].lower()} (sensibilidad {self.sensibilidad})."
-        self.detener(restaurar=self.guion is not None)
+        if self.activa and self.guion is None:  # otras luces: las que ya la siguen no se cortan
+            self.estilo = estilo if estilo in ESTILOS else self.estilo
+            self.sensibilidad = int(sensibilidad) if sensibilidad else self.sensibilidad
+            self._color = color or self._color
+            self._cambio = True
+            self.cambiar_focos(focos)
+            return self._texto_siguen()
+        self.detener()
         self.guion = None
         self.focos = list(focos)
         self.estilo = estilo if estilo in ESTILOS else self.estilo
         self.sensibilidad = int(sensibilidad) if sensibilidad else self.sensibilidad
         self._color = color or (0, 170, 255)
         self._arrancar()
+        return self._texto_siguen()
+
+    def _texto_siguen(self) -> str:
         cuales = focos_mod._cuales(self.focos)
         return f"{cuales[0].upper()}{cuales[1:]} sigue{'n' if len(self.focos) > 1 or self.focos[0].es_placa else ''} la música (estilo {NOMBRES_ESTILO[self.estilo].lower()})."
 
@@ -554,9 +566,45 @@ class SincroMusica:
         self.error = None
         self.ultimo, self.ultimos, self.bandas = None, {}, None
         self._extras = {}
+        self._anteriores = {}
+        self._sin_respuesta = set()
+        self._encargos = queue.Queue()
+        self._inicio = time.monotonic()
+        self._emisores = {foco.id: _Emisor(self, foco) for foco in self.focos}
+        for emisor in self._emisores.values():
+            emisor.start()
         self._detener = threading.Event()
         self._hilo = threading.Thread(target=self._correr, name="JarvisLucesMusica", daemon=True)
         self._hilo.start()
+
+    def cambiar_focos(self, focos: list[focos_mod.Foco], restaurar: bool = True) -> None:
+        """Suma o saca luces con la música andando, sin cortarla en las demás (2026-12-24). Las que salen vuelven a como
+        estaban, salvo que una orden a mano las esté esperando (``restaurar=False``)."""
+        with self._lock:
+            if not self.activa or self._detener.is_set():
+                return
+            emisores, ids = dict(self._emisores), {f.id for f in focos}
+            salen = [f for f in self.focos if f.id not in ids]
+            for foco in focos:
+                if foco.id not in emisores:
+                    emisores[foco.id] = _Emisor(self, foco)
+                    emisores[foco.id].start()
+            cierran = [emisores.pop(f.id) for f in salen if f.id in emisores]
+            self.focos, self._emisores = list(focos), emisores
+            for emisor in cierran:
+                emisor.cerrar()
+            for emisor in cierran:
+                emisor.join(timeout=focos_mod.ESPERA_SEGUNDOS + 1)
+            if self.bandas is not None:
+                self._ecualizar(True)
+            if restaurar:
+                self._volver_como_estaban(salen)
+            for foco in salen:
+                self._anteriores.pop(foco.id, None)
+                self._extras.pop(foco.id, None)
+                self._sin_respuesta.discard(foco.id)
+        logging.info("Luces con la música: ahora %s.", ", ".join(f.nombre for f in focos))
+        self._avisar()
 
     def niveles(self) -> tuple[float, ...]:
         """Las barras de ahora. Sin nada sonando la captura no entrega audio: pasado un momento, todas en cero."""
@@ -607,10 +655,31 @@ class SincroMusica:
                 "no_molestar": no_molestar if isinstance(no_molestar, bool) else None}
 
     def soltar(self, focos: list[focos_mod.Foco]) -> None:
-        """Una orden a mano a alguno de estos focos: se corta la música (sin restaurar, la orden manda). Con un juego,
-        los dos vuelven a como estaban y la orden va después: si no, el del techo quedaba con el color de la vida."""
-        if self.activa and any(self.activa_en(f.id) for f in focos):
+        """Una orden a mano a alguno de estos focos: deja de seguir la música (sin restaurarlo, la orden manda) y los demás
+        la siguen. Con un juego, los dos vuelven a como estaban y la orden va después: si no, el del techo quedaba con el
+        color de la vida."""
+        if not self.activa or not any(self.activa_en(f.id) for f in focos):
+            return
+        ids = {f.id for f in focos}
+        quedan = [f for f in self.focos if f.id not in ids]
+        if self.guion is not None or not quedan:
             self.detener(restaurar=self.guion is not None)
+        else:
+            self.cambiar_focos(quedan, restaurar=False)
+
+    def en_vivo(self) -> dict[str, dict]:
+        """El color de este momento de cada luz que sigue la música o un juego (para la habitación 3D): ``color`` y
+        ``brillo``, y ``aro`` si la luz muestra el ecualizador (los ventiladores)."""
+        luces = {}
+        for foco in list(self.focos) if self.activa else []:
+            if not self.activa_en(foco.id):
+                continue
+            h, s, v = self.ultimos.get(foco.id) or self.ultimo or (200, 1000, 500)
+            luces[foco.id] = {"color": focos_mod._hex_a_rgb(focos_mod.hsv_a_hex(h, s, 1000)), "brillo": max(1, round(v / 10))}
+            if foco.es_placa and self.guion is None and self.estilo != "pulso":
+                aro = jarvis_ventiladores.ecualizador(self.niveles(), h, self.estilo)
+                luces[foco.id]["aro"] = ["#%02x%02x%02x" % c for c in aro]
+        return luces
 
     def _avisar(self) -> None:
         if callable(self.al_cambiar):
@@ -623,25 +692,19 @@ class SincroMusica:
         import jarvis_audio_movil
 
         guion = self.guion
-        self._anteriores = {}
-        self._sin_respuesta = set()
-        self._encargos = queue.Queue()
-        emisores = {foco.id: _Emisor(self, foco) for foco in self.focos}
         try:
-            self._inicio = time.monotonic()
-            for emisor in emisores.values():
-                emisor.start()
             # Se empieza con el primero que conteste; los demás se suman apenas se conectan.
-            while not any(e.conectado for e in emisores.values()):
+            while not any(e.conectado for e in self._emisores.values()):
                 if self._detener.wait(0.03):
                     return
+                emisores = self._emisores
                 if all(e.probado for e in emisores.values()) and not any(e.conectado for e in emisores.values()):
                     raise RuntimeError(next(e.error for e in emisores.values() if e.error))
             if guion is not None:
-                guion.correr(self, self._detener, emisores)
+                guion.correr(self, self._detener, self._emisores)
                 return
             logging.info("Luces con la música: %s (estilo %s).", ", ".join(f.nombre for f in self.focos), self.estilo)
-            self._bucle(jarvis_audio_movil.capturar(self._detener), emisores)
+            self._bucle(jarvis_audio_movil.capturar(self._detener))
         except Exception as error:
             self.error = str(error)
             if guion is not None:
@@ -649,12 +712,14 @@ class SincroMusica:
             logging.warning("Las luces dejaron de seguir %s: %s", self.que_sigue, error)
         finally:
             self._ecualizar(False)
-            for emisor in emisores.values():
-                emisor.cerrar()
-            for emisor in emisores.values():
-                emisor.join(timeout=focos_mod.ESPERA_SEGUNDOS + 1)
-            if self._restaurar:
-                self._volver_como_estaban()
+            with self._lock:  # no a la vez que ``cambiar_focos``
+                self._detener.set()
+                for emisor in self._emisores.values():
+                    emisor.cerrar()
+                for emisor in self._emisores.values():
+                    emisor.join(timeout=focos_mod.ESPERA_SEGUNDOS + 1)
+                if self._restaurar:
+                    self._volver_como_estaban(self.focos)
             self._avisar()
 
     def _ecualizar(self, si: bool) -> None:
@@ -663,7 +728,7 @@ class SincroMusica:
         jarvis_ventiladores.MOTOR.estilo = self.estilo
         jarvis_ventiladores.MOTOR.niveles = self.niveles if si else None
 
-    def _bucle(self, bloques, emisores: dict) -> None:
+    def _bucle(self, bloques) -> None:
         cabecera = next(bloques)
         frecuencia, canales = int.from_bytes(cabecera[:4], "big"), int.from_bytes(cabecera[4:6], "big")
         analizador = Analizador(frecuencia, self.estilo, self.sensibilidad, self._color)
@@ -681,8 +746,8 @@ class SincroMusica:
                 self._ecualizar(True)
             while not self._encargos.empty():
                 foco_id, valores = self._encargos.get_nowait()
-                if foco_id in emisores:
-                    emisores[foco_id].encargar(valores)
+                if (emisor := self._emisores.get(foco_id)) is not None:
+                    emisor.encargar(valores)
             muestras = np.frombuffer(bloque, dtype=np.int16).astype(np.float32) / 32768
             if canales > 1:
                 muestras = muestras[: len(muestras) // canales * canales].reshape(-1, canales).mean(axis=1)
@@ -700,10 +765,10 @@ class SincroMusica:
             h, s, v, transicion = analizador.color(ahora)
             self.ultimo = (h, s, v)
             valor = valor_control(h, s, v, transicion)
-            for emisor in emisores.values():  # el mismo valor a todos a la vez: cada uno lo manda en su hilo
+            for emisor in self._emisores.values():  # el mismo valor a todos a la vez: cada uno lo manda en su hilo
                 emisor.mandar(valor)
 
-    def _volver_como_estaban(self) -> None:
+    def _volver_como_estaban(self, focos: list[focos_mod.Foco]) -> None:
         def volver(foco: focos_mod.Foco, anterior: dict) -> None:
             try:
                 with focos_mod.candado(foco.id):
@@ -716,7 +781,7 @@ class SincroMusica:
                 logging.warning("No se pudo devolver «%s» a como estaba.", foco.nombre, exc_info=True)
 
         hilos = [threading.Thread(target=volver, args=(f, self._anteriores[f.id]), daemon=True)
-                 for f in self.focos if self._anteriores.get(f.id)]
+                 for f in focos if self._anteriores.get(f.id)]
         for hilo in hilos:
             hilo.start()
         for hilo in hilos:

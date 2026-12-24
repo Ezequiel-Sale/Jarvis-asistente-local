@@ -23,6 +23,7 @@ import colorsys
 import math
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 
 import jarvis_focos as focos
 import jarvis_core as core
@@ -325,6 +326,10 @@ class VistaLuces(consola.Consola):
         self._armar_opciones(abajo)
         self.boton_musica = kit.boton(abajo, "▶  SINCRONIZAR", self._alternar_musica, primario=True, pady=round(8 * e))
         self.boton_musica.pack(side="left", fill="x", expand=True)
+        # Qué luces la siguen (2026-12-24, pedido del usuario: antes, todas o una sola).
+        self.caja_siguen = tk.Frame(caja, bg=t.PANEL)
+        self.caja_siguen.pack(fill="x", side="bottom", pady=(round(8 * e), 0))
+        self.botones_siguen: dict[str, tk.Button] = {}
         estilos = tk.Frame(caja, bg=t.PANEL)
         estilos.pack(fill="x", side="bottom", pady=(round(8 * e), 0))
         self.botones_estilo: dict[str, tk.Button] = {}
@@ -540,6 +545,7 @@ class VistaLuces(consola.Consola):
         self.boton_musica.configure(text="■  DETENER" if activa else "▶  SINCRONIZAR",
                                     bg=t.PANEL_LIGHT if activa else t.CYAN, fg=t.TEXT if activa else t.BG)
         self._pintar_estilos()
+        self._pintar_siguen()
         self._pintar_juego()
         self._arrancar_animacion(activa)
 
@@ -548,16 +554,67 @@ class VistaLuces(consola.Consola):
             elegido = estilo == self.estilo
             boton.configure(bg=t.BORDER if elegido else t.PANEL_LIGHT, fg=t.CYAN if elegido else t.MUTED)
 
-    def _luz_musica(self) -> str:
-        """Con la música andando, cambiar el estilo o la sensibilidad es para los focos que ya la siguen (no para la luz
-        elegida: con los dos sincronizados, dejaba a uno afuera)."""
-        siguen = (self.datos.get("musica") or {}).get("focos") or []
-        return siguen[0] if len(siguen) == 1 else "todas" if siguen else self._luz()
+    def _elegidas_musica(self) -> list[str]:
+        """Las luces que siguen la música o, sin ella, las que la van a seguir."""
+        ids = [f["id"] for f in self.datos.get("focos") or []]
+        elegidas = (self.datos.get("musica") or {}).get("elegidas")
+        return ids if elegidas is None else [i for i in ids if i in elegidas]
 
     def _nombre_musica(self, activa: bool) -> str:
-        luz = self._luz_musica() if activa else self._luz()
-        nombre = next((f["nombre"] for f in self.datos.get("focos") or [] if f["id"] == luz), "")
-        return "Todas las luces" if luz == "todas" else nombre
+        datos, lista = self.datos.get("musica") or {}, self.datos.get("focos") or []
+        siguen = (datos.get("focos") or []) if activa and datos.get("juego") else self._elegidas_musica()
+        if len(lista) > 1 and len(siguen) == len(lista):
+            return "Todas las luces"
+        return " + ".join(f["nombre"] for f in lista if f["id"] in siguen)
+
+    def _pintar_siguen(self) -> None:
+        """Un botón por luz: tocarlo la suma o la saca, también con la música andando."""
+        lista = self.datos.get("focos") or []
+        claves = [f["id"] for f in lista] if len(lista) > 1 else []
+        if list(self.botones_siguen) != claves:
+            for hijo in self.caja_siguen.winfo_children():
+                hijo.destroy()
+            self.botones_siguen = {}
+            for i, clave in enumerate(claves):
+                boton = kit.boton(self.caja_siguen, "", lambda c=clave: self._alternar_sigue(c), pady=round(5 * self.e))
+                boton.configure(width=1)  # un nombre largo no ensancha la columna: se abrevia (``_abreviar``)
+                boton.bind("<Configure>", lambda _e, b=boton: self._abreviar(b))
+                boton.grid(row=i // 2, column=i % 2, sticky="ew", padx=(0, 0 if i % 2 else 4), pady=(4 if i > 1 else 0, 0),
+                           columnspan=2 if i == len(claves) - 1 and i % 2 == 0 else 1)
+                boton.jarvis_texto = ""
+                self.botones_siguen[clave] = boton
+            for columna in (0, 1):
+                self.caja_siguen.grid_columnconfigure(columna, weight=1, uniform="siguen")
+            if not claves:
+                self.caja_siguen.configure(height=1)
+        elegidas = self._elegidas_musica()
+        for foco in lista if claves else []:
+            sigue = foco["id"] in elegidas
+            boton = self.botones_siguen[foco["id"]]
+            boton.jarvis_texto = ("✓  " if sigue else "＋  ") + foco["nombre"]
+            boton.configure(bg=t.BORDER if sigue else t.PANEL_LIGHT, fg=t.CYAN if sigue else t.MUTED)
+            self._abreviar(boton)
+
+    def _abreviar(self, boton: tk.Button) -> None:
+        texto, letra = boton.jarvis_texto, tkfont.Font(root=boton, font=boton.cget("font"))
+        lugar = boton.winfo_width() - round(12 * self.e)
+        if boton.winfo_width() > 1:
+            while len(texto) > 4 and letra.measure(texto) > lugar:
+                texto = texto.rstrip("…")[:-1].rstrip() + "…"
+        if str(boton.cget("text")) != texto:
+            boton.configure(text=texto)
+
+    def _alternar_sigue(self, clave: str) -> None:
+        elegidas = self._elegidas_musica()
+        sigue = clave in elegidas
+        if sigue and len(elegidas) == 1:
+            self.mostrar_error("Tiene que quedar al menos una luz. Para cortar la música, tocá «Detener».")
+            return
+        nuevas = [i for i in elegidas if i != clave] if sigue else [*elegidas, clave]
+        self.datos["musica"] = {**(self.datos.get("musica") or {}), "elegidas": nuevas}  # se ve ya; la lectura lo confirma
+        self._pintar_siguen()
+        self.luces_musica.configure(text=self._nombre_musica(self._musica_andando()))
+        self._ejecutar({"action": "music_remove" if sigue else "music_add"}, luz=clave)
 
     def _alternar_juego(self) -> None:
         """Que los focos sigan GTA VI al abrirlo (2026-12-18). Se guarda y rige ya."""
@@ -597,13 +654,20 @@ class VistaLuces(consola.Consola):
                 return jarvis_ventiladores.ecualizador(tuple(self._niveles), tono, sincro.estilo)
             return [consola.rgb(_hex(tono, 1, max(0.25, v / 1000)))]
         vivo = 0.3 + 0.7 * (estado.get("brillo") or 0) / 100
-        if estado.get("modo") == "escena" and estado.get("escena"):
-            colores = self._escena_dibujada(estado["escena"]).cuadro(ahora)
+        if estado.get("modo") == "escena" and (estado.get("escena_datos") or estado.get("escena")):
+            colores = self._escena_dibujada(estado).cuadro(ahora)
         else:
             colores = [consola.rgb(color_de_estado(estado))]
         return [tuple(round(c * vivo) for c in color) for color in colores]
 
-    def _escena_dibujada(self, nombre: str) -> "jarvis_ventiladores.Escena":
+    def _escena_dibujada(self, estado: dict) -> "jarvis_ventiladores.Escena":
+        """Con los colores y la velocidad que la luz tiene de verdad; sin ese dato, los de fábrica."""
+        if estado.get("escena_datos"):
+            clave = estado["escena_datos"]
+            if clave not in self._escenas:
+                self._escenas[clave] = jarvis_ventiladores.Escena(clave)
+            return self._escenas[clave]
+        nombre = estado["escena"]
         color = self.rueda.rgb() if nombre == "respirar" else None
         clave = (nombre, self.velocidad.valor, color)
         if clave not in self._escenas:
@@ -627,7 +691,7 @@ class VistaLuces(consola.Consola):
         for item in self.datos.get("focos") or []:
             estado = item.get("estado") or {}
             if (not item.get("error") and estado.get("encendida") and estado.get("modo") == "escena"
-                    and estado.get("escena") and not self._escena_dibujada(estado["escena"]).quieta):
+                    and (estado.get("escena_datos") or estado.get("escena")) and not self._escena_dibujada(estado).quieta):
                 return True
         return False
 
@@ -748,8 +812,9 @@ class VistaLuces(consola.Consola):
             self.page.after_cancel(self._pendiente)
             self._pendiente = None
         argumentos = dict(argumentos)
-        argumentos.setdefault("light", luz or self._luz())
-        if not argumentos["light"]:
+        if argumentos["action"] != "music":  # la música es para las luces elegidas en su tarjeta
+            argumentos.setdefault("light", luz or self._luz())
+        if not self._luz():
             self.mostrar_error("Primero sumá un foco con «Buscar focos nuevos».")
             return
         self.estado.configure(text="Ajustando…", fg=t.MUTED)
@@ -814,7 +879,7 @@ class VistaLuces(consola.Consola):
             self._ejecutar({"action": "music", "enabled": False})
         else:
             self._ejecutar({"action": "music", "enabled": True, "style": self.estilo, "level": self.sensibilidad,
-                            "color": self.rueda.rgb()}, luz=self._luz_musica() if reiniciar else None)
+                            "color": self.rueda.rgb()})
 
     def _buscar(self) -> None:
         if not self.datos.get("nube"):

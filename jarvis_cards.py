@@ -233,6 +233,8 @@ def _frase_especifica(herramienta: str, a: dict) -> str | None:
             return f"Apagar {cual} en {a.get('minutes', 0)} min" if a.get("minutes") else f"Cancelar el apagado de {cual}"
         if accion == "music":
             return f"{'Sincronizar' if a.get('enabled', True) else 'Dejar de sincronizar'} {cual} con la música"
+        if accion in ("music_add", "music_remove"):
+            return f"{'Sumar' if accion == 'music_add' else 'Sacar'} {cual} {'a' if accion == 'music_add' else 'de'} la música"
         if accion == "do_not_disturb":
             return f"{'Activar' if a.get('enabled') else 'Desactivar'} «no molestar» en {cual}"
         return {"on": f"Prender {cual}", "off": f"Apagar {cual}", "toggle": f"Prender o apagar {cual}",

@@ -185,6 +185,48 @@ class ClicsTests(unittest.TestCase):
         self.assertIn("extender un monitor", self.textos(self.root))
         self.assertEqual("\n".join(self.fallas), "")
 
+    def test_elegir_que_luces_siguen_la_musica(self):
+        """2026-12-24: tres luces; la música queda en la de la PC y los ventiladores, y se cambia sin cortarla."""
+        import jarvis_audio_movil
+        import jarvis_focos
+        import jarvis_focos_musica
+        import jarvis_focos_nube
+        from test_focos import FocoDeMusica, _ConMusica
+
+        archivo = Path(core.DB_PATH).parent / "focos.json"
+        falsos = {i: FocoDeMusica() for i in ("cuarto", "pc", "torre")}
+        for parche in (patch.object(jarvis_focos, "ruta", lambda: archivo), patch.object(jarvis_focos, "_dispositivo", lambda f: falsos[f.id]),
+                       patch.object(jarvis_audio_movil, "capturar", _ConMusica._capturar),
+                       patch.object(jarvis_focos_nube, "configurada", return_value=True)):
+            parche.start()
+            self.addCleanup(parche.stop)
+        self.addCleanup(jarvis_focos_musica.SINCRO.detener)
+        self.addCleanup(setattr, jarvis_focos_musica.SINCRO, "al_cambiar", None)
+        jarvis_focos.guardar([jarvis_focos.Foco(n, i, "", "k") for n, i in (("Cuarto", "cuarto"), ("PC", "pc"), ("Torre", "torre"))])
+        self.app.tool_registry = crear_registro_herramientas(self.app)
+        siguen = lambda: {f.id for f in jarvis_focos_musica.SINCRO.focos} if jarvis_focos_musica.SINCRO.activa else set()
+        self.app._show_page("luces")
+        pagina = self.app._pages["luces"]
+        self.assertTrue(self.hasta(lambda: self.boton(pagina, "✓  Cuarto") is not None), self.fallas)
+        self.boton(pagina, "✓  Cuarto").invoke()
+        self.assertIsNotNone(self.boton(pagina, "＋  Cuarto"))  # al toque, sin esperar la lectura
+        self.assertTrue(self.hasta(lambda: [f.musica for f in jarvis_focos.cargar()] == [False, True, True]), self.fallas)
+        self.boton(pagina, "SINCRONIZAR").invoke()
+        self.assertTrue(self.hasta(lambda: self.boton(pagina, "DETENER") is not None and siguen() == {"pc", "torre"}), self.fallas)
+        self.assertIn("PC + Torre", self.app._vista_luces.luces_musica.cget("text"))
+        self.assertEqual(falsos["cuarto"].ordenes, [])
+        self.boton(pagina, "＋  Cuarto").invoke()
+        self.assertTrue(self.hasta(lambda: siguen() == {"cuarto", "pc", "torre"}), self.fallas)
+        self.boton(pagina, "✓  Torre").invoke()
+        self.assertTrue(self.hasta(lambda: siguen() == {"cuarto", "pc"}), self.fallas)
+        self.boton(pagina, "Suave").invoke()  # otro estilo: las mismas luces
+        self.assertTrue(self.hasta(lambda: jarvis_focos_musica.SINCRO.estilo == "suave"), self.fallas)
+        self.assertEqual(siguen(), {"cuarto", "pc"})
+        self.boton(pagina, "DETENER").invoke()
+        self.assertTrue(self.hasta(lambda: self.boton(pagina, "SINCRONIZAR") is not None and not siguen()), self.fallas)
+        self.assertIsNotNone(self.boton(pagina, "＋  Torre"))
+        self.assertEqual("\n".join(self.fallas), "")
+
     def _todos(self, padre):
         for w in padre.winfo_children():
             yield w

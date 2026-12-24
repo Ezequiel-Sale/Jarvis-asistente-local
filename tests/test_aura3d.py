@@ -90,6 +90,16 @@ class ServidorTests(unittest.TestCase):
         self.assertEqual(self.pedir("GET", "/../jarvis_app.py")[0], 404)
         self.assertEqual(self.pedir("GET", "/vendor/LICENSE-three.txt")[0], 200)
 
+    def test_el_color_en_vivo_de_la_musica(self):
+        from unittest.mock import patch
+
+        import jarvis_focos_musica
+
+        vivo = {"a": {"color": "#ff0000", "brillo": 80}}
+        with patch.object(jarvis_focos_musica.SINCRO, "en_vivo", return_value=vivo):
+            estado, cuerpo = self.pedir("GET", "/vivo.json")
+        self.assertEqual((estado, json.loads(cuerpo)), (200, {"luces": vivo}))
+
     def test_toques_solo_con_la_clave_y_vistas_conocidas(self):
         self.assertEqual(self.pedir("POST", "/abrir", {"vista": "tele"})[0], 403)
         self.assertEqual(self.pedir("POST", "/abrir", {"vista": "tele"}, clave="otra")[0], 403)
@@ -125,7 +135,7 @@ class EstadoTests(unittest.TestCase):
         self.assertEqual([a["id"] for a in datos["aparatos"]], ["a", "b", "p"])
         self.assertEqual(datos["aparatos"][1]["plantilla"], "foco-ambiental")
         self.assertTrue(archivo.is_file())
-        self.assertEqual(datos["luces"][0], {"id": "a", "encendida": True, "brillo": 40, "color": "#ff0000"})
+        self.assertEqual(datos["luces"][0], {"id": "a", "encendida": True, "brillo": 40, "color": "#ff0000", "detalle": "Color · 40 %"})
         self.assertFalse(datos["luces"][1]["encendida"])
         self.assertEqual(datos["enchufes"], [{"id": "p", "encendido": True, "potencia": 9.2}])
         self.assertTrue(datos["tele"]["encendida"])
@@ -134,6 +144,27 @@ class EstadoTests(unittest.TestCase):
         self.assertFalse(jarvis_aura3d.estado_para_pagina(None, None, apagada)["tele"]["encendida"])
         self.assertNotIn("aparatos", jarvis_aura3d.estado_para_pagina(None, None, apagada))  # sin datos no ubica nada
         self.assertNotIn("tele", jarvis_aura3d.estado_para_pagina(None, None, SimpleNamespace(vinculada=False)))
+
+    def test_las_luces_como_en_la_vista(self):
+        """2026-12-24: cualquier escena se pintaba de violeta fijo, y con la música el color era el de hacía 5 segundos."""
+        import jarvis_aura3d
+        import jarvis_focos
+
+        def luz(id_, **estado):
+            return {"id": id_, "error": None, "estado": {"encendida": True, "brillo": 100, "temperatura": 0, "color": None,
+                                                         "escena": None, "minutos_restantes": 0, **estado}}
+
+        datos = jarvis_focos.datos_escena("policia", 100)
+        luces = {"focos": [luz("a", modo="escena", escena="policia", escena_datos=datos, brillo=60), luz("b", modo="escena", escena="oceano"),
+                           luz("c", modo="musica", color="#00ff00"), luz("d", modo="escena", escena="fuego", encendida=False),
+                           luz("e", modo="escena")], "musica": {"activa": True, "focos": ["c"]}}
+        a, b, c, d, e = jarvis_aura3d.estado_para_pagina(luces, None)["luces"]
+        self.assertEqual((a["escena"]["pasos"], a["escena"]["salta"], a["brillo"], a["detalle"]),
+                         (["#ff0000", "#0000ff"], True, 60, "Escena Policía · 60 %"))
+        self.assertEqual(len(b["escena"]["pasos"]), 4)
+        self.assertEqual((c["en_vivo"], c["detalle"]), (True, "Siguiendo la música"))
+        self.assertNotIn("escena", d)
+        self.assertNotIn("escena", e)  # una escena de Smart Life que no trae sus datos
 
     def test_javascript_sin_cortes(self):
         import jarvis_aura3d

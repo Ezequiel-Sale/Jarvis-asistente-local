@@ -232,7 +232,8 @@ class LightsActivity : JarvisActivity() {
     private fun send(body: JSONObject) {
         val client = jarvisApi() ?: return
         val light = selected ?: return showNotice("Primero sumá un foco desde Jarvis en la PC (AURA → Luces).", true)
-        if (!body.has("light")) body.put("light", if (light == "all") "todas" else light)
+        // La música es para las luces elegidas en su tarjeta, no para la del panel.
+        if (!body.has("light") && body.optString("action") != "music") body.put("light", if (light == "all") "todas" else light)
         showNotice("Ajustando…", false)
         thread {
             try {
@@ -383,6 +384,7 @@ class LightsActivity : JarvisActivity() {
                 }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { if (i < options.length() - 1) marginEnd = dp(6) })
             }
             addView(styles)
+            if (game.isEmpty() && lights().length() > 1) addView(followers(music), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
             addView(android.widget.Button(this@LightsActivity).apply {
                 text = if (active) "■  Detener" else "▶  Sincronizar"
                 neon(primary = true, color = if (active) R.color.violet else R.color.cyan)
@@ -394,15 +396,35 @@ class LightsActivity : JarvisActivity() {
         }
     }
 
+    /** Qué luces siguen la música (2026-12-24): una por botón; tocarla la suma o la saca, también con la música andando. */
+    private fun followers(music: JSONObject?): View {
+        val all = lights()
+        val ids = (0 until all.length()).map { all.getJSONObject(it).optString("id") }
+        val chosen = music?.optJSONArray("chosen")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: ids
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(monoLabel("LUCES QUE LA SIGUEN", getColor(R.color.muted), 10f))
+            for (pair in ids.indices.chunked(2)) {
+                val row = LinearLayout(this@LightsActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                for ((n, i) in pair.withIndex()) {
+                    val follows = ids[i] in chosen
+                    row.addView(chip((if (follows) "✓  " else "＋  ") + all.getJSONObject(i).optString("name"), follows) {
+                        if (follows && chosen.size == 1) showNotice("Tiene que quedar al menos una luz. Para cortar la música, tocá «Detener».", true)
+                        else {
+                            music?.put("chosen", JSONArray(if (follows) chosen - ids[i] else chosen + ids[i]))  // se ve ya; la respuesta lo confirma
+                            send(JSONObject().put("action", if (follows) "music_remove" else "music_add").put("light", ids[i]))
+                            renderedKey = ""
+                            data?.let { render(it) }
+                        }
+                    }, LinearLayout.LayoutParams(0, dp(40), 1f).apply { if (n < pair.size - 1) marginEnd = dp(6) })
+                }
+                addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            }
+        }
+    }
+
     private fun musicBody(enabled: Boolean): JSONObject = JSONObject().put("action", "music").put("enabled", enabled).apply {
         if (enabled) put("style", style).put("color", hexOfHue(hue))
-        // Con la música andando, el estilo es para los focos que ya la siguen, no para la tarjeta elegida.
-        val music = data?.optJSONObject("music")
-        if (music?.optBoolean("active") == true) {
-            val following = music.optJSONArray("lights")
-            if (following != null && following.length() > 0)
-                put("light", if (following.length() == 1) following.getString(0) else "todas")
-        }
     }
 
     private fun chip(label: String, active: Boolean, onClick: () -> Unit): TextView = TextView(this).apply {
