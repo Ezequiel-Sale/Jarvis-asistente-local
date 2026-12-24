@@ -128,7 +128,7 @@ class JarvisUIMixin(OrbeMixin):
             self._pages: dict[str, tk.Frame] = {}
             for nombre in ("inicio", "chat", "rutinas", "juegos", "habitacion", "luces", "enchufes", "energia", "tele", "camaras", "sonido",
                            "claude",
-                           *VISTAS,
+                           "discos", *VISTAS,
                            "ajustes"):
                 pagina = tk.Frame(pages, bg=BG)
                 pagina.grid(row=0, column=0, sticky="nsew")
@@ -142,6 +142,7 @@ class JarvisUIMixin(OrbeMixin):
             self._build_lights_page(self._pages["luces"])
             self._build_plugs_page(self._pages["enchufes"])
             self._build_energy_page(self._pages["energia"])
+            self._build_disks_page(self._pages["discos"])
             self._build_claude_page(self._pages["claude"])
             self._build_cameras_page(self._pages["camaras"])
             self._build_sound_page(self._pages["sonido"])
@@ -447,7 +448,7 @@ class JarvisUIMixin(OrbeMixin):
             if anterior is not None:
                 logging.info("DPI de la ventana: %s → %s (fuentes y barra lateral reajustadas).", anterior, dpi)
 
-        SECCIONES_A_REHACER = ("inicio", "chat", "juegos", "rutinas", "luces", "enchufes", "energia", "tele", "camaras", "sonido")
+        SECCIONES_A_REHACER = ("inicio", "chat", "juegos", "rutinas", "luces", "enchufes", "energia", "discos", "tele", "camaras", "sonido")
 
         def _rehacer_por_dpi(self) -> None:
             """Lo que se mide en píxeles al armarse, de nuevo con la escala nueva (2026-12-03: al 300 % las
@@ -547,6 +548,14 @@ class JarvisUIMixin(OrbeMixin):
                         self._build_energy_page(pagina)
                         self._vista_energia.seleccion, self._vista_energia.rango = seleccion, rango
                         self._vista_energia.pintar(datos)
+                elif nombre == "discos":
+                    pagina = self.__dict__.get("_pages", {}).get("discos")
+                    anterior = self.__dict__.get("_vista_discos")
+                    if pagina is not None and anterior is not None:
+                        for hijo in pagina.winfo_children():
+                            hijo.destroy()
+                        self._build_disks_page(pagina)
+                        self._vista_discos.seguir_de(anterior)
                 elif nombre == "camaras":
                     # 2026-12-08: el panel PTZ, las tarjetas y la lista de grabaciones se miden en píxeles.
                     pagina = self.__dict__.get("_pages", {}).get("camaras")
@@ -577,7 +586,7 @@ class JarvisUIMixin(OrbeMixin):
                         self._vista_sonido._pintar_chips()
                         if self.__dict__.get("_current_page") == "sonido":
                             self._vista_sonido.entrar()
-                if nombre in ("inicio", "luces", "enchufes", "energia", "tele", "camaras", "sonido"):
+                if nombre in ("inicio", "luces", "enchufes", "energia", "discos", "tele", "camaras", "sonido"):
                     pagina = self.__dict__.get("_pages", {}).get(nombre)
                     if pagina is not None:
                         self._contornear(pagina)  # la letra de los botones del tema en lo recién armado
@@ -765,7 +774,7 @@ class JarvisUIMixin(OrbeMixin):
 
         _PAGE_TITLES = {"inicio": "INICIO", "chat": "CHAT", "rutinas": "RUTINAS Y AUTOMATIZACIONES",
                         "juegos": "JUEGOS", "habitacion": "HABITACIÓN", "luces": "LUCES", "enchufes": "ENCHUFES", "energia": "ENERGÍA", "tele": "TELEVISOR",
-                        "camaras": "CÁMARAS", "sonido": "SONIDO",
+                        "camaras": "CÁMARAS", "sonido": "SONIDO", "discos": "DISCOS",
                         "claude": "CLAUDE CODE", "ajustes": "AJUSTES",
                         **TITULOS_VISTAS}
 
@@ -916,6 +925,8 @@ class JarvisUIMixin(OrbeMixin):
                 self._enchufes_entrar()  # la relee cada 5 s mientras se ve (jarvis_app_enchufes)
             if nombre == "energia" and self.__dict__.get("_vista_energia") is not None:
                 self._energia_entrar()  # la relee cada 30 s mientras se ve (jarvis_app_energia)
+            if nombre == "discos" and self.__dict__.get("_vista_discos") is not None:
+                self._discos_entrar()  # lo guardado al instante; mide solo si es viejo (jarvis_app_discos)
             if nombre == "juegos" and getattr(self, "_games", None) is None:
                 self._load_games_page()
             self._rehacer_pagina(nombre)  # si cambió la escala mientras no se veía (2026-12-03)
@@ -1552,6 +1563,12 @@ class JarvisUIMixin(OrbeMixin):
             import jarvis_ui_energia
 
             jarvis_ui_energia.construir(self, page)
+
+        def _build_disks_page(self, page: tk.Frame) -> None:
+            """Discos (2026-12-24): qué ocupa lugar y qué se puede borrar, en ``jarvis_ui_discos.construir``."""
+            import jarvis_ui_discos
+
+            jarvis_ui_discos.construir(self, page)
 
         def _build_tv_page(self, page: tk.Frame) -> None:
             """Control remoto de la tele (Google TV). 2026-12-02: igual a la pestaña Tele del celular, en

@@ -1598,6 +1598,7 @@ SECCIONES = {
     "programas": ("programas", "actualizaciones", "aplicaciones", "programas de inicio"),
     "mensajeria": ("correo", "correos", "bandeja", "mensajeria", "agenda", "calendario", "correo y calendario"),
     "tareas": ("tareas", "tareas grabadas", "grabaciones", "portapapeles"),
+    "discos": ("discos", "mis discos", "espacio en disco", "espacio en los discos", "espacio de los discos", "uso de los discos"),
     "red": ("red", "la red", "red de casa", "home lab", "homelab", "aparatos de la red"),
     "comandos": ("comandos", "lista de comandos", "comandos de voz", "ayuda", "guia de comandos"),
 }

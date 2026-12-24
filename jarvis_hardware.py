@@ -351,7 +351,7 @@ class VigilanteSalud:
             libres = disco.libre / 1024**3
             urgencia = "casi sin espacio: " if nivel == "critico" else ""
             texto = (f"El disco {disco.titulo} está {urgencia}al {disco.usado_pct:.0f} % (quedan {libres:.0f} GB). "
-                     "Di «libera espacio» si quieres que haga limpieza.")
+                     f"Decime «qué ocupa espacio en {disco.unidad[0]}» o entrá a Discos para ver qué se puede borrar.")
             logging.warning("Aviso de disco casi lleno: %s %.0f %%.", disco.unidad, disco.usado_pct)
             self._eventos.put(("disk_alert", texto, clave))
 

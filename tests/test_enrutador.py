@@ -105,6 +105,8 @@ class OrdenesNuevasTests(ConBanco):
             "El Underbolt está activado": ("get_gpu_profile_status", {}),
             "Pon el brillo de la luz al 1 por ciento": ("lights_control", {"action": "brightness", "level": 1}),
             "¿Por qué se corta internet?": ("network_status", {}),
+            "¿Qué ocupa espacio en el disco D?": ("disk_space_report", {"disk": "D"}),
+            "¿Qué puedo borrar?": ("disk_space_report", {"cleanup": True}),
             "Mostrame los cortes de internet": ("network_status", {}),
             "bajá el brillo de la luz al 5": ("lights_control", {"action": "brightness", "level": 5}),
             "poné el brillo de la luz al máximo": ("lights_control", {"action": "brightness", "level": 100}),

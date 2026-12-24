@@ -46,6 +46,10 @@ class ToolEventHost(Protocol):
 
     def _tool_energy_report(self, period: str = "week", device: str | None = None, weekly_summary: bool | None = None) -> str: ...
 
+    def _tool_disk_space_report(self, disk: str | None = None, cleanup: bool = False) -> str: ...
+
+    def _tool_free_disk_items(self, items: list) -> str: ...
+
     def _tool_pause_listening(self, seconds: int = 60) -> str: ...
 
     def _tool_fix_jarvis_scaling(self) -> str: ...
@@ -1544,6 +1548,38 @@ def crear_registro_herramientas(
         lambda **argumentos: host._tool_energy_report(**argumentos),
         label="Consumo de energía",
         timeout_seconds=15,
+    )
+    registry.register(
+        "disk_space_report",
+        "Solo lectura. Qué carpetas ocupan más lugar en los discos de la PC y cuánto queda libre. disk: la letra de un disco. "
+        "cleanup: en vez de eso, qué cosas grandes convendría borrar (no borra nada).",
+        {
+            "type": "object",
+            "properties": {"disk": {"type": "string", "maxLength": 3}, "cleanup": {"type": "boolean"}},
+            "required": [],
+            "additionalProperties": False,
+        },
+        lambda **argumentos: host._tool_disk_space_report(**argumentos),
+        label="Qué ocupa los discos",
+        timeout_seconds=600,  # la primera vez tiene que medir todo
+        record_result=False,  # nombres de carpetas personales
+    )
+    registry.register(
+        "free_disk_items",
+        "Borra lo que el usuario marcó y confirmó en la vista Discos.",
+        {
+            "type": "object",
+            "properties": {"items": {"type": "array", "items": {"type": "string"}}},
+            "required": ["items"],
+            "additionalProperties": False,
+        },
+        host._tool_free_disk_items,
+        risk=ToolRisk.HIGH,
+        requires_confirmation=True,
+        label="Liberar espacio en los discos",
+        timeout_seconds=1800,
+        exposed=False,  # el modelo no puede borrar archivos: solo la vista, con la confirmación del usuario
+        record_result=False,
     )
     registry.register(
         "show_commands_help",

@@ -22,7 +22,7 @@ PAGINAS = frozenset(clave for clave, _ in PESTANAS)
 
 def boton_de(pagina: str) -> str:
     """El botón de la barra lateral que se marca con esa página."""
-    return "aura" if pagina in PAGINAS else pagina
+    return "aura" if pagina in PAGINAS else "sistema" if pagina == "discos" else pagina
 
 
 class Barra(kit.FilaFluida):

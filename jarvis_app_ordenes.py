@@ -12,6 +12,7 @@ import jarvis_pestanas
 import jarvis_claude
 import jarvis_camaras
 import jarvis_actualizar
+import jarvis_discos
 import jarvis_docker
 import jarvis_ecualizador
 import jarvis_homelab
@@ -294,6 +295,7 @@ class OrdenesMixin:
             directa(jarvis_enchufes.detectar),  # «apagá el enchufe», «¿cuánto consume el ventilador?»
             directa(jarvis_red.detectar),  # «desactiva el cable Internet» (siempre pregunta)
             directa(jarvis_ajustes.detectar),  # «desactivá la luz nocturna», «sacá Discord del inicio»
+            directa(jarvis_discos.detectar),  # «¿qué ocupa espacio en el disco D?», «¿qué puedo borrar?»
             directa(jarvis_doctor.detectar),  # «¿por qué se colgó la PC?», «¿están sanos los discos?»
             directa(jarvis_gestor_archivos.detectar),  # «ordená Descargas», «pegá lo que copié antes»
             directa(jarvis_winget.detectar),  # «instalá VLC», «actualizá todos los programas»
@@ -1109,6 +1111,7 @@ class OrdenesMixin:
             "get_current_datetime",
             "morning_briefing",
             "energy_report",
+            "disk_space_report",
             "show_commands_help",
             "undo_last_action",
             "tv_status",
@@ -1131,6 +1134,8 @@ class OrdenesMixin:
         "plugs_control": "AJUSTANDO LOS ENCHUFES…",
         "plugs_status": "MIRANDO LOS ENCHUFES…",
         "energy_report": "SACANDO CUENTAS…",
+        "disk_space_report": "MIRANDO LOS DISCOS…",
+        "free_disk_items": "LIBERANDO ESPACIO…",
         "set_system_volume": "AJUSTANDO VOLUMEN…",
         "autopilot": "🧭 MANEJANDO LA PC · ESC O MOVER EL MOUSE LO FRENA",
         "ask_document": "LEYENDO EL DOCUMENTO…",

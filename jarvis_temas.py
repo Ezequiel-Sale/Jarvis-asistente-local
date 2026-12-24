@@ -109,9 +109,9 @@ TEMAS: dict[str, tuple[frozenset[str], re.Pattern[str]]] = {
     ),
     # 2026-12-20: consultas cortas de la PC, adelantar un video, mover el mouse y reiniciar Jarvis.
     PC: (
-        frozenset({"pc_details", "media_seek", "move_pointer", "restart_jarvis"}),
+        frozenset({"pc_details", "media_seek", "move_pointer", "restart_jarvis", "disk_space_report"}),
         re.compile(r"\b(?:volumen|monitores?|pantallas?|resolucion|escala\w*|ip|adelant\w*|atras\w*|retroced\w*|rebobin\w*|segundos|"
-                   r"mouse|raton|puntero|cursor|reinici\w*)\b"),
+                   r"mouse|raton|puntero|cursor|reinici\w*|discos?|espacio|almacenamiento)\b"),
     ),
     CORREO: (
         frozenset({"email_unread", "email_read", "email_send", "calendar_events", "calendar_create", "connect_account"}),

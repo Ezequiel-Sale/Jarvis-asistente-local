@@ -133,6 +133,12 @@ class _TestHost:
     def _tool_gpu_profile_status(self) -> str:
         return "gpu status"
 
+    def _tool_disk_space_report(self, **argumentos) -> str:
+        return "ok"
+
+    def _tool_free_disk_items(self, items: list) -> str:
+        return self._record(("discos", tuple(items)), "ok")
+
     def _tool_energy_report(self, **argumentos) -> str:
         return "ok"
 
@@ -167,7 +173,7 @@ class ToolRegistryTests(unittest.TestCase):
 
     def test_registered_tools_export_ollama_schemas_without_handlers(self) -> None:
         tools = self.registry.ollama_tools()
-        self.assertEqual(len(tools), 125)
+        self.assertEqual(len(tools), 126)
         self.assertTrue(all(tool["type"] == "function" for tool in tools))
         self.assertEqual(
             {tool["function"]["name"] for tool in tools},
@@ -181,6 +187,7 @@ class ToolRegistryTests(unittest.TestCase):
                 "plugs_control",
                 "plugs_status",
                 "energy_report",
+                "disk_space_report",
                 "close_idm_buttons",
                 "list_routines",
                 "command_guide",

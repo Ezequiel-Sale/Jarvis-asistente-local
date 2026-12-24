@@ -92,9 +92,19 @@ def _normal(texto: str) -> str:
 # --- Papelera de reciclaje ------------------------------------------------------------------
 
 def _a_la_papelera(ruta: Path) -> None:
-    """SHFileOperation con FOF_ALLOWUNDO: a la papelera, sin diálogos."""
+    """SHFileOperation con FOF_ALLOWUNDO: a la papelera, sin diálogos.
+
+    2026-12-24: si no entra en el límite de la Papelera de ese disco, Windows lo borra para siempre sin avisar; se corta antes."""
     import ctypes
     from ctypes import wintypes
+
+    import jarvis_cleanup
+    import jarvis_discos
+
+    tamano = jarvis_cleanup.medir([ruta]) if ruta.is_dir() else ruta.stat().st_size
+    if not jarvis_discos.entra_en_papelera(ruta, tamano):
+        raise ErrorArchivo(f"«{ruta.name}» pesa {jarvis_discos.texto_gb(tamano)} y no entra en la Papelera de ese disco: Windows lo "
+                           "borraría para siempre. No lo toqué.")
 
     class SHFILEOPSTRUCTW(ctypes.Structure):
         _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),

@@ -1019,6 +1019,9 @@ class Inicio:
                 barra.jarvis_barra = (0.0, t.CYAN)
                 barra.bind("<Configure>", lambda _e, b=barra: self._dibujar_barra(b))
                 self._disco_filas[disco.unidad] = (barra, detalle)
+                for widget in (fila, *fila.winfo_children()):  # 2026-12-24: tocar un disco muestra qué lo ocupa
+                    widget.configure(cursor="hand2")
+                    widget.bind("<Button-1>", lambda _e, u=disco.unidad: self.app._discos_abrir(u))
             self._disco_claves = claves
         for disco in discos:
             barra, detalle = self._disco_filas[disco.unidad]

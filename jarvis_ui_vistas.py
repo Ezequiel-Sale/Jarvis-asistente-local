@@ -48,7 +48,13 @@ def datos_sistema() -> dict:
     import jarvis_encendido
     import jarvis_red
 
-    datos: dict = {"ajustes": {}, "red": [], "encendido": [], "errores": [], "docker": None}
+    datos: dict = {"ajustes": {}, "red": [], "encendido": [], "errores": [], "docker": None, "discos": []}
+    try:
+        import jarvis_discos
+
+        datos["discos"] = jarvis_discos.discos()
+    except Exception:
+        logging.debug("No se pudieron leer los discos para la vista.", exc_info=True)
     for ajuste in jarvis_ajustes.AJUSTES:
         try:
             datos["ajustes"][ajuste] = jarvis_ajustes.estado(ajuste)
@@ -330,6 +336,16 @@ class VistasMixin:
     def _render_sistema(self, cuerpo: tk.Frame, datos: dict) -> None:
         import jarvis_ui_kit as kit
 
+        if datos.get("discos"):  # 2026-12-24, pedido del usuario: arriba de todo (un botón al pie de Salud no se veía)
+            import jarvis_discos
+
+            marco = self._seccion(cuerpo, "DISCOS", "Tocá uno para ver qué lo ocupa, carpeta por carpeta, y qué se puede borrar.")
+            for d in datos["discos"]:
+                libre = d["libre"] / d["total"] if d["total"] else 1
+                self._fila(marco, f"{d['unidad']}   {jarvis_discos.texto_gb(d['libre'])} libres",
+                           detalle=f"de {jarvis_discos.texto_gb(d['total'])}", color=ERROR if libre < 0.1 else TEXT,
+                           botones=(("VER QUÉ OCUPA", lambda u=d["unidad"]: self._discos_abrir(u), None),))
+            kit.boton(marco, "QUÉ PUEDO BORRAR", lambda: self._discos_abrir("revisar")).pack(anchor="w")
         kit.titulo_seccion(cuerpo, "AJUSTES DE WINDOWS", fondo="BG").pack(fill="x", pady=(0, 10))
         tiles = kit.Rejilla(cuerpo, 200, separacion=14, max_columnas=4)
         tiles.pack(fill="x", pady=(0, 6))

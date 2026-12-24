@@ -2,6 +2,12 @@ import json
 import logging
 import queue
 import sys
+
+if __name__ == "__main__" and "--medir-discos" in sys.argv:  # el proceso que mide los discos: sin cargar el resto de Jarvis
+    import jarvis_discos
+
+    sys.exit(jarvis_discos.proceso(sys.argv))
+
 import threading
 import time
 import tkinter as tk
@@ -90,6 +96,7 @@ from jarvis_app_ajustes import AjustesMixin
 from jarvis_app_juego import JuegoMixin
 from jarvis_app_tv import TvMixin
 from jarvis_app_enchufes import EnchufesMixin
+from jarvis_app_discos import DiscosMixin
 from jarvis_app_energia import EnergiaMixin
 from jarvis_app_habitacion import HabitacionMixin
 from jarvis_app_focos import FocosMixin
@@ -127,6 +134,7 @@ class JarvisApp(
     TvMixin,
     FocosMixin,
     EnchufesMixin,
+    DiscosMixin,
     EnergiaMixin,
     HabitacionMixin,
     HerramientasMixin,
@@ -1080,6 +1088,8 @@ class JarvisApp(
                         self._on_enchufes_evento(event)
                     elif event[0] in ("energia_datos", "energia_info", "energia_error", "energia_refrescar"):
                         self._on_energia_evento(event)
+                    elif event[0] in ("discos_datos", "discos_info", "discos_error", "discos_liberado"):
+                        self._on_discos_evento(event)
                     elif event[0] == "aura3d_abrir":
                         self._on_aura3d_abrir(event[1], event[2])
                     elif event[0] == "aura3d_alternar":

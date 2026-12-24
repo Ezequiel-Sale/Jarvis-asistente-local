@@ -1,0 +1,144 @@
+"""Clics de verdad en la ventana completa, recién abierta y sin datos cargados (2026-12-24).
+
+La vista Discos se entregó con todos sus tests bien y no abría: cada parte se probaba suelta y con los datos ya puestos. Acá se
+usa la clase real (``JarvisApp``, con todos sus mixins y su bucle de eventos), sin su arranque (voz, red, Docker), y cualquier
+error de la interfaz o de un evento hace fallar el test. **Toda vista o botón nuevo se prueba acá, como lo toca el usuario.**"""
+
+import queue
+import tempfile
+import time
+import tkinter as tk
+import traceback
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import jarvis_app
+import jarvis_core as core
+import jarvis_discos
+import jarvis_system
+import jarvis_system_info
+import jarvis_ui_vistas
+from jarvis_tools import crear_registro_herramientas
+from test_ventana_unica import _Vista
+
+GB = jarvis_discos.GB
+DISCOS = [{"unidad": u, "titulo": u, "libre": libre * GB, "total": 900 * GB} for u, libre in (("C:", 79), ("D:", 74), ("E:", 5))]
+MEDIDO = {"momento": time.time(), "arboles": {d["unidad"]: {"n": d["unidad"], "b": 500 * GB, "k": [
+    {"n": f"Carpeta de {d['unidad'][0]}", "b": 400 * GB, "k": [{"n": "Adentro", "b": 300 * GB}]}]} for d in DISCOS}}
+SISTEMA = {"ajustes": {}, "red": [], "encendido": [], "errores": [], "docker": None, "discos": DISCOS}
+
+
+class _App(jarvis_app.JarvisApp):
+    """JarvisApp sin su arranque (micrófono, Docker, red, bandeja): solo la ventana y el estado que ella usa."""
+
+    __init__ = _Vista.__init__
+    _closing_finished = False
+    _routine_active = True  # las rutinas no arrancan
+
+    def __getattr__(self, nombre):  # el estado que pone el arranque: vacío (y los «getattr(…, defecto)» usan su defecto)
+        raise AttributeError(nombre)
+
+
+class ClicsTests(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self):
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Sin Tk: {error}")
+        self.addCleanup(self.root.destroy)
+        carpeta = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(carpeta.cleanup)
+        self.fallas = []
+        self.root.report_callback_exception = lambda *e: self.fallas.append("".join(traceback.format_exception(*e)))
+        vacio = lambda *_a, **_k: {"error": "sin datos en la prueba"}
+        for parche in (patch.object(core, "DB_PATH", Path(carpeta.name) / "jarvis_memory.db"),
+                       patch.object(core, "_database_initialized", False),
+                       patch.object(jarvis_system, "juegos_guardados", return_value=None),
+                       patch.object(jarvis_system, "listar_juegos", return_value=[]),
+                       patch.object(jarvis_discos, "discos", return_value=DISCOS),
+                       patch.object(jarvis_discos, "leer_cache", return_value=MEDIDO),
+                       patch.object(jarvis_discos, "medir", side_effect=AssertionError("no se mide en los tests")),
+                       patch.object(jarvis_discos, "sugerencias", return_value=[]),
+                       patch.object(jarvis_ui_vistas, "datos_sistema", return_value=SISTEMA),
+                       patch.object(jarvis_ui_vistas, "datos_programas", vacio),
+                       patch.object(jarvis_ui_vistas, "datos_mensajeria", vacio),
+                       patch.object(jarvis_ui_vistas, "datos_tareas", vacio),
+                       patch.object(jarvis_app.JarvisApp, "_datos_red", vacio)):
+            parche.start()
+            self.addCleanup(parche.stop)
+        core.inicializar_base_datos()
+        _App.events = queue.Queue()  # antes de armar la ventana, que ya la usa
+        registro = crear_registro_herramientas(Mock())
+        self.app = _App(self.root, registro)
+        self.app.tool_registry = registro
+        self.root.geometry("1200x900+0+0")
+        self.app._poll_events()
+
+    def hasta(self, condicion, segundos=5.0):
+        fin = time.monotonic() + segundos
+        while time.monotonic() < fin:
+            self.root.update()
+            if condicion():
+                return True
+            time.sleep(0.01)
+        return False
+
+    def boton(self, padre, texto):
+        for w in padre.winfo_children():
+            if isinstance(w, tk.Button) and texto in str(w.cget("text")):
+                return w
+            if (encontrado := self.boton(w, texto)) is not None:
+                return encontrado
+        return None
+
+    def textos(self, padre):
+        propios = []
+        for w in padre.winfo_children():
+            try:
+                propios.append(str(w.cget("text")))
+            except tk.TclError:
+                pass
+            propios += self.textos(w)
+        return propios
+
+    def muestra(self, unidad):
+        return lambda: any(f"Carpeta de {unidad[0]}" in x for x in self.textos(self.app._pages["discos"]))
+
+    def test_tocar_cada_disco_en_inicio(self):
+        inicio = self.app._vista_inicio
+        inicio._pintar_discos([jarvis_system_info.Disco(unidad=d["unidad"], nombre="", libre=d["libre"], total=d["total"])
+                                for d in DISCOS])
+        for d in reversed(DISCOS):  # el primer clic, con la vista todavía vacía
+            self.app._show_page("inicio")
+            self.root.update()
+            inicio._disco_filas[d["unidad"]][0].event_generate("<Button-1>", x=2, y=2)
+            self.assertTrue(self.hasta(self.muestra(d["unidad"])), (d["unidad"], self.fallas))
+            self.assertEqual(self.app._current_page, "discos")
+        self.assertEqual("\n".join(self.fallas), "")
+
+    def test_los_discos_se_abren_desde_sistema(self):
+        self.app._nav_buttons["sistema"].invoke()
+        pagina = self.app._pages["sistema"]
+        self.assertTrue(self.hasta(lambda: self.boton(pagina, "VER QUÉ OCUPA") is not None), self.fallas)
+        self.boton(pagina, "VER QUÉ OCUPA").invoke()
+        self.assertTrue(self.hasta(self.muestra("C:")), self.fallas)
+        self.app._show_page("sistema")
+        self.boton(pagina, "QUÉ PUEDO BORRAR").invoke()
+        self.assertTrue(self.hasta(lambda: "Para revisar" in self.textos(self.app._vista_discos.contenido)), self.fallas)
+        self.assertEqual("\n".join(self.fallas), "")
+
+    def test_los_botones_de_la_barra_abren_su_pagina(self):
+        for clave, boton in self.app._nav_buttons.items():
+            if clave in ("claude", "sonido", "aura", "red", "ajustes"):
+                continue  # al entrar leen la PC, la casa o la tele de verdad: cada una tiene sus tests
+            boton.invoke()
+            self.hasta(lambda: False, 0.1)
+            self.assertEqual(self.app._current_page, clave)
+        self.assertEqual("\n".join(self.fallas), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -43,7 +43,7 @@ PlanScope = Callable[[Sequence["PlannedAction"]], Any]
 
 # Al aprobar un plan completo (con cada paso a la vista), los pasos de riesgo alto no
 # vuelven a preguntar uno por uno, salvo estos, que siempre piden su propia confirmación.
-CONFIRMACION_PROPIA = frozenset({"power_control", "clean_disk", "mobile_remote_control", "screen_click",
+CONFIRMACION_PROPIA = frozenset({"power_control", "clean_disk", "free_disk_items", "mobile_remote_control", "screen_click",
                                  "window_action", "run_powershell", "browser_page_action",
                                  "whatsapp_send", "email_send"})
 

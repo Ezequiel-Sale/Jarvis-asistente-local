@@ -48,6 +48,8 @@ CATALOGO: tuple[Seccion, ...] = (
        ("¿Por qué se colgó la PC anoche? / ¿Por qué se reinició?",
         "Lee los registros de Windows: caídas, pantallas azules y qué pasó justo antes."),
        ("¿Están sanos los discos?", "Salud, temperatura, desgaste y errores de cada disco."),
+       ("¿Qué ocupa espacio en el disco D? / Ve a discos", "Las carpetas más pesadas de cada disco, una por una."),
+       ("¿Qué puedo borrar?", "Lo grande que quizás no necesitás. Lo elegís y lo confirmás en Discos."),
        ("¿Hubo errores hoy? / ¿Hubo errores esta semana?", "Lo importante (hardware, disco, video) y qué programas fallaron.")),
     _s("📜", "Scripts a medida",
        ("Hacé un script que liste los 10 archivos más grandes de Descargas",

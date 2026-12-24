@@ -76,6 +76,28 @@ class VentanaTests(ConVentana):
                                                        {"titulo": "A este ritmo, un mes", "texto": "1.312 kWh ($ 308.845)"}],
                                           "precio_kwh": 235.4})  # «$ 147.125» y «235 $/kWh» tienen que entrar
 
+        import jarvis_discos
+
+        gb = jarvis_discos.GB
+        self.vista._vista_discos.pintar({
+            "discos": [{"unidad": u, "titulo": u, "libre": 79 * gb, "total": 927 * gb} for u in ("C:", "D:", "E:")],
+            "arboles": {"C:": {"n": "C:", "b": 800 * gb, "k": [{"n": f"Una carpeta con un nombre bastante largo {n}", "b": 60 * gb}
+                                                                for n in range(12)]}},
+            "momento": 1_700_000_000,
+            "revisar": [jarvis_discos.Sugerencia(str(n), "Biblioteca vieja de Steam (SteamLibrary)", "Steam no la tiene en su lista de "
+                                                 "bibliotecas. Último cambio: mayo de 2025. No entra en la Papelera de ese disco.", 84 * gb,
+                                                 jarvis_discos.PARA_SIEMPRE, "D:") for n in range(5)]})
+
+    def test_discos_para_revisar_no_se_corta(self):
+        vista = self.vista._vista_discos
+        vista._elegir("revisar")
+        vista._marcar("1")
+        for confirmando in (False, True):
+            vista.confirmando = confirmando
+            vista._pintar_panel()
+            for tamano in ((940, 640), (958, 996), (1500, 900)):
+                self._revisar(*tamano, ("discos",))
+
     def _revisar(self, ancho, alto, paginas):
         self.root.geometry(f"{ancho}x{alto}+0+0")
         self.root.deiconify()
