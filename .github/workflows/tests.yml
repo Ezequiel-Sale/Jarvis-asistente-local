@@ -39,4 +39,18 @@ jobs:
           exit 0
 
       - name: Ejecutar tests
-        run: python -m unittest discover -s tests -v
+        # Cada falla queda además como anotación: se lee sin iniciar sesión (el registro completo la pide).
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          python -m unittest discover -s tests -v 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable lineas
+          $codigo = $LASTEXITCODE
+          $bloques = ($lineas -join "`n") -split "(?m)^={70}$" | Select-Object -Skip 1 -First 9
+          foreach ($b in $bloques) {
+            $b = ($b -split "(?m)^Ran \d+ tests")[0].Trim()
+            if ($b.Length -gt 3000) { $b = $b.Substring(0, 400) + "`n…`n" + $b.Substring($b.Length - 2500) }
+            Write-Output ("::error::" + $b.Replace("%", "%25").Replace("`r", "").Replace("`n", "%0A"))
+          }
+          exit $codigo

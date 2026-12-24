@@ -26,6 +26,7 @@ GB = jarvis_discos.GB
 DISCOS = [{"unidad": u, "titulo": u, "libre": libre * GB, "total": 900 * GB} for u, libre in (("C:", 79), ("D:", 74), ("E:", 5))]
 MEDIDO = {"momento": time.time(), "arboles": {d["unidad"]: {"n": d["unidad"], "b": 500 * GB, "k": [
     {"n": f"Carpeta de {d['unidad'][0]}", "b": 400 * GB, "k": [{"n": "Adentro", "b": 300 * GB}]}]} for d in DISCOS}}
+DISCOS_INICIO = [jarvis_system_info.Disco(unidad=d["unidad"], nombre="", libre=d["libre"], total=d["total"]) for d in DISCOS]
 SISTEMA = {"ajustes": {}, "red": [], "encendido": [], "errores": [], "docker": None, "discos": DISCOS}
 
 
@@ -59,6 +60,8 @@ class ClicsTests(unittest.TestCase):
                        patch.object(jarvis_system, "juegos_guardados", return_value=None),
                        patch.object(jarvis_system, "listar_juegos", return_value=[]),
                        patch.object(jarvis_discos, "discos", return_value=DISCOS),
+                       # Inicio los lee solo cada pocos segundos: sin esto pintaba los discos de la PC donde corre el test.
+                       patch.object(jarvis_system_info, "listar_discos", return_value=DISCOS_INICIO),
                        patch.object(jarvis_discos, "leer_cache", return_value=MEDIDO),
                        patch.object(jarvis_discos, "medir", side_effect=AssertionError("no se mide en los tests")),
                        patch.object(jarvis_discos, "sugerencias", return_value=[]),
@@ -109,8 +112,7 @@ class ClicsTests(unittest.TestCase):
 
     def test_tocar_cada_disco_en_inicio(self):
         inicio = self.app._vista_inicio
-        inicio._pintar_discos([jarvis_system_info.Disco(unidad=d["unidad"], nombre="", libre=d["libre"], total=d["total"])
-                                for d in DISCOS])
+        inicio._pintar_discos(DISCOS_INICIO)
         for d in reversed(DISCOS):  # el primer clic, con la vista todavía vacía
             self.app._show_page("inicio")
             self.root.update()
