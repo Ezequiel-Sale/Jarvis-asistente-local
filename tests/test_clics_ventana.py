@@ -10,11 +10,13 @@ import time
 import tkinter as tk
 import traceback
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import jarvis_app
 import jarvis_core as core
+import jarvis_costumbres
 import jarvis_discos
 import jarvis_system
 import jarvis_system_info
@@ -131,6 +133,62 @@ class ClicsTests(unittest.TestCase):
         self.boton(pagina, "QUÉ PUEDO BORRAR").invoke()
         self.assertTrue(self.hasta(lambda: "Para revisar" in self.textos(self.app._vista_discos.contenido)), self.fallas)
         self.assertEqual("\n".join(self.fallas), "")
+
+    def _costumbres(self, *acciones):
+        """Una semana de prender la PC y pedir siempre lo mismo."""
+        ahora = datetime.now()
+        with core.conexion_db() as connection:
+            for d in range(7, 0, -1):
+                momento = ahora - timedelta(days=d, minutes=17 * d)
+                jarvis_costumbres._guardar(connection, momento, "evento", "pc_prendida", {}, True)
+                for herramienta, argumentos in acciones:
+                    jarvis_costumbres._guardar(connection, momento + timedelta(seconds=40), "accion", herramienta, argumentos, True)
+
+    def test_rutinas_sugeridas(self):
+        self._costumbres(("tv_control", {"action": "power_on"}), ("lights_control", {"action": "on"}),
+                         ("set_system_volume", {"percentage": 30}))
+        self.app._nav_buttons["rutinas"].invoke()
+        pagina = self.app._pages["rutinas"]
+        self.assertTrue(self.hasta(lambda: self.boton(pagina, "✓ CREAR") is not None), self.fallas)
+        self.assertIn("1 DE 3", " ".join(self.textos(pagina)))
+        self.boton(pagina, "✓ CREAR").invoke()
+        self.assertTrue(self.hasta(lambda: "ACTIVA" in self.textos(pagina)), self.fallas)
+        self.assertIn("1 DE 2", " ".join(self.textos(pagina)))
+        self.boton(pagina, "AHORA NO").invoke()
+        self.root.update()
+        self.assertIn("💡  RUTINA SUGERIDA", self.textos(pagina))
+        self.boton(pagina, "NUNCA").invoke()
+        self.root.update()
+        self.assertIsNone(self.boton(pagina, "✓ CREAR"))
+        self.assertEqual(len(jarvis_costumbres.rutinas.listar_automatizaciones()), 1)
+        self.assertEqual("\n".join(self.fallas), "")
+
+    def test_el_aviso_de_una_sugerida_llega_con_rutinas_abierta(self):
+        self.app._nav_buttons["rutinas"].invoke()
+        self.root.update()
+        self._costumbres(("tv_control", {"action": "power_on"}))
+        avisos = []
+        self.app._announce = avisos.append
+        [sugerencia] = jarvis_costumbres.sugerencias(self.app.tool_registry)
+        self.app.events.put(("rutina_sugerida", sugerencia))
+        self.assertTrue(self.hasta(lambda: self.boton(self.app._pages["rutinas"], "✓ CREAR") is not None), self.fallas)
+        self.assertIn("prender la tele", avisos[0])
+        self.assertEqual("\n".join(self.fallas), "")
+
+    def test_nueva_rutina_despues_de_una_accion(self):
+        self.app._nav_buttons["rutinas"].invoke()
+        self.boton(self.app._pages["rutinas"], "NUEVA RUTINA").invoke()
+        self.root.update()
+        opcion = next(w for w in self._todos(self.root) if isinstance(w, tk.Radiobutton) and "Después de una" in str(w.cget("text")))
+        opcion.invoke()
+        self.root.update()
+        self.assertIn("extender un monitor", self.textos(self.root))
+        self.assertEqual("\n".join(self.fallas), "")
+
+    def _todos(self, padre):
+        for w in padre.winfo_children():
+            yield w
+            yield from self._todos(w)
 
     def test_los_botones_de_la_barra_abren_su_pagina(self):
         for clave, boton in self.app._nav_buttons.items():

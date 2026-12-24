@@ -118,11 +118,13 @@ DISPARADORES = (
     ("plug_power_below", "Cuando un enchufe consume menos de…"),
     ("plug_power_above", "Cuando un enchufe consume más de…"),
     ("plug_on_for", "Cuando un enchufe lleva prendido…"),
+    ("pc_started", "Al prender la PC"),
+    ("after_action", "Después de una acción de Jarvis"),
 )
 # Los que usan el campo de texto (frase, programa, cámara, app o entrada de la tele).
 DISPARADORES_CON_TEXTO = ("frase", "program_started", "program_stopped", "camera_detection", "tv_app_opened",
                           "tv_app_closed", "tv_input", "tv_left_input", "plug_power_below", "plug_power_above",
-                          "plug_on_for")
+                          "plug_on_for", "after_action")
 GRUPOS_DISPARADORES = (
     ("POR VOZ O TEXTO", ("frase",)),
     ("A UNA HORA", ("time",)),
@@ -136,6 +138,7 @@ GRUPOS_DISPARADORES = (
     ("TELE · APPS Y HDMI", ("tv_app_opened", "tv_app_closed", "tv_input", "tv_left_input")),
     ("MICRÓFONO", ("noise_suppression_stuck",)),
     ("ENCHUFES", ("plug_power_below", "plug_power_above", "plug_on_for")),
+    ("LA PC Y JARVIS", ("pc_started", "after_action")),
 )
 # Texto corto de cada opción dentro de su grupo (el grupo ya dice de qué se trata).
 DISPARADORES_CORTOS = {
@@ -143,6 +146,7 @@ DISPARADORES_CORTOS = {
     "headphones_connected": "Al conectarlos", "headphones_disconnected": "Al desconectarlos",
     "game_started": "Al abrir uno (modo juego)", "game_stopped": "Al cerrarlo",
     "program_started": "Al abrir uno", "program_stopped": "Al cerrarlo",
+    "pc_started": "Al prender la PC", "after_action": "Después de una acción…",
     "usb_connected": "Al conectarlo", "usb_disconnected": "Al desconectarlo",
     "internet_lost": "Al quedarme sin internet", "internet_restored": "Al volver internet",
     "camera_detection": "Al detectar a alguien",
@@ -206,6 +210,8 @@ _DB_A_FORM = {
     jarvis_routines.DISPARADOR_CONSUMO_BAJO: "plug_power_below",
     jarvis_routines.DISPARADOR_CONSUMO_ALTO: "plug_power_above",
     jarvis_routines.DISPARADOR_ENCHUFE_PRENDIDO: "plug_on_for",
+    jarvis_routines.DISPARADOR_PC_PRENDIDA: "pc_started",
+    jarvis_routines.DISPARADOR_TRAS_ACCION: "after_action",
 }
 
 
@@ -514,8 +520,13 @@ class RoutineForm:
             bg=PANEL_LIGHT, fg=TEXT, font=("Segoe UI", 9, "bold"),
         )
         self.etiqueta_frase.pack(anchor="w")
-        self._entrada(self.marco_frase, self.frases, 60, fondo=PANEL).pack(anchor="w", fill="x", pady=(4, 4),
-                                                                          ipady=4)
+        self.campo_frase = self._entrada(self.marco_frase, self.frases, 60, fondo=PANEL)
+        self.campo_frase.pack(anchor="w", fill="x", pady=(4, 4), ipady=4)
+        # «Después de una acción»: se elige de la lista en vez de escribirla.
+        self.menu_accion = tk.OptionMenu(self.marco_frase, self.frases, *jarvis_routines.ACCIONES_PREVIAS.values())
+        self.menu_accion.configure(bg=PANEL, fg=TEXT, activebackground=HOVER, activeforeground=TEXT, relief="flat",
+                                   highlightthickness=1, highlightbackground=BORDER, anchor="w", font=("Segoe UI", 10))
+        self.menu_accion["menu"].configure(bg=PANEL, fg=TEXT, activebackground=HOVER, activeforeground=TEXT)
         self.ejemplo_frase = tk.Label(
             self.marco_frase,
             text="Ej.: modo juego, empieza a jugar. Funciona con «Hey Jarvis…», F9 o escribiéndola.",
@@ -707,6 +718,8 @@ class RoutineForm:
                                      "Salta una vez cuando consume más que eso todo ese rato."),
                 "plug_on_for": ("Enchufe y tiempo (p. ej.: ventilador, 2 horas):",
                                 "Salta una vez cuando lleva prendido todo ese rato. Jarvis lo mira una vez por minuto."),
+                "after_action": ("Después de qué acción:", "La pidas vos, otra rutina o el celular. Lo que haga esta rutina "
+                                 "no dispara otras de este tipo."),
                 "tv_left_input": ("Entrada que deja (opcional: HDMI 1, 2, 3 o 4):",
                                   "Salta a los 10 s de apagar la tele, abrir una app, ir al inicio o pasar a otra entrada; y "
                                   "al abrir Jarvis si la tele ya estaba en otra cosa."),
@@ -714,6 +727,16 @@ class RoutineForm:
                                           "Varios separados por comas. Vale el nombre del programa o de su .exe."))
             self.etiqueta_frase.configure(text=textos[0])
             self.ejemplo_frase.configure(text=textos[1])
+            de_lista = self.disparador.get() == "after_action"
+            (self.campo_frase if de_lista else self.menu_accion).pack_forget()
+            if de_lista:
+                if jarvis_routines.buscar_accion_previa(self.frases.get()) is None:
+                    self.frases.set(next(iter(jarvis_routines.ACCIONES_PREVIAS.values())))
+                self.menu_accion.pack(anchor="w", fill="x", pady=(4, 4), before=self.ejemplo_frase)
+            else:
+                if jarvis_routines.buscar_accion_previa(self.frases.get()) is not None:
+                    self.frases.set("")  # quedó de la lista
+                self.campo_frase.pack(anchor="w", fill="x", pady=(4, 4), ipady=4, before=self.ejemplo_frase)
             self.marco_frase.pack(fill="x", pady=(10, 0), before=self.ancla_cuando)
         elif self.disparador.get() == "time":
             self.marco_hora.pack(fill="x", pady=(10, 0), before=self.ancla_cuando)

@@ -24,6 +24,7 @@ ICONOS = {
     "open_program": "📂", "open_app": "📂", "manage_window": "🗔", "window_control": "🗔", "browser_history": "🔄", "power_control": "⏻",
     "cancel_power_action": "⏻", "lock_computer": "🔒", "set_reminder": "⏰",
     "cancel_reminder": "⏰", "list_reminders": "⏰", "schedule_routine": "⏱",
+    "suggested_routines": "💡", "answer_suggested_routine": "💡",
     "screen_click": "🖱", "screen_vision": "👁", "set_theme": "🎨", "read_window": "👁",
     "read_screen_text": "👁", "window_action": "🖱", "type_text": "⌨", "press_keys": "⌨", "autopilot": "🧭",
     "windows_setting": "⚙", "startup_apps": "🚀", "open_settings": "⚙", "pc_doctor": "🩺", "run_powershell": "📜",
@@ -42,7 +43,7 @@ ICONOS = {
     "tv_control": "📺", "tv_open_app": "📺", "tv_status": "📺", "lights_control": "💡", "lights_status": "💡", "plugs_control": "🔌", "plugs_status": "🔌", "energy_report": "⚡", "disk_space_report": "💽", "free_disk_items": "💽", "press_window_button": "🖱", "routine_wait": "⏳", "say_text": "🗣", "notify_phone": "📱",
     "close_program": "✖", "get_jarvis_diagnostics": "🩺",
 }
-ORIGENES = {"directo": "directo", "agente": "IA", "rutina": "rutina", "frase": "frase", "pantalla": "pantalla",
+ORIGENES = {"directo": "directo", "agente": "IA", "rutina": "rutina", "rutina_tras_accion": "rutina", "frase": "frase", "pantalla": "pantalla",
             "piloto": "piloto"}
 
 

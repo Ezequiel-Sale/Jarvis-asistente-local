@@ -83,6 +83,25 @@ CREATE TABLE IF NOT EXISTS acciones (
     creado TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
 );
 
+-- Rutinas sugeridas (jarvis_costumbres.py): qué se hizo y qué pasó antes, 60 días. Horas locales.
+CREATE TABLE IF NOT EXISTS costumbres (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    momento TEXT NOT NULL,
+    tipo TEXT NOT NULL CHECK(tipo IN ('accion', 'evento')),
+    nombre TEXT NOT NULL,
+    argumentos TEXT NOT NULL DEFAULT '{}',
+    manual INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_costumbres_momento ON costumbres(momento);
+
+-- Lo que contestó el usuario a cada sugerencia («Ahora no» o «Nunca»).
+CREATE TABLE IF NOT EXISTS sugerencias (
+    clave TEXT PRIMARY KEY,
+    accion TEXT NOT NULL,
+    respuesta TEXT NOT NULL CHECK(respuesta IN ('ahora_no', 'nunca')),
+    hasta TEXT NOT NULL
+);
+
 -- Temporizadores, alarmas y recordatorios (jarvis_reminders.py). Horas locales.
 CREATE TABLE IF NOT EXISTS recordatorios (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

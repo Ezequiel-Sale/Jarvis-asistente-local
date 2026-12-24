@@ -10,6 +10,7 @@ import jarvis_actions
 import jarvis_apuntar
 import jarvis_pestanas
 import jarvis_claude
+import jarvis_costumbres
 import jarvis_camaras
 import jarvis_actualizar
 import jarvis_discos
@@ -331,6 +332,7 @@ class OrdenesMixin:
             directa(jarvis_pausa_escucha.detectar),
             directa(jarvis_camaras.detectar),
             directa(jarvis_reiniciar_claude.detectar),
+            directa(jarvis_costumbres.detectar),
             directa(jarvis_routines.detectar_lista_rutinas),
             directa(detectar_consulta_sistema),
             directa(detectar_reescalar_jarvis),
@@ -1166,6 +1168,8 @@ class OrdenesMixin:
         "list_top_processes": "MIDIENDO PROCESOS…",
         "screenshot": "SACANDO LA CAPTURA…",
         "list_routines": "LEYENDO TUS RUTINAS…",
+        "suggested_routines": "BUSCANDO COSTUMBRES…",
+        "answer_suggested_routine": "ANOTANDO TU RESPUESTA…",
         "screen_record": "PREPARANDO LA GRABACIÓN…",
         "service_status": "LEYENDO LOS SERVICIOS…",
         "service_control": "CAMBIANDO EL SERVICIO…",

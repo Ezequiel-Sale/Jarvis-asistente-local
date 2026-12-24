@@ -173,7 +173,7 @@ class ToolRegistryTests(unittest.TestCase):
 
     def test_registered_tools_export_ollama_schemas_without_handlers(self) -> None:
         tools = self.registry.ollama_tools()
-        self.assertEqual(len(tools), 126)
+        self.assertEqual(len(tools), 128)
         self.assertTrue(all(tool["type"] == "function" for tool in tools))
         self.assertEqual(
             {tool["function"]["name"] for tool in tools},
@@ -190,6 +190,8 @@ class ToolRegistryTests(unittest.TestCase):
                 "disk_space_report",
                 "close_idm_buttons",
                 "list_routines",
+                "suggested_routines",
+                "answer_suggested_routine",
                 "command_guide",
                 "save_memory",
                 "screen_record",

@@ -5,15 +5,20 @@ los atributos de la app (``self.root``, ``self.events``, ``self.tool_registry``�
 """
 
 import jarvis_core as core
+import jarvis_costumbres
 import jarvis_displays
 import jarvis_power
 import jarvis_deshacer
 import jarvis_routines
+import datetime as dt
 import json
 import logging
 import queue
 import threading
 import time
+
+import psutil
+
 from jarvis_actions import CancellationToken
 from jarvis_agent import PlannedAction, plan_cubre
 from jarvis_routines_panel import RoutinesPanel
@@ -103,6 +108,7 @@ class RutinasMixin:
             program = phrases
         programas = (program,) if program and (disparador in jarvis_routines.DISPARADORES_PROGRAMA
                                                or disparador in jarvis_routines.DISPARADORES_CON_FILTRO
+                                               or disparador == jarvis_routines.DISPARADOR_TRAS_ACCION
                                                or disparador in jarvis_routines.DISPARADORES_CONSUMO) else ()
         if disparador == jarvis_routines.DISPARADOR_FRASE:
             programas = tuple(f.strip() for f in (phrases or name).split(",") if f.strip())
@@ -167,6 +173,7 @@ class RutinasMixin:
         "consumo_bajo": "{detalle} CONSUME POCO",
         "consumo_alto": "{detalle} CONSUME MUCHO",
         "enchufe_prendido": "{detalle} LLEVA RATO PRENDIDO",
+        "pc_prendida": "RUTINA AL PRENDER LA PC",
     }
 
     @property
@@ -178,6 +185,11 @@ class RutinasMixin:
 
     def _handle_device_event(self, trigger: str, detalle: str = "", *, solo_monitores: bool = False) -> None:
         """``solo_monitores``: solo las rutinas que únicamente cambian monitores (``ya_hecho`` evita repetirlas)."""
+        if not solo_monitores:  # ahí el evento es el mismo de antes, repetido para revisar los monitores
+            try:
+                jarvis_costumbres.anotar_evento(trigger, detalle)
+            except Exception:
+                logging.exception("No se pudo anotar el evento %s para las rutinas sugeridas.", trigger)
         try:
             routines = jarvis_routines.rutinas_para_evento(trigger, detalle)
         except Exception:
@@ -191,6 +203,99 @@ class RutinasMixin:
             texto = self._ESTADOS_EVENTO.get(trigger, trigger.upper())
             # Las apps de la tele llegan como «Nombre|paquete»: en la barra, solo el nombre.
             self._set_status(texto.format(detalle=detalle.split("|")[0].upper()).rstrip(": "), CYAN)
+
+    # --- Rutinas sugeridas y disparadores nuevos (2026-12-24, jarvis_costumbres) -----------------------------
+
+    ORIGEN_TRAS_ACCION = "rutina_tras_accion"
+    INTERVALO_SUGERENCIAS_MS = 600_000
+    PREFERENCIA_SESION = "pc_prendida_sesion"
+
+    def _after_action(self, resultado) -> None:
+        """Rutinas «después de una acción de Jarvis». Lo que hace una de ellas no dispara otra: dos cruzadas (A después
+        de B y B después de A) no terminarían nunca."""
+        if not resultado.exitosa or resultado.origen == self.ORIGEN_TRAS_ACCION:
+            return
+        clave = jarvis_routines.clave_accion_previa(resultado.herramienta, resultado.argumentos)
+        if clave is None:
+            return
+        try:
+            encontradas = jarvis_routines.rutinas_para_evento(jarvis_routines.DISPARADOR_TRAS_ACCION, clave)
+        except Exception:
+            logging.exception("No se pudieron cargar las rutinas de después de una acción.")
+            return
+        en_espera = {r.identifier for r in list(self._pending_routines.queue)}
+        for routine in encontradas:
+            if routine.identifier not in en_espera:  # extender dos monitores seguidos: una sola vez
+                self._pending_routines.put(routine)
+
+    def _check_pc_started(self) -> None:
+        """Una vez por inicio de sesión de Windows: reiniciar Jarvis no es prender la PC."""
+        if self._closing:
+            return
+        try:
+            sesion = max((int(u.started) for u in psutil.users()), default=0)
+            if not 0 <= time.time() - sesion <= 600 or core.obtener_preferencia(self.PREFERENCIA_SESION) == str(sesion):
+                return
+            core.guardar_preferencia(self.PREFERENCIA_SESION, str(sesion))
+        except Exception:
+            logging.exception("No se pudo saber si la PC se acaba de prender.")
+            return
+        self._handle_device_event(jarvis_routines.DISPARADOR_PC_PRENDIDA)
+
+    def _check_suggestions(self) -> None:
+        """Un aviso por día como mucho, con la PC en uso y sin un juego abierto; cada sugerencia se avisa una sola vez
+        (la tarjeta de Rutinas queda hasta que se la contesta)."""
+        if self._closing:
+            return
+        self.root.after(self.INTERVALO_SUGERENCIAS_MS, self._check_suggestions)
+        vigilante = getattr(self, "games_watcher", None)
+        if self.busy or (vigilante is not None and vigilante.jugando):
+            return
+        threading.Thread(target=self._suggestions_worker, name="JarvisSugerencias", daemon=True).start()
+
+    def _suggestions_worker(self) -> None:
+        import jarvis_buenos_dias
+
+        try:
+            ahora = dt.datetime.now()
+            inactivo = jarvis_buenos_dias.segundos_inactivo()
+            anterior = json.loads(core.obtener_preferencia(jarvis_costumbres.PREFERENCIA_AVISO) or "{}")
+            if not 9 <= ahora.hour < 23 or anterior.get("dia") == ahora.date().isoformat() or (inactivo or 0) > 300:
+                return
+            avisadas = anterior.get("avisadas", [])
+            nueva = next((s for s in jarvis_costumbres.sugerencias(self.tool_registry) if s.clave not in avisadas), None)
+            if nueva is None:
+                return
+            core.guardar_preferencia(jarvis_costumbres.PREFERENCIA_AVISO, json.dumps(
+                {"dia": ahora.date().isoformat(), "avisadas": [*avisadas, nueva.clave][-50:]}, ensure_ascii=False))
+        except Exception:
+            logging.exception("No se pudieron buscar rutinas para sugerir.")
+            return
+        self.events.put(("rutina_sugerida", nueva))
+
+    def _on_suggested_routine(self, sugerencia) -> None:
+        self._announce(f"{sugerencia.texto} Decí «creá la rutina sugerida», o contestala en Rutinas.")
+        self._refresh_routines_panel()
+
+    def _refresh_routines_panel(self) -> None:
+        panel = self.__dict__.get("_routines_panel")
+        if panel is not None and panel.is_open():
+            panel.refresh()
+
+    def _tool_suggested_routines(self) -> str:
+        return jarvis_costumbres.resumen(jarvis_costumbres.sugerencias(self.tool_registry))
+
+    def _tool_answer_suggested_routine(self, answer: str, number: int | None = None) -> str:
+        elegida = jarvis_costumbres.elegida(jarvis_costumbres.sugerencias(self.tool_registry), number)
+        if answer == "create":
+            nombre = jarvis_costumbres.crear(elegida, self.tool_registry)
+            permiso = "Se hace sola" if elegida.automatica else "Te pregunto antes cada vez"
+            texto = f"Listo, creé la rutina «{nombre}»: {elegida.cuando[:1].lower()}{elegida.cuando[1:]}. {permiso}."
+        else:
+            jarvis_costumbres.responder(elegida, "nunca" if answer == "never" else "ahora_no")
+            texto = "Entendido, no te la sugiero más." if answer == "never" else "Dale, te la vuelvo a proponer en un mes si sigue pasando."
+        self.events.put(("rutinas_cambiaron",))
+        return texto
 
     def _find_phrase_routine(self, texto: str) -> "jarvis_routines.Routine | None":
         try:
@@ -653,6 +758,7 @@ class RutinasMixin:
                 )
                 return
 
+            origen = (self.ORIGEN_TRAS_ACCION if routine.trigger == jarvis_routines.DISPARADOR_TRAS_ACCION else "rutina")
             results: list[str] = []
             lote = self._start_display_batch()
             try:
@@ -671,7 +777,7 @@ class RutinasMixin:
                             confirmed=action.tool.risk is ToolRisk.MEDIUM
                             or (cuenta_atras and action.tool.name == "power_control")
                             or (plan_aprobado and plan_cubre(action.tool)),
-                            origin="rutina",
+                            origin=origen,
                             cancel_token=cancel_token,
                         )
                     except ToolConfirmationRequired:
@@ -692,7 +798,7 @@ class RutinasMixin:
                             action.tool.name,
                             action.arguments,
                             confirmed=True,
-                            origin="rutina",
+                            origin=origen,
                             cancel_token=cancel_token,
                         )
                     except Exception as error:

@@ -527,6 +527,8 @@ class JarvisApp(
         self.root.after(30000, self._check_learning)
         self.root.after(20000, self._check_morning_brief)
         self.root.after(240000, self._check_energy_week)  # jarvis_app_energia
+        self.root.after(45000, self._check_pc_started)  # jarvis_app_rutinas, con la tele y los focos ya conectados
+        self.root.after(300000, self._check_suggestions)
         self.root.after(60000, self._check_tv_connection)
         self.root.after(self._TV_ESPERA_SIN_CONEXION_MS, self._tv_sin_conexion)
         self.root.after(8000, self._check_lights)  # la insignia de AURA (jarvis_app_focos)
@@ -1486,7 +1488,12 @@ class JarvisApp(
                             self._set_status("ACCIÓN CANCELADA", MUTED)
                         self._set_idle()
                         self._refrescar_tras_accion()
+                    elif event[0] == "rutina_sugerida":
+                        self._on_suggested_routine(event[1])
+                    elif event[0] == "rutinas_cambiaron":
+                        self._refresh_routines_panel()
                     elif event[0] == "action_result":
+                        self._after_action(event[1])
                         if event[1].origen in ORIGENES_SIN_TARJETA and event[1].exitosa:
                             # Deslizadores y botones de la pestaña Música (celular), el scroll con la
                             # mano (gestos) o los botones del control de la tele (2026-11-26: llenaban el

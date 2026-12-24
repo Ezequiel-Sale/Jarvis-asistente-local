@@ -205,6 +205,10 @@ def guardar_accion(resultado: ResultadoAccion) -> None:
             "DELETE FROM acciones WHERE id <= (SELECT MAX(id) FROM acciones) - ?",
             (MAX_ACCIONES_GUARDADAS,),
         )
+        if resultado.exitosa:  # rutinas sugeridas: el historial de 60 días, sin textos propios
+            import jarvis_costumbres
+
+            jarvis_costumbres.anotar_accion(connection, resultado.herramienta, resultado.origen, resultado.argumentos)
 
 
 def registrar_accion(resultado: ResultadoAccion) -> None:

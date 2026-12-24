@@ -1776,6 +1776,24 @@ def crear_registro_herramientas(
         lambda: jarvis_routines.resumen_rutinas(),
         label="Listar rutinas", timeout_seconds=15,
     )
+    registry.register(
+        "suggested_routines",
+        "Rutinas que Jarvis sugiere crear por las costumbres del usuario («¿qué rutinas me sugerís?»).",
+        {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        lambda: host._tool_suggested_routines(),
+        label="Rutinas sugeridas", timeout_seconds=20,
+    )
+    registry.register(
+        "answer_suggested_routine",
+        "Contesta una rutina sugerida por Jarvis: create la crea, later la deja para dentro de un mes, never la descarta. "
+        "number: cuál, si hay varias.",
+        {"type": "object",
+         "properties": {"answer": {"type": "string", "enum": ["create", "later", "never"]},
+                        "number": {"type": "integer", "minimum": 1, "maximum": 20}},
+         "required": ["answer"], "additionalProperties": False},
+        lambda answer, number=None: host._tool_answer_suggested_routine(answer, number),
+        risk=ToolRisk.MEDIUM, label="Responder a una rutina sugerida", timeout_seconds=20,
+    )
     _registrar_scripts(registry)
     _registrar_archivos(registry, host)
     _registrar_winget(registry)

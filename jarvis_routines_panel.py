@@ -14,6 +14,7 @@ import logging
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+import jarvis_costumbres
 import jarvis_routines
 import jarvis_theme as t
 from jarvis_routine_form import RoutineForm
@@ -237,6 +238,11 @@ class RoutinesPanel:
         except Exception as error:
             logging.exception("No se pudieron cargar las rutinas.")
             self._rutinas, self._error = [], str(error)
+        try:
+            self._sugerencias = jarvis_costumbres.sugerencias(self.registry)
+        except Exception:
+            logging.exception("No se pudieron buscar rutinas para sugerir.")
+            self._sugerencias = []
         self._dibujar()
 
     def _elegir_filtro(self, clave: str) -> None:
@@ -284,13 +290,14 @@ class RoutinesPanel:
                 self._mensaje("Ninguna rutina coincide con ese filtro.", MUTED)
             for routine in visibles:
                 self._tarjetas.append(self._add_row(routine))
+        self._sugerida = self._tarjeta_sugerida(self._sugerencias[0]) if self._sugerencias else None
         self._ejemplos = self._tarjeta_ejemplos()
         self._columnas = 0
         self._acomodar(self.canvas.winfo_width())
 
     def _mensaje(self, texto: str, color: str) -> None:
         tk.Label(self.rows, text=texto, bg=BG, fg=color, font=("Segoe UI", 11)).grid(
-            row=0, column=0, columnspan=4, sticky="w", padx=4, pady=16)
+            row=1, column=0, columnspan=4, sticky="w", padx=4, pady=16)
 
     def _al_cambiar_ancho(self, event) -> None:
         import jarvis_ui_kit
@@ -312,7 +319,11 @@ class RoutinesPanel:
         for col in range(4):
             self.rows.grid_columnconfigure(col, weight=1 if col < columnas else 0,
                                            uniform="tarjeta" if col < columnas else "")
-        base = 1 if (self._error or not self._tarjetas) else 0
+        if self._sugerida is not None:  # fila 0: la sugerencia; 1: el mensaje si no hay tarjetas
+            self._sugerida.grid(row=0, column=0, columnspan=columnas, sticky="ew", pady=(0, 16))
+            for etiqueta in self._sugerida._jarvis_textos:
+                etiqueta.configure(wraplength=max(160, ancho - round(60 * e)))
+        base = 2 if (self._error or not self._tarjetas) else 1
         for i, tarjeta in enumerate(self._tarjetas):
             tarjeta.grid(row=base + i // columnas, column=i % columnas, sticky="new",
                          padx=(0 if i % columnas == 0 else 8, 0 if i % columnas == columnas - 1 else 8),
@@ -336,6 +347,42 @@ class RoutinesPanel:
         self._ejemplos.grid(row=filas, column=0, columnspan=columnas, sticky="ew", pady=(0, 16))
         self._acomodar_etiquetas(ancho - 40)
         self._columnas = columnas
+
+    # --- Rutina sugerida (2026-12-24, jarvis_costumbres) -----------------------------------------
+
+    def _tarjeta_sugerida(self, sugerencia: jarvis_costumbres.Sugerencia) -> tk.Frame:
+        """La costumbre más clara; al contestarla aparece la siguiente."""
+        tarjeta = tk.Frame(self.rows, bg=PANEL, padx=18, pady=14, highlightthickness=1, highlightbackground=VIOLET)
+        tarjeta.jarvis_scroll = self.canvas
+        otras = len(self._sugerencias) - 1
+        tk.Label(tarjeta, text="💡  RUTINA SUGERIDA" + (f"  ·  1 DE {otras + 1}" if otras else ""), bg=PANEL, fg=VIOLET,
+                 font=("Consolas", 9, "bold"), anchor="w").pack(fill="x")
+        texto = tk.Label(tarjeta, text=sugerencia.texto, bg=PANEL, fg=TEXT, font=("Segoe UI", 12, "bold"),
+                         justify="left", anchor="w")
+        texto.pack(fill="x", pady=(8, 2))
+        motivo = tk.Label(tarjeta, text=sugerencia.motivo + ".", bg=PANEL, fg=MUTED, font=("Segoe UI", 10),
+                          justify="left", anchor="w")
+        motivo.pack(fill="x")
+        botones = tk.Frame(tarjeta, bg=PANEL)
+        botones.pack(fill="x", pady=(12, 0))
+        self._button(botones, "✓ CREAR", lambda: self._crear_sugerida(sugerencia), fg=BG, bg=CYAN).pack(side="left")
+        self._button(botones, "AHORA NO", lambda: self._responder_sugerida(sugerencia, "ahora_no"), fg=TEXT).pack(
+            side="left", padx=8)
+        self._button(botones, "NUNCA", lambda: self._responder_sugerida(sugerencia, "nunca"), fg=MUTED).pack(side="left")
+        tarjeta._jarvis_textos = (texto, motivo)
+        return tarjeta
+
+    def _crear_sugerida(self, sugerencia: jarvis_costumbres.Sugerencia) -> None:
+        try:
+            jarvis_costumbres.crear(sugerencia, self.registry)
+        except (ValueError, ToolError) as error:
+            messagebox.showerror("No se pudo crear la rutina", str(error), parent=self.window)
+        self._filtro = "todas"  # que se vea la rutina nueva
+        self.refresh()
+
+    def _responder_sugerida(self, sugerencia: jarvis_costumbres.Sugerencia, respuesta: str) -> None:
+        jarvis_costumbres.responder(sugerencia, respuesta)
+        self.refresh()
 
     # --- Tarjetas ---------------------------------------------------------------
 

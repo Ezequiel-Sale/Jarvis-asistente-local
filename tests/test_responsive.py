@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import jarvis_core as core
+import jarvis_costumbres
 import jarvis_system
 import jarvis_ui_aura
 import jarvis_ui_kit as kit
@@ -23,6 +24,10 @@ FOCOS = [{"id": "a", "nombre": "Cuarto", "lugar": "techo", "estado": ESTADO, "er
          {"id": "b", "nombre": "Smart Lâmpada Wi-Fi del escritorio 2", "lugar": "pc", "estado": ESTADO, "error": None}]
 ENCHUFES = [{"id": "e", "nombre": "Smart Plug del velador y el cargador 2", "lugar": "mesa de luz", "error": None,
              "estado": {"encendido": True, "potencia": 45.2, "minutos_restantes": 0}}]
+
+SUGERIDA = jarvis_costumbres.Sugerencia(
+    "tras_accion", ("cambiar el monitor principal",), "lights_control", {"action": "scene"},
+    "poner la luz «Smart Lâmpada Wi-Fi del escritorio 2» en modo «deslumbrante»", "Después de cambiar el monitor principal", 14, 17, 12)
 
 
 class ConVentana(unittest.TestCase):
@@ -58,7 +63,8 @@ class VentanaTests(ConVentana):
         for parche in (patch.object(core, "DB_PATH", Path(carpeta.name) / "jarvis_memory.db"),
                        patch.object(core, "_database_initialized", False),
                        patch.object(jarvis_system, "juegos_guardados", return_value=None),
-                       patch.object(jarvis_system, "listar_juegos", return_value=[])):
+                       patch.object(jarvis_system, "listar_juegos", return_value=[]),
+                       patch.object(jarvis_costumbres, "sugerencias", return_value=[SUGERIDA, SUGERIDA])):
             parche.start()
             self.addCleanup(parche.stop)
         core.inicializar_base_datos()

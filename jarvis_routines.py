@@ -1,7 +1,7 @@
 import json
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
@@ -49,6 +49,28 @@ DISPARADOR_SUPRESION_TRABADA = "supresion_trabada"
 DISPARADOR_CONSUMO_BAJO = "consumo_bajo"
 DISPARADOR_CONSUMO_ALTO = "consumo_alto"
 DISPARADOR_ENCHUFE_PRENDIDO = "enchufe_prendido"
+# 2026-12-24 (rutinas sugeridas): al iniciar sesión en Windows, y después de una acción de Jarvis (en «frases», cuál: un
+# texto de ACCIONES_PREVIAS).
+DISPARADOR_PC_PRENDIDA = "pc_prendida"
+DISPARADOR_TRAS_ACCION = "tras_accion"
+# «herramienta» o «herramienta:action|device» → cómo se dice. Lo de la tele, los juegos y los programas tiene su propio evento.
+ACCIONES_PREVIAS = {
+    "configure_display:extend": "extender un monitor",
+    "configure_display:disable": "desactivar un monitor",
+    "configure_display:duplicate": "duplicar un monitor",
+    "configure_display:set_primary": "cambiar el monitor principal",
+    "lights_control:on": "prender una luz",
+    "lights_control:off": "apagar una luz",
+    "plugs_control:on": "prender un enchufe",
+    "plugs_control:off": "apagar un enchufe",
+    "set_output_device:headphones": "pasar el sonido a los auriculares",
+    "set_output_device:speakers": "pasar el sonido a los parlantes",
+    "media_control:play": "poner la música",
+    "media_control:pause": "pausar la música",
+    "show_cameras": "mostrar las cámaras",
+    "morning_briefing": "dar el resumen del día",
+    "apply_gpu_profile": "aplicar el perfil de la placa de video",
+}
 DISPARADORES_CONSUMO = frozenset({DISPARADOR_CONSUMO_BAJO, DISPARADOR_CONSUMO_ALTO, DISPARADOR_ENCHUFE_PRENDIDO})
 DISPARADORES_TELE_APP = frozenset({DISPARADOR_TELE_APP_ABIERTA, DISPARADOR_TELE_APP_CERRADA})
 DISPARADORES_TELE = frozenset({DISPARADOR_TELE_ENCENDIDA, DISPARADOR_TELE_APAGADA, DISPARADOR_TELE_ENTRADA,
@@ -61,7 +83,7 @@ DISPARADORES_EVENTO = frozenset(
     {DISPARADOR_AURICULARES_CONECTADOS, DISPARADOR_AURICULARES_DESCONECTADOS,
      DISPARADOR_JUEGO_ABIERTO, DISPARADOR_JUEGO_CERRADO, DISPARADOR_USB_CONECTADO,
      DISPARADOR_USB_DESCONECTADO, DISPARADOR_SIN_INTERNET, DISPARADOR_CON_INTERNET, DISPARADOR_CAMARA,
-     DISPARADOR_SUPRESION_TRABADA}
+     DISPARADOR_SUPRESION_TRABADA, DISPARADOR_PC_PRENDIDA, DISPARADOR_TRAS_ACCION}
     | DISPARADORES_PROGRAMA | DISPARADORES_TELE | DISPARADORES_CONSUMO
 )
 # Valores que usa la herramienta schedule_routine (en inglés, como el resto de su esquema)
@@ -89,6 +111,8 @@ _TRIGGER_FROM_TOOL = {
     "plug_power_below": DISPARADOR_CONSUMO_BAJO,
     "plug_power_above": DISPARADOR_CONSUMO_ALTO,
     "plug_on_for": DISPARADOR_ENCHUFE_PRENDIDO,
+    "pc_started": DISPARADOR_PC_PRENDIDA,
+    "after_action": DISPARADOR_TRAS_ACCION,
     "phrase": DISPARADOR_FRASE,  # 2026-11-28: la IA también arma rutinas que se activan al decir una frase
 }
 _TRIGGER_TO_TOOL = {value: key for key, value in _TRIGGER_FROM_TOOL.items()}
@@ -113,6 +137,8 @@ _TRIGGER_LABELS = {
     DISPARADOR_CONSUMO_BAJO: "cuando un enchufe consume poco",
     DISPARADOR_CONSUMO_ALTO: "cuando un enchufe consume mucho",
     DISPARADOR_ENCHUFE_PRENDIDO: "cuando un enchufe lleva mucho rato prendido",
+    DISPARADOR_PC_PRENDIDA: "al prender la PC",
+    DISPARADOR_TRAS_ACCION: "después de una acción de Jarvis",
 }
 PERMISO_PREGUNTAR = "preguntar"
 PERMISO_AUTOMATICA = "automatica"
@@ -293,6 +319,10 @@ _GAME_ROUTINE = re.compile(
 )
 _CUANDO = (r"^\s*(?:jarvis[,:\s]+)?(?:(?:crea|crear|programa|programar|agenda|agendar)\s+una\s+"
            r"(?:rutina|automatizaci[oó]n)\s+(?:para\s+que\s+|que\s+)?)?cuando\s+(?:yo\s+)?")
+# «Cuando prenda la compu, poné el volumen al 30».
+_PC_ROUTINE = re.compile(
+    _CUANDO + r"(?:prend\w*|encend\w*|enciend\w*|inici\w*|arranc\w*|arranqu\w*)\s+(?:(?:la|el|mi)\s+)?"
+    r"(?:pc|compu(?:tadora)?|equipo|ordenador|windows)\b\s*[,:]?\s*(?P<rest>.+)$", re.IGNORECASE)
 _USB_ROUTINE = re.compile(
     _CUANDO + r"(?:(?P<sacar>desconect\w*|saqu\w*|quit\w*|desenchuf\w*)|conect\w*|enchuf\w*|meta|meto|ponga|pongo)"
     r"\s+(?:un|una|el|la|mi)?\s*(?:pendrive|pen\s*drive|usb|memoria(?:\s+usb)?|disco(?:\s+(?:externo|usb))?)"
@@ -604,6 +634,18 @@ _VATIOS = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:w\b|watts?|vatios?)", re.IGNORECAS
 _MINUTOS = re.compile(r"(\d+(?:[.,]\d+)?|una|media)\s*(?P<unidad>min\w*|h\b|horas?|hs\b)", re.IGNORECASE)
 
 
+def clave_accion_previa(herramienta: str, argumentos: Mapping[str, object]) -> str | None:
+    """La clave de ACCIONES_PREVIAS de esa acción, o None si no puede empezar una rutina."""
+    detalle = argumentos.get("action") or argumentos.get("device")
+    return next((c for c in (f"{herramienta}:{detalle}", herramienta) if c in ACCIONES_PREVIAS), None)
+
+
+def buscar_accion_previa(texto: str) -> str | None:
+    """«extender un monitor» (o su clave) → «configure_display:extend»."""
+    buscado = normalizar_frase(texto)
+    return next((c for c, t in ACCIONES_PREVIAS.items() if buscado == normalizar_frase(t) or texto.strip() == c), None)
+
+
 def condicion_consumo(texto: str, trigger: str) -> CondicionConsumo:
     """«Cargador · menos de 3 W · 5 min», «cargador, 3 W, 5 min», «ventilador 2 horas». ValueError si no se entiende."""
     texto = " ".join(str(texto or "").split())
@@ -653,6 +695,8 @@ def describir_disparador(
                 f"{vatios} W durante {tiempo}")
     if trigger == DISPARADOR_FRASE:
         return "al decir " + " o ".join(f"«{p}»" for p in phrases) if phrases else "al decir su frase"
+    if trigger == DISPARADOR_TRAS_ACCION and phrases:
+        return f"después de {ACCIONES_PREVIAS.get(buscar_accion_previa(phrases[0]) or '', phrases[0])}"
     if trigger in DISPARADORES_PROGRAMA:
         programa = phrases[0] if phrases else "un programa"
         return f"al {'abrir' if trigger == DISPARADOR_PROGRAMA_ABIERTO else 'cerrar'} {programa}"
@@ -693,6 +737,8 @@ def _event_routine_name(trigger: str, programa: str = "") -> str:
         DISPARADOR_CONSUMO_BAJO: f"{programa.split(' · ')[0] or 'Enchufe'}: consume poco",
         DISPARADOR_CONSUMO_ALTO: f"{programa.split(' · ')[0] or 'Enchufe'}: consume mucho",
         DISPARADOR_ENCHUFE_PRENDIDO: f"{programa.split(' · ')[0] or 'Enchufe'}: mucho rato prendido",
+        DISPARADOR_PC_PRENDIDA: "Al prender la PC",
+        DISPARADOR_TRAS_ACCION: f"Después de {programa or 'una acción'}",
     }.get(trigger, "Rutina")
     existentes = {name.casefold() for _, name, _, _, _ in listar_rutinas()}
     if base.casefold() not in existentes:
@@ -998,6 +1044,7 @@ def detectar_disparador(text: str) -> tuple[str, str, str, bool] | None:
     """«Cuando abra Spotify, poné el volumen al 20» → (disparador, programa, resto, automática),
     sin interpretar los pasos (la app los arma con sus órdenes directas, que entienden el voseo)."""
     for patron, elegir in (
+        (_PC_ROUTINE, lambda m: DISPARADOR_PC_PRENDIDA),
         (_USB_ROUTINE, lambda m: DISPARADOR_USB_DESCONECTADO if m.group("sacar") else DISPARADOR_USB_CONECTADO),
         (_NET_ROUTINE, lambda m: DISPARADOR_SIN_INTERNET if m.group("sin") else DISPARADOR_CON_INTERNET),
         (_EVENT_ROUTINE, lambda m: DISPARADOR_AURICULARES_DESCONECTADOS
@@ -1323,6 +1370,11 @@ def _validate_phrases(phrases: Iterable[str], trigger: str) -> str:
             raise ValueError(f"«{condicion.enchufe}» nombra a más de un enchufe: decí cuál.")
         condicion = CondicionConsumo(elegidos[0].nombre, condicion.vatios, condicion.minutos)
         frases = [texto_condicion(condicion, trigger)]
+    elif trigger == DISPARADOR_TRAS_ACCION:
+        clave = buscar_accion_previa(frases[0]) if frases else None
+        if clave is None:
+            raise ValueError("Elegí después de qué acción: " + ", ".join(ACCIONES_PREVIAS.values()) + ".")
+        frases = [ACCIONES_PREVIAS[clave]]
     elif trigger in DISPARADORES_CON_FILTRO:
         frases = frases[:1]  # qué cámara o qué app, opcional
     elif trigger != DISPARADOR_FRASE:
@@ -1501,6 +1553,8 @@ def rutinas_para_evento(trigger: str, valor: str = "") -> list[Routine]:
                 continue
             if trigger == DISPARADOR_TELE_SIN_ENTRADA and not dejo_la_entrada(valor, frases[0] if frases else ""):
                 continue
+            if trigger == DISPARADOR_TRAS_ACCION and valor not in {buscar_accion_previa(f) for f in frases}:
+                continue
             if trigger in DISPARADORES_CONSUMO and not valor.endswith(f"|#{row[0]}"):
                 continue  # cada una tiene su propia condición: el vigía dice cuál se cumplió
             routine = _routine_from_row(connection, row[:7])
@@ -1666,7 +1720,8 @@ _EVENTOS_TEXTO = {
     DISPARADOR_SIN_INTERNET: "al quedarse sin internet", DISPARADOR_CON_INTERNET: "al volver internet",
     DISPARADOR_CAMARA: "al detectar a alguien en una cámara",
     DISPARADOR_SUPRESION_TRABADA: "al trabarse la supresión de ruido",
-    **{d: _TRIGGER_LABELS[d] for d in DISPARADORES_TELE | DISPARADORES_CONSUMO},
+    **{d: _TRIGGER_LABELS[d]
+       for d in DISPARADORES_TELE | DISPARADORES_CONSUMO | {DISPARADOR_PC_PRENDIDA, DISPARADOR_TRAS_ACCION}},
 }
 
 
@@ -1689,7 +1744,7 @@ def _cuando(disparador: str, hora: str, dias: str, frases_json: str) -> str:
     if disparador in (DISPARADOR_PROGRAMA_ABIERTO, DISPARADOR_PROGRAMA_CERRADO):
         programa = frases[0] if frases else "un programa"
         return f"al {'abrir' if disparador == DISPARADOR_PROGRAMA_ABIERTO else 'cerrar'} {programa}"
-    if (disparador in DISPARADORES_CON_FILTRO or disparador in DISPARADORES_CONSUMO) and frases:
+    if disparador in DISPARADORES_CON_FILTRO | DISPARADORES_CONSUMO | {DISPARADOR_TRAS_ACCION} and frases:
         return describir_disparador(disparador, hora, (), tuple(frases))
     return _EVENTOS_TEXTO.get(disparador, disparador)
 
@@ -1920,7 +1975,8 @@ def registrar_herramienta(
             "la supresión de ruido de AMD del micrófono), plug_power_below / plug_power_above (cuando un enchufe "
             "consume menos o más de unos vatios durante unos minutos; en program, «cargador, 3 W, 5 min»; «terminó "
             "de cargar» es menos de 2 W durante 3 min), plug_on_for (cuando un enchufe lleva prendido un rato; en "
-            "program, «ventilador, 2 horas»), o phrase (al decir una de las frases de phrases, separadas "
+            "program, «ventilador, 2 horas»), pc_started (al prender la PC), after_action (después de una acción de "
+            "Jarvis; en program, cuál: «" + "», «".join(ACCIONES_PREVIAS.values()) + "»), o phrase (al decir una de las frases de phrases, separadas "
             "por comas: «música favorita»; si el usuario no da una hora, usá phrase con el nombre de la rutina). "
             "steps_json debe ser una cadena JSON como "
             "'[{\"tool\":\"set_system_volume\",\"arguments\":{\"percentage\":30}}]'. "
