@@ -57,6 +57,27 @@ class BaseTests(unittest.TestCase):
         tele = next(a for a in self.base.aparatos() if a.mac == "aa-bb-cc-00-01-00")
         self.assertEqual(tele.nombre, "Tele")
 
+    def test_la_tele_se_reconoce_solo_por_su_mac(self):
+        """2026-12-26: el enchufe, un foco y el celular figuraban como «Tele» por haber tomado una IP que fue de ella."""
+        from types import SimpleNamespace
+
+        from jarvis_app import JarvisApp
+
+        tele, enchufe, celular, pc_wifi = "aa-bb-cc-00-01-00", "00-bb-cc-00-01-01", "02-bb-cc-00-01-02", "00-bb-cc-00-01-03"
+        self.base.actualizar_aparatos({tele: "10.0.0.4", enchufe: "10.0.0.5", celular: "10.0.0.6", pc_wifi: "10.0.0.7"},
+                                      {"10.0.0.4": "Tele", "10.0.0.5": "Tele", "10.0.0.6": "Tele"}, 100.0,
+                                      {celular: ("MI-PC", ""), pc_wifi: ("MI-PC", "")})
+        self.assertEqual(self.base.limpiar_nombres_por_ip([], "mi-pc"), [])  # sin saber cuál es la tele, nada
+        self.assertCountEqual(self.base.limpiar_nombres_por_ip(["AA:BB:CC:00:01:00"], "mi-pc"), [enchufe, celular])
+        self.assertEqual({a.mac: (a.nombre, a.descubierto) for a in self.base.aparatos()},
+                         {tele: ("Tele", ""), enchufe: ("", ""), celular: ("", ""), pc_wifi: ("", "MI-PC")})
+        self.base.nombrar(enchufe, "Tele")  # si lo pone el usuario, se respeta
+        self.assertEqual(self.base.limpiar_nombres_por_ip(["AA:BB:CC:00:01:00"], "mi-pc"), [])
+        app = SimpleNamespace(tv=SimpleNamespace(macs=lambda: ["AA:BB:CC:00:01:00"], estado=SimpleNamespace(host="10.0.0.5")),
+                              _camaras=lambda: SimpleNamespace(camaras=[]))
+        with patch.object(H, "ip_local", return_value=None):
+            self.assertEqual(JarvisApp._nombres_de_la_red(app), {"AA:BB:CC:00:01:00": "Tele"})
+
     def test_nombrar_conocer_y_olvidar(self):
         self.base.actualizar_aparatos({"aa-bb-cc-00-00-01": "10.0.0.1"}, {}, 100.0)
         self.base.actualizar_aparatos({"de-ad-be-ef-00-01": "10.0.0.150"}, {}, 200.0)

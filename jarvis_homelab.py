@@ -90,6 +90,8 @@ class Base:
             for columna in ("descubierto", "fabricante"):
                 if columna not in columnas:
                     db.execute(f"ALTER TABLE aparatos ADD COLUMN {columna} TEXT")
+            # Nombre falso guardado hasta el 2026-12-26 (ver ``jarvis_identificar._DE_DOCKER``); el del usuario no se toca.
+            db.execute("UPDATE aparatos SET descubierto = '' WHERE descubierto LIKE '%.docker.internal'")
             columnas = {fila[1] for fila in db.execute("PRAGMA table_info(cortes)")}
             for columna, tipo in (("visto", "REAL"), ("donde", "TEXT"), ("conexiones", "TEXT"),
                                   ("programa", "TEXT"), ("avisos", "TEXT")):
@@ -203,6 +205,27 @@ class Base:
     def nombrar(self, mac: str, nombre: str) -> None:
         with self._lock, self._db() as db:
             db.execute("UPDATE aparatos SET nombre = ?, conocido = 1 WHERE mac = ?", (nombre.strip()[:60], mac))
+
+    def limpiar_nombres_por_ip(self, macs_tele: list[str], esta_pc: str) -> list[str]:
+        """Una sola vez (2026-12-26). La tele cambia mucho de IP y se la nombraba también por la IP guardada: quedaban como
+        «Tele» un enchufe, un foco y el celular del usuario. Y los de MAC privada que tomaron una IP que fue de esta PC quedaron
+        con el nombre de la PC. Devuelve las MAC corregidas. Sin las MAC de la tele no toca nada (se prueba al otro arranque)."""
+        if not macs_tele:
+            return []
+        teles = {normalizar_mac(m) for m in macs_tele}
+        corregidos = []
+        with self._lock, self._db() as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] >= 1:
+                return []
+            for mac, nombre, descubierto in db.execute("SELECT mac, nombre, descubierto FROM aparatos").fetchall():
+                privada = bool(int(mac[:2], 16) & 0x02)
+                nuevo = "" if nombre == "Tele" and mac not in teles else nombre
+                visto = "" if privada and (descubierto or "").casefold() == esta_pc.casefold() else descubierto
+                if (nuevo, visto) != (nombre, descubierto):
+                    db.execute("UPDATE aparatos SET nombre = ?, descubierto = ? WHERE mac = ?", (nuevo, visto, mac))
+                    corregidos.append(mac)
+            db.execute("PRAGMA user_version = 1")
+        return corregidos
 
     def marcar_conocido(self, mac: str) -> None:
         with self._lock, self._db() as db:

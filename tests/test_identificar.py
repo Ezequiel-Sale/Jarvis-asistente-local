@@ -4,6 +4,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import jarvis_homelab as H
 import jarvis_identificar as I
@@ -31,8 +32,32 @@ class NombresTests(unittest.TestCase):
     def test_nombre_util(self):
         self.assertEqual(I.nombre_util("iPhone-de-Ana.local."), "iPhone-de-Ana")
         self.assertEqual(I.nombre_util("TV de Habitaci&#243;n"), "TV de Habitación")
-        for vacio in ("Android", "android-3f2a9c11", "localhost", "10.0.0.5", "", None, "ESP_1A2B3C"):
+        for vacio in ("Android", "android-3f2a9c11", "localhost", "10.0.0.5", "", None, "ESP_1A2B3C",
+                      "host.docker.internal", "gateway.docker.internal"):
             self.assertEqual(I.nombre_util(vacio), "", vacio)
+
+    def test_el_nombre_que_deja_docker_en_hosts_no_vale(self):
+        """2026-12-26: cada aparato que tomaba una IP vieja de la PC aparecía como «host.docker.internal»."""
+        docker = ("host.docker.internal", ["gateway.docker.internal"], ["10.0.0.7"])
+        with patch.object(I.socket, "gethostbyaddr", return_value=docker):
+            self.assertEqual(I.nombre_dns("10.0.0.7"), "")
+        with patch.object(I.socket, "gethostbyaddr", return_value=(docker[0], ["impresora.lan"], docker[2])):
+            self.assertEqual(I.nombre_dns("10.0.0.7"), "impresora")
+
+    def test_el_nombre_de_esta_pc_no_es_de_otro(self):
+        with patch.object(I.socket, "gethostname", return_value="PC-DE-PRUEBA"), \
+                patch.object(I.socket, "gethostbyaddr", return_value=("pc-de-prueba.lan", [], [])):
+            self.assertEqual(I.nombre_dns("10.0.0.7"), "")
+
+    def test_se_borra_de_los_ya_guardados(self):
+        with tempfile.TemporaryDirectory() as carpeta:
+            ruta = Path(carpeta) / "homelab.db"
+            macs = {"02-00-00-00-00-01": "10.0.0.7", "02-00-00-00-00-02": "10.0.0.8"}
+            H.Base(ruta).actualizar_aparatos(macs, {"10.0.0.8": "Tele"}, 1000.0, {
+                "02-00-00-00-00-01": ("host.docker.internal", "Marca"), "02-00-00-00-00-02": ("TV-sala", "")})
+            aparatos = {a.ip: a for a in H.Base(ruta).aparatos()}
+        self.assertEqual(H.nombre_aparato(aparatos["10.0.0.7"]), "Aparato Marca")
+        self.assertEqual((aparatos["10.0.0.8"].nombre, aparatos["10.0.0.8"].descubierto), ("Tele", "TV-sala"))
 
     def test_ptr_mdns_con_compresion(self):
         self.assertEqual(I.leer_ptr(_respuesta_ptr("10.0.0.7", "Galaxy-S23.local")), "Galaxy-S23")

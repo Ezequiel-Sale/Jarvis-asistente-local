@@ -47,6 +47,8 @@ HILOS = 16
 # Nombres que no dicen nada («Android», «localhost», «android-3f2a9c…», «ESP_1A2B3C»).
 _GENERICO = re.compile(r"(?i)^(?:android|localhost|unknown|none|espressif|esp|host|device|dlna|[0-9a-f]{12})"
                        r"(?:[-_ ][0-9a-f]{4,})?$")
+# Docker Desktop anota en el archivo hosts la IP que tenía esta PC; cuando la PC cambia de IP, ese nombre le toca a otro aparato.
+_DE_DOCKER = re.compile(r"(?i)\.docker\.internal\.?$")
 
 
 def nombre_util(nombre: str | None) -> str:
@@ -56,7 +58,7 @@ def nombre_util(nombre: str | None) -> str:
     nombre = html.unescape(nombre).strip().strip(".")
     nombre = re.sub(r"(?i)\.(?:local|lan|home|localdomain)$", "", nombre)
     nombre = " ".join(nombre.split())[:60]
-    if not nombre or _GENERICO.match(nombre) or re.fullmatch(r"[\d.]+", nombre) or nombre.endswith(".arpa"):
+    if not nombre or _GENERICO.match(nombre) or re.fullmatch(r"[\d.]+", nombre) or nombre.endswith(".arpa") or _DE_DOCKER.search(nombre):
         return ""
     return nombre
 
@@ -201,7 +203,10 @@ def nombre_mdns(ip: str, espera: float = ESPERA_SONDEO, *, preguntar=_preguntar_
 
 def nombre_dns(ip: str) -> str:
     try:
-        return nombre_util(socket.gethostbyaddr(ip)[0])
+        nombre, otros, _ips = socket.gethostbyaddr(ip)
+        propio = socket.gethostname().casefold()  # una IP que fue de esta PC puede seguir dando su nombre
+        utiles = (nombre_util(n) for n in (nombre, *otros))
+        return next((n for n in utiles if n and n.casefold().split(".")[0] != propio), "")
     except (OSError, UnicodeError):
         return ""
 

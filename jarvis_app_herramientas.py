@@ -50,9 +50,14 @@ class HerramientasMixin:
         import jarvis_homelab
         import jarvis_identificar
         import jarvis_router2
+        import socket
 
         try:
             self.homelab = jarvis_homelab.Base()
+            tv = getattr(self, "tv", None)
+            corregidos = self.homelab.limpiar_nombres_por_ip(tv.macs() if tv is not None else [], socket.gethostname())
+            if corregidos:
+                logging.info("Red: %d aparatos tenían el nombre de otro; corregidos.", len(corregidos))
             self.homelab_aparatos = jarvis_homelab.VigilanteAparatos(
                 self.homelab, self.events.put, self._nombres_de_la_red,
                 libre=lambda: not self.__dict__.get("_jugando"), identificar=jarvis_identificar.identificar)
@@ -114,15 +119,12 @@ class HerramientasMixin:
                 nombres[camara["ip"]] = nombre[:1].upper() + nombre[1:]  # «Cámara del frente»
         except Exception:
             pass
-        # La tele (2026-12-06): su IP cambia con el router y por cable tiene otra MAC; se la reconoce por
-        # todas las MAC que guardó al conectarse (``ControlTV.macs``) y por la IP de ``tv.json``.
+        # La tele (2026-12-06): su IP cambia con el router y por cable tiene otra MAC; se la reconoce por todas las MAC que
+        # guardó al conectarse (``ControlTV.macs``). Por la IP de ``tv.json`` no (2026-12-26): la hereda otro aparato.
         tv = getattr(self, "tv", None)
         try:
             for mac in tv.macs() if tv is not None else ():
                 nombres[mac] = "Tele"
-            host = getattr(getattr(tv, "estado", None), "host", "")
-            if host:
-                nombres[host] = "Tele"
         except Exception:
             pass
         return nombres
