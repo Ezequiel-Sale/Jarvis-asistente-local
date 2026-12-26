@@ -128,21 +128,25 @@ class ClicsTests(unittest.TestCase):
         self.app._show_page("inicio")
         inicio = self.app._vista_inicio
         lienzo = inicio.cuerpo.jarvis_scroll
-        justo = lambda: inicio.cuerpo.winfo_height() == max(lienzo.winfo_height(), inicio.cuerpo.winfo_reqheight())
+        cuerpo = inicio.cuerpo
+
+        def justo():
+            """Ni estirada ni cortada: el alto que pide el contenido (o el de la ventana, si sobra lugar)."""
+            alto = max(lienzo.winfo_height(), cuerpo.winfo_reqheight())
+            return cuerpo.winfo_height() == alto == float((str(lienzo.cget("scrollregion")).split() or [0] * 4)[3])
+
+        medidas = lambda: (lienzo.winfo_height(), cuerpo.winfo_height(), cuerpo.winfo_reqheight(), lienzo.cget("scrollregion"))
+        # Sin comparar con una medida de antes: en una PC lenta la vista todavía se estaba acomodando al tomarla.
         for alto in (900, 1300):  # la segunda, con lugar de sobra: la vista llena la ventana
             self.root.geometry(f"960x{alto}")
             self.hasta(lambda: False, 0.6)
-            antes = inicio.cuerpo.winfo_height()
-            self.assertTrue(justo(), alto)
+            self.assertTrue(self.hasta(justo), medidas())
             bloque = tk.Frame(inicio.clima1.master, height=900, width=10)  # como los textos con la vista todavía angosta
             bloque.pack()
-            self.assertTrue(self.hasta(lambda: inicio.cuerpo.winfo_height() > antes + 200), alto)
+            self.assertTrue(self.hasta(lambda: justo() and cuerpo.winfo_height() > 1500), medidas())
+            estirada = cuerpo.winfo_height()
             bloque.destroy()
-            self.hasta(lambda: inicio.cuerpo.winfo_height() == antes, 2)
-            self.assertEqual(inicio.cuerpo.winfo_height(), antes)
-            region = lambda: float(str(lienzo.cget("scrollregion")).split()[3])
-            self.hasta(lambda: region() == antes, 2)  # se actualiza un momento después (kit.postergar)
-            self.assertEqual(region(), antes)
+            self.assertTrue(self.hasta(lambda: justo() and cuerpo.winfo_height() < estirada - 200), medidas())
 
     def test_activar_los_gestos_por_voz_no_deja_el_cartel(self):
         """2026-12-26: quedaba «GENERANDO RESPUESTA…» aunque ya estaba hecho; y el puntero, sin monitor con la tele apagada."""
