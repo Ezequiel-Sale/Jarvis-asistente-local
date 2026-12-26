@@ -337,9 +337,34 @@ class MusicaYJuegoTests(Base):
     def test_reparto_del_juego(self):
         techo, pc = focos.Foco("Cuarto", "a", "", ""), focos.Foco("PC", "b", "", "")
         placa = focos.cargar()[0]
-        self.assertEqual(juego.repartir([techo, pc, placa]), {"a": "vida", "b": "golpe", ventiladores.ID: "golpe"})
-        self.assertEqual(juego.repartir([placa, techo]), {"a": "vida", ventiladores.ID: "golpe"})
-        self.assertEqual(juego.repartir([placa]), {ventiladores.ID: "golpe"})
+        # 2026-12-26: la vida pasó del techo a los ventiladores; el techo queda como estaba.
+        self.assertEqual(juego.repartir([techo, pc, placa]), {"b": "golpe", ventiladores.ID: "vida"})
+        self.assertEqual(juego.repartir([placa, techo]), {ventiladores.ID: "vida"})
+        self.assertEqual(juego.repartir([placa]), {ventiladores.ID: "vida"})
+
+    def test_la_vida_del_juego_en_los_ventiladores(self):
+        """2026-12-26 (pedido del usuario): verde, amarillo y rojo según la vida; apagados al morir; en verde al reaparecer."""
+        placa = focos.cargar()[0]
+        guion = juego.GuionJuego(juego.PERFILES[0], juego.repartir([placa, focos.Foco("Cuarto", "a", "", "")]))
+        vida = [1.0]
+
+        def correr(sincro, detener, emisores):
+            self.assertEqual(list(emisores), [ventiladores.ID])
+            while not detener.is_set():
+                ahora = time.monotonic()
+                guion.marcador.vida, guion.marcador.muerto = vida[0], vida[0] == 0
+                guion.pintar(sincro, emisores, 0.0, ahora)
+                detener.wait(0.03)
+
+        with patch.object(guion, "correr", correr):
+            musica.SINCRO.iniciar_guion([placa], guion)
+            for valor, es in ((1.0, lambda c: c[1] > 200 and c[0] < 10), (0.5, lambda c: c[0] > 200 and 130 < c[1] < 190),
+                              (0.1, lambda c: c[0] > 200 and c[1] < 10), (0.0, lambda c: c == (0, 0, 0)),
+                              (1.0, lambda c: c[1] > 200 and c[0] < 10)):
+                vida[0] = valor
+                self.hasta(lambda: self.chip.directo and es(self.chip.color(0)))
+            musica.SINCRO.detener()
+        self.hasta(lambda: self.chip.color(0) == self.violeta)
 
     def test_un_pulso_rojo_por_golpe_y_vuelve_al_verde(self):
         placa = focos.cargar()[0]

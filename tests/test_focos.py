@@ -732,13 +732,15 @@ class JuegoTests(Base):
     def test_barra_nueva(self):
         lector = juego.LectorRosa()
         for fondo in ((70, 80, 100), (20, 18, 25), (225, 228, 235), (140, 60, 70)):
-            for vida in (1.0, 0.89, 0.72, 0.54, 0.46, 0.28, 0.19, 0.0):
+            for vida in (1.0, 0.89, 0.72, 0.54, 0.46, 0.28, 0.19):
                 with self.subTest(vida=vida, fondo=fondo):
                     self.assertAlmostEqual(lector.leer(self._rosa(vida, fondo=fondo)), vida, delta=0.012)
                     self.assertFalse(lector.rojo)
             self.assertAlmostEqual(lector.leer(self._rosa(0.72, antes=0.8, fondo=fondo)), 0.72, delta=0.012)
             self.assertTrue(lector.rojo)
             self.assertIsNone(lector.leer(self._rosa(None, fondo=fondo)))
+            self.assertIsNone(lector.leer(self._rosa(0.0, fondo=fondo)))  # toda «perdida» y quieta: está apareciendo
+            self.assertEqual(lector.leer(self._rosa(0.0, antes=0.4, fondo=fondo)), 0.0)  # un golpe que se llevó lo que quedaba
 
     def test_con_poca_vida_late_y_la_vida_no_cambia(self):
         lector = juego.LectorRosa()
@@ -779,9 +781,76 @@ class JuegoTests(Base):
         vieja = np.zeros((164, 490, 3), dtype=np.uint8) + 255
         vieja[:130, :480] = self._pantalla(0.5)
         ojo = juego.Ojo(juego.GTA6)
-        for _ in range(4):
+        for _ in range(juego.Ojo.PARA_RECONOCER_LA_VIEJA + 1):
             vista = ojo.leer(vieja, 1409)
         self.assertAlmostEqual(vista.vida, 0.5, delta=0.015)
+
+    def test_corriendo_no_se_vuelve_al_diseno_viejo(self):
+        """2026-12-26: jugando, después de un rato sin la barra de vida se adoptó el lector viejo, que tomaba otra barra por una
+        vida vacía: los ventiladores se apagaban 4 s como si hubiera muerto, 19 veces en 13 minutos."""
+        otra = np.zeros((164, 490, 3), dtype=np.uint8) + 255
+        otra[:130, :480] = self._pantalla(0.0)
+        for conocida in (True, False):  # habiendo visto ya la barra nueva, y sin haberla visto
+            with self.subTest(conocida=conocida):
+                ojo, marcador, ahora = juego.Ojo(juego.GTA6), juego.Marcador(), 0.0
+                cuadros = [(self._rosa(1.0), 1440)] * 5 if conocida else []
+                cuadros += [(self._rosa(None), 1440)] * 220 + ([(otra, 1409)] * 30 + [(self._rosa(None), 1440)] * 40) * 3
+                for imagen, alto in cuadros:
+                    vista = ojo.leer(imagen, alto)
+                    marcador.anotar(vista.vida, ahora, vista.combate, vista.rojo)
+                    self.assertFalse(marcador.muerto, ahora)
+                    ahora += 0.05
+                for _ in range(4):
+                    vista = ojo.leer(self._rosa(0.6), 1440)
+                self.assertAlmostEqual(vista.vida, 0.6, delta=0.012)
+
+    def test_la_barra_llena_apareciendo_de_a_poco_no_es_una_muerte(self):
+        """2026-12-26: a medio aparecer sobre algo oscuro, el rosa de la vida queda del color de lo perdido: «vida 0» y luces
+        apagadas 4 s, con el personaje vivo."""
+        for fondo in ((8, 8, 12), (30, 30, 40), (70, 80, 100)):
+            for vida in (1.0, 0.5):
+                nada, barra = self._rosa(None, fondo=fondo).astype(float), self._rosa(vida, fondo=fondo).astype(float)
+                ojo, marcador, ahora = juego.Ojo(juego.GTA6), juego.Marcador(), 0.0
+                for _ in range(5):
+                    marcador.anotar(ojo.leer(self._rosa(1.0), 1440).vida, ahora)
+                    ahora += 0.05
+                for cuanto in (0, 0.2, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.8, 0.9, 1, 0.8, 0.7, 0.65, 0.6, 0.55, 0.5, 0.4, 0):
+                    for _ in range(3):
+                        vista = ojo.leer((nada + (barra - nada) * cuanto).astype(np.uint8), 1440)
+                        marcador.anotar(vista.vida, ahora, vista.combate, vista.rojo)
+                        self.assertFalse(marcador.muerto, (fondo, vida, cuanto))
+                        ahora += 0.05
+                for _ in range(80):  # y después de que se va, tampoco
+                    marcador.anotar(None, ahora)
+                    self.assertFalse(marcador.muerto, (fondo, vida, ahora))
+                    ahora += 0.05
+
+    def test_una_muerte_dudosa_deja_la_imagen(self):
+        import jarvis_core as core
+
+        guion = juego.GuionJuego(juego.GTA6, {"a": "vida"})
+        ojo = juego.Ojo(juego.GTA6)
+        ojo.leer(self._rosa(0.05, critica=True), 1440)
+        with tempfile.TemporaryDirectory() as carpeta, patch.object(core, "APP_DIR", Path(carpeta)):
+            foto = Path(carpeta) / "logs" / "juego_muerte_dudosa.png"
+            for con_pantalla in (True, False):
+                guion.marcador.muerto = True
+                guion.revisar_muerte(ojo, con_pantalla)
+                guion.marcador.muerto = False
+                guion.revisar_muerte(ojo, False)
+                self.assertEqual(foto.exists(), not con_pantalla)
+
+    def test_la_barra_nueva_reemplaza_a_la_vieja(self):
+        vieja = np.zeros((164, 490, 3), dtype=np.uint8) + 255
+        vieja[:130, :480] = self._pantalla(0.5)
+        ojo = juego.Ojo(juego.GTA6)
+        for _ in range(juego.Ojo.PARA_RECONOCER_LA_VIEJA + 1):
+            ojo.leer(vieja, 1409)
+        self.assertIsInstance(ojo._conocido, juego.LectorVida)
+        for _ in range(4):
+            vista = ojo.leer(self._rosa(0.3), 1440)
+        self.assertIsInstance(ojo._conocido, juego.LectorRosa)
+        self.assertAlmostEqual(vista.vida, 0.3, delta=0.012)
 
     def test_la_barra_nueva_en_otra_resolucion(self):
         from PIL import Image

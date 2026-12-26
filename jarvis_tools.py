@@ -1455,7 +1455,7 @@ def crear_registro_herramientas(
             + "; speed 1-100 para los efectos; color para «respirar»), timer (apagarse en minutes; 0 cancela), "
             "do_not_disturb (enabled), music (enabled: seguir la música que suena en la PC; style "
             + "/".join(jarvis_focos_musica.ESTILOS) + ", level = sensibilidad; sin light, las luces que el usuario ya eligió), "
-            "music_add/music_remove (sumar o sacar luces de las que siguen la música, sin cortarla en las demás), game (enabled: las luces siguen GTA VI: la vida en el techo y un destello rojo en "
+            "music_add/music_remove (sumar o sacar luces de las que siguen la música, sin cortarla en las demás), game (enabled: las luces siguen GTA VI: la vida en los ventiladores de la PC y un destello rojo en "
             "la de la PC con cada golpe; solo funciona con el juego abierto). light es el nombre o lugar del foco "
             "(«cuarto»; «ventiladores» para las luces de los ventiladores de la PC) o «todas»; vacío si hay uno solo. No es la luz nocturna de Windows ni la luz de las cámaras."
         ),

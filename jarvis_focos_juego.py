@@ -1,4 +1,5 @@
-"""Los focos siguen el juego: la vida en el techo y cada golpe en el foco de la PC (2026-12-18, pedido del usuario).
+"""Las luces siguen el juego: la vida en los ventiladores de la PC (2026-12-26, antes en el techo) y cada golpe en el foco
+de la PC (2026-12-18, pedido del usuario). Sin las luces de los ventiladores, la vida va al techo.
 
 Empieza con GTA VI. La vida se lee de la pantalla: un rectángulo chico arriba a la izquierda de la ventana del juego,
 unas 20 veces por segundo y solo con el juego a la vista. No se tocan los archivos ni la memoria del juego. El mando
@@ -13,7 +14,7 @@ mismo marco y relleno lila. Si aparece una barra que ninguno conoce (el juego ca
 quietas 45 minutos sin que nada lo dijera), se guarda la imagen en ``logs/juego_barra_desconocida.png`` y se avisa en el
 registro. El juego la esconde cuando no hace falta: mientras tanto se mantiene el último color.
 
-- Techo (``vida``): verde al 100 %, amarillo a la mitad y rojo al final; al morir, el brillo baja al mínimo.
+- Ventiladores (``vida``): verde al 100 %, amarillo a la mitad y rojo al final; al morir se apagan hasta que reaparecés.
 - PC (``golpe``): verde; amarillo en combate (a la vista la barra de vida o la de concentración: el juego las muestra
   al apuntar, pelear o recibir daño) y, en cada golpe, un latido rojo que se apaga rápido y vuelve al amarillo.
 
@@ -29,12 +30,14 @@ import os
 import re
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, replace
 
 import numpy as np
 
 import jarvis_focos as focos_mod
 import jarvis_focos_musica as musica
+import jarvis_ventiladores
 
 LECTURAS_PARA_MEDIR = 3
 REVISAR_PROGRAMAS_S = 2  # cada cuánto se mira si el juego está entre los programas abiertos
@@ -45,7 +48,7 @@ GOLPE_MINIMO = 0.012  # de la vida total: menos que esto es ruido de la lectura
 # La barra no salta: se desliza unos 300 ms. Mientras sigue bajando es el mismo golpe, salvo que acelere de nuevo.
 PASO_MINIMO, ENTRE_GOLPES_S, GOLPE_LARGO_S = 0.008, 0.14, 0.5
 BAJA_LENTA = 0.03  # perder vida de a poco también late, cada 3 %
-BRILLO_VIDA = 400  # el techo, al 40 % (pedido del usuario)
+BRILLO_VIDA = 400  # el techo, al 40 % (pedido del usuario); los ventiladores van con ``BRILLO_PC``
 BRILLO_PC = 850
 BRILLO_MINIMO = 10  # lo menos que acepta el foco (1 %)
 VERDE, AMARILLO = 120, 45  # tonos
@@ -206,7 +209,11 @@ class LectorRosa:
         recien = (r >= 150) & (g >= 40) & (g < 146) & (r - g >= 30) & (b - g >= -10)
         if (vida | perdida | recien | raya)[util].mean() >= 0.93 and (vida | perdida)[util].mean() >= 0.5:
             self.rojo = int(((r >= 225) & (g <= 125) & recien)[util].sum()) >= 3
-            return self._hasta(~(vida | ~util)) if vida[:3].any() else 0.0
+            if vida[:3].any():
+                return self._hasta(~(vida | ~util))
+            # Toda del color de lo perdido y sin rojo vivo no es vida cero (con poca vida, la barra se pone toda roja): es la barra
+            # llena a medio aparecer sobre algo oscuro (2026-12-26).
+            return 0.0 if self.rojo else None
         # Poca vida: lo que queda late entre rojo vivo y el mismo rojo de lo perdido; termina en la primera raya.
         rojas = (r >= 110) & (g <= 90) & (b <= 100) & (r - g >= 60)
         if (rojas | raya)[util].mean() < 0.93 or self._cerca(columnas, self.TODA_ROJA, 30)[util].mean() < 0.6:
@@ -343,11 +350,11 @@ def _hasta_donde(blanco: np.ndarray) -> int:
 
 
 # --- De la vida a las luces ------------------------------------------------------------------------------------
-def color_vida(vida: float, muerto: bool = False) -> tuple[int, int, int]:
+def color_vida(vida: float, muerto: bool = False, brillo: int = BRILLO_VIDA) -> tuple[int, int, int]:
     """(H, S, V): verde lleno, amarillo a la mitad, rojo desde el 10 % para abajo; al morir, rojo casi apagado."""
     vida = 0.0 if muerto else max(0.0, min(1.0, vida))
     tono = AMARILLO + (vida - 0.5) * 2 * (VERDE - AMARILLO) if vida >= 0.5 else max(0.0, (vida - 0.1) / 0.4) * AMARILLO
-    return round(tono), 1000, BRILLO_MINIMO if muerto else BRILLO_VIDA
+    return round(tono), 1000, BRILLO_MINIMO if muerto else brillo
 
 
 class Marcador:
@@ -565,47 +572,65 @@ class Mirada:
     muerte: bool = False  # se ve la pantalla de «MORISTE»
 
 
+def _guardar_imagen(imagen: np.ndarray, nombre: str, que: str) -> None:
+    try:
+        import jarvis_core as core
+        from PIL import Image
+
+        destino = core.APP_DIR / "logs" / nombre
+        destino.parent.mkdir(exist_ok=True)
+        Image.fromarray(np.ascontiguousarray(imagen)).save(destino)
+        logging.warning("Juego: %s; guardé la imagen en %s.", que, nombre)
+    except Exception:
+        logging.warning("Juego: %s y no pude guardar la imagen.", que, exc_info=True)
+
+
 class Ojo:
     """Captura la esquina de la ventana y la lee. Un ``Ojo`` por hilo (mss no se comparte entre hilos)."""
 
     PARA_RECONOCER = 3
-    PROBAR_LOS_OTROS = 200  # lecturas sin barra (~10 s) para volver a mirar con todos los diseños
+    # El diseño viejo tiene que verse 1 s seguido y con vida: al correr, otra barra pasaba por la vieja vacía y las luces se
+    # apagaban como si hubiera muerto (2026-12-26).
+    PARA_RECONOCER_LA_VIEJA, VIDA_PARA_RECONOCER = 20, 0.15
 
     def __init__(self, perfil: Perfil) -> None:
         self.perfil, self.ventana = perfil, Ventana(perfil)
         self.lectores = [LectorRosa(), LectorVida(perfil)]
         self._conocido = None  # el diseño que se reconoció en esta partida
         self._veces: dict = {}
-        self._sin_barra = self._vueltas = self._raras = 0
+        self._vueltas = self._raras = 0
         self._muerte, self._barra_vista = PantallaMuerte(), -1e9
         self._guardada = False
+        self.ultimas: deque[np.ndarray] = deque(maxlen=12)  # para ver después qué pasó en una muerte dudosa
         self._mss = None
 
     def leer(self, imagen: np.ndarray, alto: int) -> Mirada:
         """``imagen``: la esquina de una ventana de ``alto`` px, a tamaño real."""
         self._vueltas += 1
-        lectores = self.lectores if self._conocido is None or self._sin_barra > self.PROBAR_LOS_OTROS else [self._conocido]
+        self.ultimas.append(imagen)
+        # Vista la barra nueva, no se vuelve a la vieja: el juego no cambia de diseño mientras se juega.
+        lectores = self.lectores[:1] if self._conocido is self.lectores[0] else self.lectores
         for lector in lectores:
             vista = _a_medida(imagen, alto, lector)
             vida = lector.leer(vista)
             if lector is not self._conocido:
                 # Un diseño nuevo se adopta después de verlo varias veces seguidas: mientras la barra rosa aparece, un
                 # cuadro suelto pasaba por la barra vieja vacía («murió», y de ahí en más se leía con el lector equivocado).
-                if vida is None:
+                vieja = lector is not self.lectores[0]
+                if vida is None or vieja and vida < self.VIDA_PARA_RECONOCER:
                     self._veces.pop(lector, None)
                     continue
                 self._veces[lector] = self._veces.get(lector, 0) + 1
-                if self._veces[lector] < self.PARA_RECONOCER:
+                if self._veces[lector] < (self.PARA_RECONOCER_LA_VIEJA if vieja else self.PARA_RECONOCER):
                     continue
                 logging.info("Juego: reconocí la barra de vida (%s).", type(lector).__name__)
                 self._conocido = lector
                 self._veces.clear()
             if vida is not None:
-                self._sin_barra = self._raras = 0
+                self._raras = 0
             elif not lector.en_combate(vista, None):
                 continue
             return Mirada(True, vida, lector.en_combate(vista, vida), lector.rojo)
-        self._sin_barra += 1
         if not self._guardada and self._vueltas % 10 == 0 and barra_desconocida(_a_medida(imagen, alto, LectorRosa)):
             self._raras += 1
             if self._raras >= 8:  # sigue ahí: no es un cartel de paso ni la barra apareciendo
@@ -614,17 +639,7 @@ class Ojo:
 
     def _guardar(self, imagen: np.ndarray) -> None:
         self._guardada = True
-        try:
-            import jarvis_core as core
-            from PIL import Image
-
-            destino = core.APP_DIR / "logs" / "juego_barra_desconocida.png"
-            destino.parent.mkdir(exist_ok=True)
-            Image.fromarray(np.ascontiguousarray(imagen)).save(destino)
-            logging.warning("Juego: hay una barra que no conozco (¿el juego cambió el diseño?): guardé cómo es en %s.",
-                            destino.name)
-        except Exception:
-            logging.warning("Juego: hay una barra que no conozco y no pude guardar cómo es.", exc_info=True)
+        _guardar_imagen(imagen, "juego_barra_desconocida.png", "hay una barra que no conozco (¿el juego cambió el diseño?)")
 
     def mirar(self) -> Mirada:
         lugar = self.ventana.a_la_vista()
@@ -676,9 +691,9 @@ def _a_medida(imagen: np.ndarray, alto: int, lector) -> np.ndarray:
 
 # --- Los focos ---------------------------------------------------------------------------------------------
 def repartir(focos: list[focos_mod.Foco]) -> dict[str, str]:
-    """{id: «vida» | «golpe»}: la vida en el del techo y los golpes en el de la PC; con uno solo, los dos papeles. Las luces
-    de los ventiladores hacen lo mismo que el de la PC (pedido del usuario, 2026-12-21)."""
-    ventiladores = {f.id: "golpe" for f in focos if f.es_placa}
+    """{id: «vida» | «golpe»}: la vida en los ventiladores de la PC y los golpes en el foco de la PC; el del techo queda como
+    lo dejó el usuario (pedido suyo, 2026-12-26). Sin ventiladores, la vida va al techo. Con una sola luz, los dos papeles."""
+    ventiladores = {f.id: "vida" for f in focos if f.es_placa}
     focos = [f for f in focos if not f.es_placa]
     if not focos:
         return ventiladores
@@ -688,13 +703,15 @@ def repartir(focos: list[focos_mod.Foco]) -> dict[str, str]:
             r"\w+", focos_mod._normalizar(f"{f.nombre} {f.lugar}")))), None)
 
     golpe = con("pc", "monitores", "escritorio", "ambiental")
+    if ventiladores:
+        return {**ventiladores, **({golpe.id: "golpe"} if golpe is not None else {})}
     vida = con("techo") or next((f for f in focos if f is not golpe), golpe)
     if golpe is None or golpe is vida:
         golpe = next((f for f in focos if f is not vida), None)
     papeles = {vida.id: "vida"}
     if golpe is not None:
         papeles[golpe.id] = "golpe"
-    return {**papeles, **ventiladores}
+    return papeles
 
 
 class GuionJuego:
@@ -709,6 +726,20 @@ class GuionJuego:
         self._golpes = self._muertes = self._combates = 0
         self._en_combate = self._muerto = False
         self._tardanzas: list[float] = []
+        self._cuadros_muerte: list[np.ndarray] | None = None  # lo que se veía al darlo por muerto; None: está vivo
+        self._confirmada = False
+
+    def revisar_muerte(self, ojo: Ojo, pantalla: bool) -> None:
+        """Una muerte sin la pantalla de «MORISTE» es dudosa: queda la imagen de la barra para ver qué confundió al lector."""
+        if self.marcador.muerto:
+            if self._cuadros_muerte is None:
+                self._cuadros_muerte, self._confirmada = list(ojo.ultimas), False
+            self._confirmada = self._confirmada or pantalla
+        elif self._cuadros_muerte is not None:
+            cuadros, self._cuadros_muerte = self._cuadros_muerte, None
+            cuadros = [c for c in cuadros if c.shape == cuadros[-1].shape]
+            if cuadros and not self._confirmada:
+                _guardar_imagen(np.vstack(cuadros), "juego_muerte_dudosa.png", "di por muerto al personaje y no se vio «MORISTE»")
 
     def correr(self, sincro: "musica.SincroMusica", detener: threading.Event, emisores: dict) -> None:
         ojo = Ojo(self.perfil)
@@ -725,6 +756,7 @@ class GuionJuego:
                                              vista.muerte) if vista.visible else 0.0
                 if not vista.visible:
                     self.marcador.sin_verse(inicio)
+                self.revisar_muerte(ojo, vista.muerte)
                 self.pintar(sincro, emisores, golpe, inicio)
                 espera = 1 / (LECTURAS_POR_SEGUNDO if vista.visible else LECTURAS_EN_ESPERA)
                 detener.wait(max(0.005, espera - (time.monotonic() - inicio)))
@@ -743,18 +775,21 @@ class GuionJuego:
         self._combates += combate and not self._en_combate
         if m.muerto and not self._muerto:
             self._muertes += 1
-            logging.info("Juego: moriste (%s); el foco de la vida se apaga hasta que reaparezcas.", m.como_murio)
+            logging.info("Juego: moriste (%s); la luz de la vida se apaga hasta que reaparezcas.", m.como_murio)
         elif self._muerto and not m.muerto:
             logging.info("Juego: reapareciste; vuelve la luz.")
         self._en_combate, self._muerto = combate, m.muerto
-        colores = {"vida": color_vida(1.0 if m.vida is None else m.vida, m.muerto),
-                   "golpe": (AMARILLO if combate else VERDE, 1000, BRILLO_PC)}
+        vida = 1.0 if m.vida is None else m.vida
         solo = "golpe" not in self.papeles.values()
         for foco_id, emisor in emisores.items():
             papel = self.papeles.get(foco_id, "vida")
-            sincro.ultimos[foco_id] = colores[papel]
-            emisor.mandar(musica.valor_control(*colores[papel], 1))
-            emisor.a_oscuras(m.muerto and papel == "vida", musica.valor_control(*color_vida(1.0), 0))  # pedido del usuario (2026-12-21): apagado, no al mínimo
+            # El 40 % es para el techo, que ilumina la pieza; los ventiladores se miran de frente y con ese brillo quedarían flojos.
+            brillo = BRILLO_PC if foco_id == jarvis_ventiladores.ID else BRILLO_VIDA
+            color = color_vida(vida, m.muerto, brillo) if papel == "vida" else (
+                AMARILLO if combate else VERDE, 1000, BRILLO_PC)
+            sincro.ultimos[foco_id] = color
+            emisor.mandar(musica.valor_control(*color, 1))
+            emisor.a_oscuras(m.muerto and papel == "vida", musica.valor_control(*color_vida(1.0, brillo=brillo), 0))  # pedido del usuario (2026-12-21): apagado, no al mínimo
             if golpe and (solo or papel == "golpe"):
                 emisor.destellar([(t, musica.valor_control(0, 1000, b, 0)) for t, b in pasos_latido(golpe)],
                                  DURACION_LATIDO_S)
