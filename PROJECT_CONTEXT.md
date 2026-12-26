@@ -247,6 +247,7 @@ JARVIS/
 ├── jarvis_ui_vistas.py      # Vistas SISTEMA, PROGRAMAS, MENSAJES y TAREAS de la barra lateral (VistasMixin)
 ├── jarvis_correcciones.py   # «¿Quisiste decir…?»: palabras mal entendidas, sugerencias y lo aprendido
 ├── jarvis_ui_ajustes.py     # Ajustes agrupados: barra de grupos, buscador y un marco por grupo
+├── jarvis_titulo.py         # Color de la barra del título (Windows 11, DWM): #2b2d31 con letras blancas, en la principal y en toda Toplevel con barra
 ├── jarvis_ui_kit.py         # Piezas comunes de las vistas: interruptor, tarjeta, títulos, botones y Rejilla
 ├── jarvis_aprendizaje.py    # Aprendizaje automático: extrae hechos de conversaciones inactivas y los guarda/actualiza
 ├── jarvis_voz_stream.py     # HabladorEnVivo: frases → Piper → reproducción en cola mientras el modelo escribe

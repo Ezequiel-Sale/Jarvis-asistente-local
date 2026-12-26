@@ -1850,6 +1850,7 @@ def main() -> None:
     vigia = _vigia_de_arranque(core.APP_DIR / "logs" / "arranque_trabado.txt")
     dpi_por_monitor()
     import jarvis_fuentes
+    import jarvis_titulo
 
     jarvis_fuentes.cargar()  # antes de la ventana: Tk lee la lista de fuentes una vez
     root = tk.Tk()
@@ -1859,6 +1860,7 @@ def main() -> None:
     )
     icon_path = resource_dir / "assets" / "icon.ico"
     root.iconbitmap(str(icon_path))
+    jarvis_titulo.pintar_todas(root)
     app = JarvisApp(root, icon_path)
     root.after(2000, vigia)  # ya arrancó: se apaga el vigía
     instance.start_listener(lambda: app.events.put(("tray_show",)))
