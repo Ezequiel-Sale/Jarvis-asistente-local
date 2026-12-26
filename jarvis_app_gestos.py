@@ -279,7 +279,11 @@ class GestosMixin:
     def _gesture_monitor(self):
         """El monitor que recorre el puntero (el 1 por defecto: la cámara está centrada sobre él)."""
         try:
-            return jarvis_vision.elegir_monitor(jarvis_vision.listar_monitores(), self._gesture_monitor_number())
+            monitores, numero = jarvis_vision.listar_monitores(), self._gesture_monitor_number()
+            if numero not in {m.numero for m in monitores}:  # quedó en la tele y está apagada (2026-12-26)
+                logging.info("Gestos: el monitor %d no está; el puntero va al principal.", numero)
+                numero = None
+            return jarvis_vision.elegir_monitor(monitores, numero)
         except Exception:
             logging.warning("No pude leer los monitores para el puntero con gestos.", exc_info=True)
             return None
@@ -333,8 +337,7 @@ class GestosMixin:
             if falta is not None:
                 respuesta = f"No puedo usar los gestos: {falta}."
             else:
-                respuesta = ("Gestos activados: la cámara está mirando tu mano. Por ahora solo los reconozco "
-                             "(lo ves en la barra lateral); las acciones llegan en la próxima fase.")
+                respuesta = "Gestos activados: la cámara está mirando tu mano."
         else:
             self._stop_gestures()
             respuesta = "Gestos desactivados: cerré la cámara."

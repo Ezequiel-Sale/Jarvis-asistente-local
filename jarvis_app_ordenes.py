@@ -438,6 +438,12 @@ class OrdenesMixin:
         else:
             raise ValueError(f"Ruta desconocida: {tipo}")
 
+    def _soltar_cartel(self) -> None:
+        """Una orden dicha que ya terminó y no puso su propio estado dejaba «GENERANDO RESPUESTA…» (el de la
+        transcripción) para siempre, como si siguiera trabajando (2026-12-26, «activá los gestos»)."""
+        if not self.busy and any(x in str(self.status.cget("text")) for x in ("GENERANDO RESPUESTA", "PROCESANDO…")):
+            self._set_status(self._listening_status(), CYAN)
+
     def _is_known_order(self, texto: str) -> bool:
         """¿Jarvis la hace sin la IA? «Abrí X» sola no cuenta: acepta cualquier nombre, también uno mal oído."""
         try:

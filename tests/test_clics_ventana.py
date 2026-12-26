@@ -140,8 +140,30 @@ class ClicsTests(unittest.TestCase):
             bloque.destroy()
             self.hasta(lambda: inicio.cuerpo.winfo_height() == antes, 2)
             self.assertEqual(inicio.cuerpo.winfo_height(), antes)
-            region = [float(v) for v in str(lienzo.cget("scrollregion")).split()]
-            self.assertEqual(region[3], antes)
+            region = lambda: float(str(lienzo.cget("scrollregion")).split()[3])
+            self.hasta(lambda: region() == antes, 2)  # se actualiza un momento después (kit.postergar)
+            self.assertEqual(region(), antes)
+
+    def test_activar_los_gestos_por_voz_no_deja_el_cartel(self):
+        """2026-12-26: quedaba «GENERANDO RESPUESTA…» aunque ya estaba hecho; y el puntero, sin monitor con la tele apagada."""
+        import jarvis_vision
+
+        self.app.conversation_id, self.app._gesture, self.app._pending_plan_reply = "prueba", None, None
+        self.app._spoken_audio = self.app._live_row = None
+        with patch.object(self.app, "_start_gestures", return_value=None), \
+                patch.object(self.app, "_gestures_active", return_value=True), \
+                patch.object(self.app, "_listening_status", return_value="TE ESCUCHO SIEMPRE"):
+            self.app._start_busy("PROCESANDO…")
+            self.app.events.put(("transcript", "activa los gestos"))
+            self.app.events.put(("gestures_toggle", "on", "activa los gestos"))
+            self.assertTrue(self.hasta(lambda: "TE ESCUCHO SIEMPRE" in self.app.status.cget("text")),
+                            (self.app.status.cget("text"), self.fallas))
+        self.assertFalse(self.app.busy)
+        uno, dos = Mock(numero=1, principal=True), Mock(numero=2, principal=False)
+        with patch.object(jarvis_vision, "listar_monitores", return_value=[dos, uno]), \
+                patch.object(self.app, "_gesture_monitor_number", side_effect=[3, 2]):
+            self.assertIs(self.app._gesture_monitor(), uno)
+            self.assertIs(self.app._gesture_monitor(), dos)
 
     def test_los_discos_se_abren_desde_sistema(self):
         self.app._nav_buttons["sistema"].invoke()

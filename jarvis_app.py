@@ -1053,6 +1053,7 @@ class JarvisApp(
                         if event[0] != "autostart_toggle" or event[3]:
                             self._set_idle()  # la voz dejó a Jarvis «ocupado» transcribiendo
                         OrdenesMixin._ejecutar_ruta(self, event)
+                        self._soltar_cartel()
                     elif event[0] == "cancelled":
                         self._clear_live_answer()
                         self._add_message("assistant", event[1])
