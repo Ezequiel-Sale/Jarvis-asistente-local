@@ -261,6 +261,26 @@ class ClicsTests(unittest.TestCase):
         self.assertIsNotNone(self.boton(pagina, "＋  Torre"))
         self.assertEqual("\n".join(self.fallas), "")
 
+    def test_el_segundo_router_en_la_vista_red_y_su_aviso(self):
+        import jarvis_homelab
+
+        base = jarvis_homelab.Base(Path(core.DB_PATH).parent / "homelab.db")
+        ahora = time.time()
+        base.guardar_corte(ahora - 3600, ahora - 3360, ahora - 3360, "router2", "Cámara del frente", "", "volvió junto con sus aparatos")
+        self.app.homelab, self.app.homelab_router2 = base, Mock(anda=True)
+        self.app._hay_internet = lambda: True
+        with patch.object(jarvis_app.JarvisApp, "_datos_red", jarvis_ui_vistas.VistasMixin._datos_red):
+            self.app._nav_buttons["red"].invoke()
+            pagina = self.app._pages["red"]
+            self.assertTrue(self.hasta(lambda: "●  Segundo router" in self.textos(pagina)), self.fallas)
+        textos = " | ".join(self.textos(pagina))
+        self.assertIn("El segundo router anda. Se cayó 1 vez", textos)
+        self.assertIn("cayeron con él: Cámara del frente", textos)
+        self.app._announce = Mock()
+        self.app.events.put(("router2_aviso", "Se cayó el segundo router."))
+        self.assertTrue(self.hasta(lambda: self.app._announce.called), self.fallas)
+        self.assertEqual("\n".join(self.fallas), "")
+
     def _todos(self, padre):
         for w in padre.winfo_children():
             yield w

@@ -1073,6 +1073,8 @@ class JarvisApp(
                         self._cargar_vista(event[1], forzar=True)
                     elif event[0] == "red_aparato_nuevo":
                         self._on_red_aparato_nuevo(event[1])
+                    elif event[0] == "router2_aviso":  # 2026-12-26: se cayó o volvió el segundo router
+                        self._announce(event[1], movil_jugando=True, campana=True)
                     elif event[0] == "routines_changed":  # se activó o pausó una desde el celular
                         panel = self._routines_panel
                         if panel is not None and panel.is_open():

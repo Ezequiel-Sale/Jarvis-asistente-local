@@ -112,6 +112,8 @@ class OrdenesNuevasTests(ConBanco):
             "No me la sugieras más": ("answer_suggested_routine", {"answer": "never"}),
             "¿Qué rutinas tengo?": ("list_routines", {}),
             "Mostrame los cortes de internet": ("network_status", {}),
+            "¿Se cayó el segundo router?": ("network_status", {}),
+            "¿Cómo está el segundo router?": ("network_status", {}),
             "bajá el brillo de la luz al 5": ("lights_control", {"action": "brightness", "level": 5}),
             "poné el brillo de la luz al máximo": ("lights_control", {"action": "brightness", "level": 100}),
             "bajá el brillo de la luz": ("lights_control", {"action": "dimmer"}),

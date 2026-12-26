@@ -416,7 +416,7 @@ class VistasMixin:
         import jarvis_homelab
 
         ahora = time.time()
-        datos: dict = {"internet": None, "cortes": "", "detalle_cortes": [], "velocidad": None, "aparatos": [], "camaras": [],
+        datos: dict = {"internet": None, "cortes": "", "detalle_cortes": [], "velocidad": None, "aparatos": [], "camaras": [], "router2": None,
                        "servicios": [], "escaneo": None}
         try:
             datos["internet"] = self._hay_internet()
@@ -426,6 +426,8 @@ class VistasMixin:
         if base is not None:
             datos["cortes"] = jarvis_homelab.resumen_cortes(base.cortes(ahora - 7 * 86400), ahora)
             datos["detalle_cortes"] = base.cortes_detallados(ahora - 7 * 86400)
+            texto = self._resumen_router2(datos["detalle_cortes"])
+            datos["router2"] = (texto, getattr(self.__dict__.get("homelab_router2"), "anda", None)) if texto else None
             medidas = base.velocidades(1)
             datos["velocidad"] = medidas[0] if medidas else None
             datos["aparatos"] = base.aparatos()
@@ -467,6 +469,9 @@ class VistasMixin:
         hay = datos["internet"]
         self._fila(marco, "●  Conectado" if hay else ("●  Sin internet" if hay is False else "●  ¿?"),
                    detalle=datos["cortes"], color=CYAN if hay else ERROR)
+        if datos.get("router2"):
+            texto, anda = datos["router2"]
+            self._fila(marco, "●  Segundo router", detalle=texto, color=CYAN if anda else (ERROR if anda is False else MUTED))
         velocidad = datos["velocidad"]
         detalle = ("Todavía no la mediste." if velocidad is None else
                    f"{jarvis_homelab.texto_velocidad(*velocidad[1:])} Medida el "

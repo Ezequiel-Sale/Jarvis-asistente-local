@@ -202,6 +202,8 @@ CATALOGO: tuple[Seccion, ...] = (
        ("Cerrá los botones de IDM", "Aprieta la X de los botoncitos «▶ X» de Internet Download Manager "
         "que quedan en la pantalla.")),
     _s("🖥", "Capturas, servicios y procesos",
+       ("¿Se cortó internet? / ¿Se cayó el segundo router?", "Cuántas veces en la semana, cuánto duró y dónde falló; la "
+        "caída del segundo router, además, te la avisa sola."),
        ("Sacá una captura (del monitor 2)", "Guarda la imagen en Imágenes\\Jarvis."),
        ("Grabá la pantalla del monitor 1 por 30 segundos", "Graba sin sonido en Videos\\Jarvis."),
        ("Dejá de grabar", "Corta la grabación en curso."),

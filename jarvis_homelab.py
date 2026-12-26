@@ -136,10 +136,10 @@ class Base:
             db.execute("UPDATE cortes SET fin = COALESCE(visto, inicio) WHERE fin IS NULL")
 
     def cortes(self, desde: float) -> list[tuple[float, float | None]]:
-        """Los que dejaron a la PC sin internet (no los de una sola placa con la otra andando)."""
+        """Los que dejaron a la PC sin internet (no los de una sola placa con la otra andando ni los del segundo router)."""
         with self._db() as db:
             return db.execute("SELECT inicio, fin FROM cortes WHERE (inicio >= ? OR fin IS NULL) "
-                              "AND COALESCE(donde, '') <> 'placa' ORDER BY inicio", (desde,)).fetchall()
+                              "AND COALESCE(donde, '') NOT IN ('placa', 'router2') ORDER BY inicio", (desde,)).fetchall()
 
     def cortes_detallados(self, desde: float) -> list[tuple[float, float | None, str, str, str, str]]:
         """(inicio, fin, dónde, conexiones, programa, avisos) de todos, el más nuevo primero."""
@@ -449,6 +449,8 @@ _CORTES = re.compile(r"^(?:jarvis\s+)?(?:cuantas\s+veces\s+se\s+(?:corto|cayo)\s
                      r"(?:\s+esta\s+semana)?|se\s+(?:corto|cayo)\s+(?:el\s+)?internet(?:\s+(?:hoy|esta\s+semana|anoche))?"
                      r"|como\s+(?:anda|esta)\s+(?:el\s+)?internet|como\s+esta\s+la\s+red"
                      r"|por\s+que\s+se\s+(?:corta|corto|cae|cayo)\s+(?:el\s+)?internet"
+                     r"|(?:como\s+(?:anda|esta)|anda|se\s+(?:cayo|corto)|cuantas\s+veces\s+se\s+(?:cayo|corto))\s+el\s+"
+                     r"(?:segundo|otro)\s+router(?:\s+(?:hoy|esta\s+semana|anoche))?"
                      r"|(?:mostra(?:me)?|muestra(?:me)?|decime|dime)\s+los\s+cortes\s+(?:de\s+(?:la\s+)?(?:red|internet)))$")
 
 

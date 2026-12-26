@@ -332,6 +332,7 @@ DONDE = {
     "internet": "el router andaba, pero sin internet",
     "router": "el router no contestaba y el resto de la red sí",
     "red": "la PC no llegaba a nada de la red",
+    "router2": "el segundo router no contestaba",  # lo anota jarvis_router2
     "": "la PC se quedó sin conexión",
 }
 
@@ -344,6 +345,9 @@ def describir(corte) -> tuple[str, str]:
     titulo = time.strftime("%d/%m a las %H:%M:%S", time.localtime(inicio))
     titulo += f" · {duracion(fin - inicio)}" if fin is not None else " · sigue ahora"
     detalle = DONDE.get(donde, donde)
+    if donde == "router2":  # ``conexiones``: los que cayeron con él; ``avisos``: por qué parece ser
+        detalle += (f" · cayeron con él: {conexiones}" if conexiones else "") + (f" · {avisos}" if avisos else "")
+        return titulo, detalle[:1].upper() + detalle[1:]
     if conexiones:
         detalle += f" · falló: {conexiones}"
     if avisos:

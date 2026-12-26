@@ -49,6 +49,7 @@ class HerramientasMixin:
         import jarvis_cortes
         import jarvis_homelab
         import jarvis_identificar
+        import jarvis_router2
 
         try:
             self.homelab = jarvis_homelab.Base()
@@ -58,6 +59,10 @@ class HerramientasMixin:
             self.homelab_aparatos.iniciar()
             self.homelab_cortes = jarvis_cortes.VigilanteCortes(self.homelab, self._vecinos_de_la_red)
             self.homelab_cortes.iniciar()
+            self.homelab_router2 = jarvis_router2.VigilanteRouter2(
+                self.homelab, lambda texto: self.events.put(("router2_aviso", texto)), self._camaras_de_la_red,
+                escanear=self.homelab_aparatos.escanear_ya)
+            self.homelab_router2.iniciar()
         except Exception:
             logging.exception("No se pudo iniciar HOME LAB.")
             self.homelab = None
@@ -69,6 +74,20 @@ class HerramientasMixin:
         ahora = _time.time()
         aparatos = [a for a in self.homelab.aparatos() if a.ip and a.en_linea(ahora, 3600.0)]
         return [a.ip for a in sorted(aparatos, key=lambda a: (a.aleatoria, -a.ultima))]
+
+    def _camaras_de_la_red(self) -> list[tuple[str, str]]:
+        """[(nombre, ip)] de las cámaras: cuelgan del segundo router y al volver dicen si se había apagado."""
+        import jarvis_camaras
+
+        nombres = [(jarvis_camaras.como_se_llama(c).removeprefix("la "), c["ip"]) for c in self._camaras().camaras]
+        return [(nombre[:1].upper() + nombre[1:], ip) for nombre, ip in nombres]
+
+    def _resumen_router2(self, detallados: list) -> str:
+        """Cómo anda el segundo router y cuánto se cayó («» si no hay)."""
+        import jarvis_router2
+
+        anda = getattr(self.__dict__.get("homelab_router2"), "anda", None)
+        return jarvis_router2.resumen(detallados, anda if isinstance(anda, bool) else None)
 
     def _hay_internet(self) -> bool:
         """Lo último que vio la vigilancia de cortes; sin ella (o recién arrancado), si la PC está conectada."""
@@ -168,9 +187,9 @@ class HerramientasMixin:
         ahora = _time.time()
         partes = ["Internet anda." if self._hay_internet() else "Ahora no hay internet."]
         partes.append(jarvis_homelab.resumen_cortes(base.cortes(ahora - 7 * 86400), ahora))
-        causas = jarvis_cortes.resumen_causas(base.cortes_detallados(ahora - 7 * 86400))
-        if causas:
-            partes.append(causas)
+        detallados = base.cortes_detallados(ahora - 7 * 86400)
+        causas = jarvis_cortes.resumen_causas([c for c in detallados if c[2] != "router2"])
+        partes += [texto for texto in (causas, HerramientasMixin._resumen_router2(self, detallados)) if texto]
         medidas = base.velocidades(1)
         if medidas:
             momento, bajada, subida, latencia = medidas[0]
