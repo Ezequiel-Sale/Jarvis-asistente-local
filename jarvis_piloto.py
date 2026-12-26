@@ -135,6 +135,7 @@ def _corte(palabras: list[str], normalizadas: int) -> int:
 
 
 def pedir_al_modelo(mensajes: list[dict], esquema: dict | None = None) -> dict:
+    core.exigir_ia()
     respuesta = requests.post(
         core.LLM_URL.rsplit("/", 1)[0] + "/chat",
         json={"model": core.MODEL_LLM, "stream": False, "format": esquema or ESQUEMA, "think": core.LLM_PIENSA,

@@ -278,6 +278,7 @@ def preparar_imagen(imagen, max_lado: int = MAX_LADO) -> bytes:
 
 
 def _pedir_analisis(jpeg: bytes, pregunta: str) -> str:
+    core.exigir_ia()
     endpoint = core.LLM_URL.rsplit("/", 1)[0] + "/chat"
     payload = {
         "model": core.MODEL_DESCRIBIR,

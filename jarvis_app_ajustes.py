@@ -31,17 +31,34 @@ class AjustesMixin:
             return valor == "1"
         return jarvis_gpu_tuning.ruta_por_defecto().is_file()
 
+    def _gpu_solo_ventiladores(self) -> bool:
+        try:
+            return core.obtener_preferencia(jarvis_gpu_tuning.PREFERENCIA_MODO) == jarvis_gpu_tuning.MODO_VENTILADORES
+        except Exception:
+            return False
+
     def _refresh_gpu_profile_button(self) -> None:
-        boton = getattr(self, "gpu_profile_button", None)
-        if boton is not None:
-            boton.configure(
-                text="⚡  UNDERVOLT: SÍ" if self._gpu_profile_enabled else "⚡  UNDERVOLT: NO",
-                fg=CYAN if self._gpu_profile_enabled else MUTED,
-            )
+        ventiladores = self._gpu_solo_ventiladores()
+        for nombre, texto, activo in (
+                ("gpu_profile_button", "⚡  UNDERVOLT", self._gpu_profile_enabled and not ventiladores),
+                ("gpu_fans_button", "🌀  SOLO VENTILADORES", self._gpu_profile_enabled and ventiladores)):
+            boton = getattr(self, nombre, None)
+            if boton is not None:
+                boton.configure(text=f"{texto}: {'SÍ' if activo else 'NO'}", fg=CYAN if activo else MUTED)
+
+    def _toggle_gpu_fans(self) -> None:
+        """Encendido: pone la curva ya (y la mantiene). Apagado: deja de mantenerla, sin tocar la placa."""
+        if self._gpu_profile_enabled and self._gpu_solo_ventiladores():
+            self._gpu_profile_enabled = False
+            core.guardar_preferencia(jarvis_gpu_tuning.PREFERENCIA_ACTIVO, "0")
+            self._refresh_gpu_profile_button()
+            return
+        self._start_direct_tool_action("apply_gpu_fan_curve", {}, "Aplicá la curva de ventiladores")
 
     def _toggle_gpu_profile(self) -> None:
-        self._gpu_profile_enabled = not self._gpu_profile_enabled
+        self._gpu_profile_enabled = not self._gpu_profile_enabled or self._gpu_solo_ventiladores()
         try:
+            core.guardar_preferencia(jarvis_gpu_tuning.PREFERENCIA_MODO, jarvis_gpu_tuning.MODO_COMPLETO)
             core.guardar_preferencia(jarvis_gpu_tuning.PREFERENCIA_ACTIVO, "1" if self._gpu_profile_enabled else "0")
         except Exception:
             logging.exception("No se pudo guardar el ajuste del undervolt.")

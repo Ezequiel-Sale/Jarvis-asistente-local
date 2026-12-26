@@ -223,7 +223,8 @@ class VozMixin:
             self._live_text = ""
             self._notify_mobile_live(None)
 
-    STT_VOCABULARY_FIXED = ("Jarvis", "Claude", "Brave", "YouTube", "Discord", "Spotify", "WhatsApp", "Steam")
+    STT_VOCABULARY_FIXED = ("Jarvis", "Claude", "Brave", "YouTube", "Discord", "Spotify", "WhatsApp", "Steam",
+                            "undervolt")  # sin verla escribía «underworld», «andebol»… (medido 2026-12-26: 3 de 17 bien; con ella, 8)
 
     def _stt_vocabulary(self) -> list[str]:
         """Nombres para la pista de Whisper (hilo de la transcripción; se guarda 30 s)."""

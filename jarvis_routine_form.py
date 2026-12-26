@@ -286,6 +286,8 @@ CATALOGO: dict[str, tuple[str, str, str]] = {
     "cancel_power_action": ("Equipo y energía", "Cancelar apagado o reinicio", "Anula uno programado."),
     "lock_computer": ("Equipo y energía", "Bloquear el equipo", "Bloquea la sesión de Windows."),
     "apply_gpu_profile": ("Equipo y energía", "Aplicar el undervolt de la GPU", "Vuelve a aplicar tu perfil."),
+    "apply_gpu_fan_curve": ("Equipo y energía", "Solo la curva de ventiladores de la GPU",
+                            "Tus ventiladores, con voltaje, VRAM y energía de fábrica (sin undervolt)."),
     "reset_gpu_defaults": ("Equipo y energía", "Placa de video de fábrica",
                            "Quita el undervolt: valores de fábrica de la GPU (y Jarvis deja de reaplicarlo)."),
     "get_system_status": ("Equipo y energía", "Decir el estado del equipo", "Temperaturas, carga, memoria y discos."),

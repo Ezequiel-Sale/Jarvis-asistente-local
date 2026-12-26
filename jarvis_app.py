@@ -454,6 +454,7 @@ class JarvisApp(
         self._iniciar_energia()  # jarvis_app_energia: PC, monitores, tele y focos
         self.games_watcher = jarvis_games_watch.VigilanteJuegos(self.events)
         self.games_watcher.start()
+        core.configurar_ia_en_pausa(lambda: self.games_watcher.jugando)
         self.root.after(1_000, self._restaurar_ventiladores)  # jarvis_app_focos
         self.root.after(5_000, self._vigilar_luces_de_juegos)
         threading.Thread(target=self._iniciar_alarmas_camaras, name="JarvisAlarmasInicio", daemon=True).start()

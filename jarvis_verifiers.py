@@ -209,6 +209,16 @@ def verificar_gpu_de_fabrica(_arguments: Mapping[str, object], _result: object, 
     return Verificacion(False, "la GPU sigue informando valores distintos de los de fábrica.")
 
 
+def verificar_curva_gpu(perfil: Mapping[int, int], *, leer=None) -> Verificacion:
+    """La GPU, leída de nuevo, tiene la curva del perfil y lo demás de fábrica."""
+    import jarvis_gpu_tuning
+
+    estado, _dev, nombre = (leer or jarvis_gpu_tuning.leer_estado)()
+    if jarvis_gpu_tuning.diferencias(jarvis_gpu_tuning.solo_ventiladores(dict(perfil), estado), estado):
+        return Verificacion(False, "la GPU no informa la curva de ventiladores del perfil.")
+    return Verificacion(True, f"La {nombre} informa tu curva de ventiladores y lo demás de fábrica.")
+
+
 def crear_verificadores(host: VerifierHost) -> dict[str, Verificador]:
     def verificar_audio_jarvis(arguments: Mapping[str, object], _result: object) -> Verificacion:
         esperado = bool(arguments["enabled"])
@@ -291,4 +301,5 @@ def crear_verificadores(host: VerifierHost) -> dict[str, Verificador]:
         "windows_setting": verificar_ajuste,
         "startup_apps": verificar_inicio,
         "reset_gpu_defaults": verificar_gpu_de_fabrica,
+        "apply_gpu_fan_curve": lambda _arguments, _result: verificar_curva_gpu(host.gpu_watcher.perfil()[0]),
     }

@@ -359,6 +359,8 @@ def precargar_modelo(timeout: float = 90) -> bool:
     """Carga el modelo de chat en la GPU sin generar nada (con el mismo num_ctx que el chat),
     para que la primera pregunta no espere los ~11 s de carga. El de visión no: juntos desbordan
     la GPU y el de lenguaje se vuelve 8 veces más lento (``core.VISION_KEEP_ALIVE``)."""
+    if core.ia_en_pausa():
+        return False
     if not (modelo_cargado() or _precargar(core.MODEL_LLM, NUM_CTX, "de lenguaje", timeout)):
         return False
     calentar()
@@ -387,7 +389,7 @@ def calentar(*, esperar: bool = False) -> bool:
     """Lee lo fijo si el modelo se cargó de nuevo o cambiaron las herramientas. Nunca lanza. ``esperar``: si otro hilo
     está leyendo, después de él se vuelve a mirar (llegaron herramientas nuevas y él empezó con las de antes)."""
     global _calentado
-    if _preparacion is None or not _cerrojo_calentar.acquire(blocking=esperar):
+    if _preparacion is None or core.ia_en_pausa() or not _cerrojo_calentar.acquire(blocking=esperar):
         return False
     try:
         import jarvis_vram
@@ -487,6 +489,7 @@ def _request_chat(
 ) -> dict[str, Any]:
     """Consulta /api/chat. Con ``on_text`` la respuesta llega a trozos y cada
     trozo de texto se entrega en cuanto llega (para hablar mientras se genera)."""
+    core.exigir_ia()
     endpoint = core.LLM_URL.rsplit("/", 1)[0] + "/chat"
     payload: dict[str, Any] = {
         "model": core.MODEL_LLM,
@@ -645,6 +648,17 @@ def frase_para_log(texto: str) -> str:
     return frase if len(frase) <= LARGO_FRASE_LOG else frase[:LARGO_FRASE_LOG - 1] + "…"
 
 
+def respuesta_en_pausa(texto: str) -> str:
+    """Con un juego abierto, en vez de la IA: qué se entendió, para poder repetirlo. La línea del registro empieza como las
+    demás («Va a la IA») porque de ahí salen las frases para pasar a órdenes directas."""
+    logging.info("Va a la IA (frenada: hay un juego abierto): «%s».", frase_para_log(texto))
+    dicho = " ".join(texto.split())
+    dicho = dicho if len(dicho) <= 80 else dicho[:79].rstrip() + "…"
+    return orden_sin_objeto(texto) or (
+        f"Estás en modo juego y la IA no puede iniciarse. Entendí «{dicho.rstrip(' .')}», que no es una orden directa: "
+        "probá decirla de nuevo.")
+
+
 def procesar_con_herramientas(
     texto: str,
     conversacion_id: str,
@@ -701,6 +715,8 @@ def procesar_con_herramientas(
     except OperacionCancelada:
         logging.info("El usuario canceló la consulta (%s caracteres).", len(texto))
         return "Cancelé la operación. " + _resumen_completadas(completadas)
+    except core.IAEnPausa as pausa:  # se abrió un juego a mitad de la consulta (o lo abrió ella misma)
+        return f"{pausa} {_resumen_completadas(completadas)}"
     finally:
         _PENSANDO = False
         _consultas_en_curso -= 1

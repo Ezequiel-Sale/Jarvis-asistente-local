@@ -182,6 +182,7 @@ _ROUTINE_ALLOWED_TOOLS = frozenset(
         "tv_open_app",
         "apply_gpu_profile",
         "reset_gpu_defaults",
+        "apply_gpu_fan_curve",
         "open_new_browser_tab",
         "navigate_browser",
         "launch_game",

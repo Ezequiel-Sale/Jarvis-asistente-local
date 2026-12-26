@@ -734,10 +734,37 @@ def procesar_stt(ruta_audio: str, *, pista: bool = True) -> str:
         registrar_latencia("stt", time.perf_counter() - inicio, ok=False)
         return ""
 
+# 2026-12-26, pedido del usuario: jugando al GTA VI, «aplica el undervolt» se transcribió «aplica el underworld», fue a la IA
+# y cargarla (10 GB, 85 s) trabó todo. Con un juego abierto la IA no se inicia: cada pedido a Ollama pasa por ``exigir_ia``.
+class IAEnPausa(RuntimeError):
+    """Hay un juego abierto: la IA no se inicia."""
+
+    def __init__(self) -> None:
+        super().__init__("Estás en modo juego y la IA no puede iniciarse hasta que cierres el juego.")
+
+
+_hay_juego: "Callable[[], object] | None" = None
+
+
+def configurar_ia_en_pausa(hay_juego: "Callable[[], object] | None") -> None:
+    global _hay_juego
+    _hay_juego = hay_juego
+
+
+def ia_en_pausa() -> bool:
+    return bool(_hay_juego is not None and _hay_juego())
+
+
+def exigir_ia() -> None:
+    if ia_en_pausa():
+        raise IAEnPausa()
+
+
 def procesar_llm(
     texto: str,
     historial: list[tuple[str, str]] | None = None,
 ) -> str | None:
+    exigir_ia()
     contexto = cargar_contexto_db()
     lineas_historial = []
     for role, contenido in historial or []:

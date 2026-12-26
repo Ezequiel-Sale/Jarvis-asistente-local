@@ -762,9 +762,29 @@ class HerramientasMixin:
         perfil, dev = self.gpu_watcher.perfil()
         pendientes = jarvis_gpu_tuning.aplicar(perfil, dev)
         self.gpu_watcher.desbloquear()
+        core.guardar_preferencia(jarvis_gpu_tuning.PREFERENCIA_MODO, jarvis_gpu_tuning.MODO_COMPLETO)
+        self.events.put(("gpu_profile_button",))
         if pendientes:
             raise RuntimeError("El driver de AMD no aceptó todos los valores del perfil.")
         return f"Apliqué el undervolt a la GPU: {jarvis_gpu_tuning.describir(perfil)}."
+
+    def _tool_apply_gpu_fan_curve(self) -> str:
+        """Los ventiladores del perfil y el resto de fábrica; el vigilante lo mantiene así."""
+        perfil, dev = self.gpu_watcher.perfil()
+        estado, _dev_gpu, nombre = jarvis_gpu_tuning.leer_estado()
+        ventiladores = jarvis_gpu_tuning.solo_ventiladores(perfil, estado)
+        # Primero el modo: si no, el vigilante podría reponer el undervolt en el medio.
+        core.guardar_preferencia(jarvis_gpu_tuning.PREFERENCIA_MODO, jarvis_gpu_tuning.MODO_VENTILADORES)
+        pendientes = jarvis_gpu_tuning.aplicar(ventiladores, dev)
+        self.gpu_watcher.desbloquear()
+        self._gpu_profile_enabled = True
+        core.guardar_preferencia(jarvis_gpu_tuning.PREFERENCIA_ACTIVO, "1")
+        self.events.put(("gpu_profile_button",))
+        if pendientes:
+            raise RuntimeError("El driver de AMD no aceptó todos los valores de la curva de ventiladores.")
+        logging.info("GPU con la curva de ventiladores del perfil y lo demás de fábrica.")
+        return (f"Puse solo tu curva de ventiladores en la {nombre}: {jarvis_gpu_tuning.describir_curva(perfil)}. El voltaje, la "
+                "VRAM y el límite de energía quedan de fábrica. Si la placa la pierde, la vuelvo a poner.")
 
     def _tool_reset_gpu_defaults(self) -> str:
         # Primero el vigilante: si no, en dos minutos vuelve a poner el undervolt.
@@ -785,6 +805,13 @@ class HerramientasMixin:
         voltaje = estado[jarvis_gpu_tuning.OD8_OD_VOLTAGE].actual
         if not distintos:
             return f"El undervolt está aplicado en la {nombre}: {jarvis_gpu_tuning.describir(perfil)}."
+        if not jarvis_gpu_tuning.diferencias(jarvis_gpu_tuning.solo_ventiladores(perfil, estado), estado):
+            return (f"La {nombre} tiene solo tu curva de ventiladores ({jarvis_gpu_tuning.describir_curva(perfil)}); el voltaje, "
+                    "la VRAM y la energía están de fábrica, sin undervolt.")
+        if self._gpu_profile_enabled and self.gpu_watcher.solo_ventiladores is True:
+            return (f"La {nombre} no tiene aplicada tu curva de ventiladores. " + (
+                "Di «aplica la curva de ventiladores» para ponerla." if self.gpu_watcher.bloqueado
+                else "La reaplico sola en la próxima revisión."))
         vigilancia = "Lo reaplico solo en la próxima revisión." if self._gpu_profile_enabled and not \
             self.gpu_watcher.bloqueado else "Di «aplica el undervolt» para ponerlo."
         return (f"El undervolt NO está aplicado en la {nombre} (voltaje actual {voltaje:+d} mV, "

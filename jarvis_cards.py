@@ -18,7 +18,7 @@ def hora_mensaje(momento: datetime | None = None, ahora: datetime | None = None)
 ICONOS = {
     "configure_display": "🖥", "restore_display_config": "🖥", "fix_display_scaling": "🖥", "move_window": "🗔", "arrange_windows": "🗔",
     "set_system_volume": "🔊", "set_app_volume": "🔊", "set_output_device": "🎧",
-    "set_jarvis_audio": "🔈", "media_control": "⏯", "media_sequence": "⏯", "video_fullscreen": "⛶", "video_theater": "🎭", "apply_gpu_profile": "⚡",
+    "set_jarvis_audio": "🔈", "media_control": "⏯", "media_sequence": "⏯", "video_fullscreen": "⛶", "video_theater": "🎭", "apply_gpu_profile": "⚡", "apply_gpu_fan_curve": "🌀",
     "mute_browser_tab": "🔇", "now_playing": "🎵", "search_youtube": "▶",
     "open_new_browser_tab": "🌐", "navigate_browser": "🌐", "send_file_to_phone": "📲", "send_clipboard_to_phone": "📋", "launch_game": "🎮",
     "open_program": "📂", "open_app": "📂", "manage_window": "🗔", "window_control": "🗔", "browser_history": "🔄", "power_control": "⏻",

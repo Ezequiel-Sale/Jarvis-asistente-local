@@ -1947,6 +1947,8 @@ def detectar_comando_voz(texto: str) -> tuple[str, dict[str, object]] | None:
 
 
 _UNDERVOLT = r"(?:el\s+|mi\s+)?(?:w?[ua]nder\s?[vb]ol(?:t|d)?|perfil\s+de\s+la\s+(?:gpu|grafica|placa(?:\s+de\s+video)?))"
+# «Aplica el underworld» (2026-12-26, jugando): con «aplica» no hay otra cosa que suene a «under…».
+_APLICA_PARECIDO = re.compile(r"^(?:re)?apl?ica(?:r|me)?\s+(?:el\s+|en\s+|mi\s+)?w?h?[uao]nder\s?\w{2,8}$")
 _APLICA_UNDERVOLT = re.compile(
     rf"^(?:aplica|aplicar|aplicame|pon|poner|carga|cargar|activa|activar|reaplica|reaplicar|restaura|restaurar)\s+"
     rf"{_UNDERVOLT}(?:\s+(?:de|a|en)\s+la\s+(?:gpu|grafica|placa(?:\s+de\s+video)?))?$"
@@ -1970,13 +1972,26 @@ _ESTADO_UNDERVOLT = re.compile(
 )
 
 
+# «Aplicá solo la curva de ventiladores» (2026-12-26). Con «curva» o «perfil»: «los ventiladores» a secas son sus luces.
+_CURVA = (r"(?:(?:solo|solamente|unicamente)\s+)?(?:la\s+|el\s+|mi\s+)?(?:(?:configuracion|perfil)\s+de\s+(?:la\s+)?)?"
+          r"(?:curva|perfil)\s+(?:de\s+)?(?:los\s+|mis\s+)?(?:ventiladores|ventilador|ventilacion)"
+          rf"(?:\s+(?:de|a|en)\s+{_PLACA})?(?:\s+(?:solo|solamente|unicamente|nada\s+mas))?")
+_APLICA_CURVA = re.compile(
+    rf"^(?:apl?ica|aplicar|aplicame|pon|poner|coloca|colocar|carga|cargar|activa|activar|usa|usar|reaplica|restaura)\s+{_CURVA}$")
+_ESTADO_CURVA = re.compile(rf"^(?:(?:esta|sigue)\s+(?:aplicad[oa]|puest[oa]|activ[oa]|activad[oa]|cargad[oa])\s+{_CURVA}"
+                           rf"|(?:como\s+esta|revisa|comprueba|verifica)\s+{_CURVA}"
+                           rf"|{_CURVA}\s+(?:esta|sigue)\s+(?:aplicad[oa]|puest[oa]|activ[oa]|activad[oa]|cargad[oa]))$")
+
+
 def detectar_comando_gpu(texto: str) -> tuple[str, dict[str, object]] | None:
     """«aplica el undervolt» / «¿está aplicado el undervolt?» / «poné la placa de video de fábrica»."""
     consulta = _normalizar_consulta(texto)
     if _FABRICA_GPU.fullmatch(consulta):
         return "reset_gpu_defaults", {}
-    if _APLICA_UNDERVOLT.fullmatch(consulta):
+    if _APLICA_UNDERVOLT.fullmatch(consulta) or _APLICA_PARECIDO.fullmatch(consulta):
         return "apply_gpu_profile", {}
-    if _ESTADO_UNDERVOLT.fullmatch(consulta):
+    if _APLICA_CURVA.fullmatch(consulta):
+        return "apply_gpu_fan_curve", {}
+    if _ESTADO_UNDERVOLT.fullmatch(consulta) or _ESTADO_CURVA.fullmatch(consulta):
         return "get_gpu_profile_status", {}
     return None

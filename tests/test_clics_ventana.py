@@ -281,6 +281,58 @@ class ClicsTests(unittest.TestCase):
         self.assertTrue(self.hasta(lambda: self.app._announce.called), self.fallas)
         self.assertEqual("\n".join(self.fallas), "")
 
+    def test_solo_ventiladores_en_ajustes(self):
+        """2026-12-26: la curva de ventiladores sin el undervolt, con su botón (driver de mentira)."""
+        import jarvis_gpu_tuning as gpu
+
+        self.app._gpu_profile_enabled = False
+        pedidos = []
+        self.app._start_direct_tool_action = lambda nombre, *_a, **_k: pedidos.append(nombre)
+        self.app._refresh_gpu_profile_button()
+        undervolt, ventiladores = self.app.gpu_profile_button, self.app.gpu_fans_button
+        self.assertIn("NO", ventiladores.cget("text"))
+        ventiladores.invoke()
+        self.assertEqual(pedidos, ["apply_gpu_fan_curve"])
+        core.guardar_preferencia(gpu.PREFERENCIA_MODO, gpu.MODO_VENTILADORES)  # lo que deja la herramienta
+        self.app._gpu_profile_enabled = True
+        self.app.events.put(("gpu_profile_button",))
+        self.assertTrue(self.hasta(lambda: "SÍ" in ventiladores.cget("text")), self.fallas)
+        self.assertIn("NO", undervolt.cget("text"))
+        self.app.gpu_watcher = Mock()
+        undervolt.invoke()  # pasa al perfil completo
+        self.assertIn("SÍ", undervolt.cget("text"))
+        self.assertIn("NO", ventiladores.cget("text"))
+        self.assertEqual("\n".join(self.fallas), "")
+
+    def test_jugando_la_ia_no_se_inicia_y_las_ordenes_directas_si(self):
+        """2026-12-26: «aplica el undervolt» mal oída fue a la IA en medio del GTA VI y trabó todo."""
+        import jarvis_agent
+
+        self.addCleanup(core.configurar_ia_en_pausa, None)
+        jugando = {"Grand Theft Auto VI"}
+        core.configurar_ia_en_pausa(lambda: jugando)
+        hecho = []
+        self.app.conversation_id = core.crear_conversacion()
+        self.app.audio_enabled = False
+        self.app._spoken_audio, self.app._pending_plan_reply, self.app._live_row = set(), None, None
+        enviar = lambda texto: (self.app.input.delete("1.0", "end"), self.app.input.insert("1.0", texto), self.app._send_text())
+        with patch.object(jarvis_agent.requests, "post", side_effect=AssertionError("llamó a Ollama")) as ollama, \
+                patch.object(core, "generar_audio_tts", return_value=""), patch.object(core, "guardar_respuesta", return_value="x"), \
+                patch.object(core, "guardar_turno") as guardar, patch("jarvis_app_ordenes.OrdenesMixin._ejecutar_ruta",
+                                                                     lambda _app, ruta: hecho.append(ruta)):
+            enviar("contame algo sobre los volcanes")
+            chat = lambda: " | ".join([*self.textos(self.app._pages["chat"]), *(w.get("1.0", "end") for w in self._todos(
+                self.app._pages["chat"]) if isinstance(w, tk.Text))])  # las respuestas son de texto seleccionable
+            self.assertTrue(self.hasta(lambda: "Estás en modo juego" in chat() and not self.app.busy), (self.fallas, chat()[-600:]))
+            self.assertIn("Entendí «contame algo sobre los volcanes»", chat())
+            self.assertEqual(hecho, [])
+            enviar("aplica el underworld")
+            self.assertEqual(len(hecho), 1)
+            self.assertIn("apply_gpu_profile", str(hecho[0]))
+        ollama.assert_not_called()
+        guardar.assert_not_called()
+        self.assertEqual("\n".join(self.fallas), "")
+
     def _todos(self, padre):
         for w in padre.winfo_children():
             yield w

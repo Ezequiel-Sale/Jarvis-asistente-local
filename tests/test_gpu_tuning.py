@@ -190,6 +190,81 @@ class WatcherTests(unittest.TestCase):
         self.assertTrue(self.vigilante.bloqueado)
 
 
+class SoloVentiladoresTests(unittest.TestCase):
+    """2026-12-26: la curva del perfil sin el undervolt. Driver de mentira."""
+
+    SOLO = dict(voltaje=0, vram=2518, energia=0, cero_rpm=0)
+
+    def setUp(self) -> None:
+        from jarvis_app_herramientas import HerramientasMixin
+
+        carpeta = tempfile.TemporaryDirectory()
+        self.addCleanup(carpeta.cleanup)
+        ruta = Path(carpeta.name) / "undervolt.xml"
+        ruta.write_text(XML, encoding="utf-8")
+        self.prefs = {g.PREFERENCIA_RUTA: str(ruta), g.PREFERENCIA_EXTRAS: '{"15": 0}', g.PREFERENCIA_ACTIVO: "0"}
+        self.estado = _estado()  # con el undervolt puesto
+        self.escrito = []
+        for parche in (unittest.mock.patch.object(g, "leer_estado", lambda: (self.estado, "7550", "RX")),
+                       unittest.mock.patch.object(g, "aplicar", self.aplicar),
+                       unittest.mock.patch("jarvis_core.guardar_preferencia", self.prefs.__setitem__),
+                       unittest.mock.patch("jarvis_core.obtener_preferencia", self.prefs.get)):
+            parche.start()
+            self.addCleanup(parche.stop)
+        self.app = unittest.mock.Mock(_gpu_profile_enabled=False, events=queue.Queue())
+        self.app.gpu_watcher = g.VigilanteGPU(self.app.events, lambda: self.app._gpu_profile_enabled, self.prefs.get,
+                                              self.prefs.__setitem__, leer=lambda: g.leer_estado(),
+                                              escribir=lambda perfil, dev: g.aplicar(perfil, dev))
+        self.poner = lambda: HerramientasMixin._tool_apply_gpu_fan_curve(self.app)
+        self.estado_dicho = lambda: HerramientasMixin._tool_gpu_profile_status(self.app)
+        self.undervolt = lambda: HerramientasMixin._tool_apply_gpu_profile(self.app)
+
+    def aplicar(self, perfil, dev=""):
+        g.validar(perfil, self.estado)
+        self.escrito.append(dict(perfil))
+        self.estado = {i: g.Ajuste(a.minimo, a.maximo, a.defecto, perfil.get(i, a.actual)) for i, a in self.estado.items()}
+        return g.diferencias(perfil, self.estado)
+
+    def test_pone_la_curva_y_saca_el_undervolt(self) -> None:
+        from jarvis_verifiers import verificar_curva_gpu
+
+        texto = self.poner()
+        self.assertEqual({i: a.actual for i, a in self.estado.items()}, {i: a.actual for i, a in _estado(**self.SOLO).items()})
+        self.assertIn("37 % a 30 °C", texto)
+        self.assertIn("74 % desde los 59 °C", texto)
+        self.assertTrue(verificar_curva_gpu(self.app.gpu_watcher.perfil()[0]).ok)
+        self.assertIn("solo tu curva de ventiladores", self.estado_dicho())
+        self.assertTrue(self.app._gpu_profile_enabled)
+
+    def test_el_vigilante_la_mantiene_sin_undervolt(self) -> None:
+        self.poner()
+        self.app.gpu_watcher.revisar_una_vez()
+        self.assertEqual((len(self.escrito), self.app.gpu_watcher.ultimo_estado), (1, "aplicado"))
+        for perdida in (FABRICA, {}):  # volvió a fábrica, o Adrenalin repuso el undervolt
+            self.estado = _estado(**perdida)
+            self.app.gpu_watcher.revisar_una_vez()
+            self.app.gpu_watcher.revisar_una_vez()
+            self.assertEqual(self.estado[g.OD8_OD_VOLTAGE].actual, 0)
+            self.assertEqual(self.estado[g.OD8_FAN_CURVE_FIN].actual, 74)
+        self.assertIn("curva de ventiladores", [e for e in list(self.app.events.queue) if e[0] == "gpu_profile_applied"][0][1])
+
+    def test_aplicar_el_undervolt_vuelve_al_perfil_completo(self) -> None:
+        self.poner()
+        self.undervolt()
+        self.assertFalse(self.app.gpu_watcher.solo_ventiladores)
+        self.app.gpu_watcher.revisar_una_vez()
+        self.app.gpu_watcher.revisar_una_vez()
+        self.assertEqual(self.estado[g.OD8_OD_VOLTAGE].actual, -80)
+
+    def test_perfil_sin_curva(self) -> None:
+        with self.assertRaisesRegex(g.ErrorGPU, "curva"):
+            g.solo_ventiladores({g.OD8_OD_VOLTAGE: -80}, self.estado)
+
+    def test_los_ventiladores_a_secas_no_son_la_placa(self) -> None:
+        for frase in ("poné los ventiladores en rojo", "apagá los ventiladores", "aplica el perfil azul"):
+            self.assertIsNone(detectar_comando_gpu(frase), frase)
+
+
 class PhraseTests(unittest.TestCase):
     def test_phrases(self) -> None:
         self.assertEqual(detectar_comando_gpu("Aplica el undervolt."), ("apply_gpu_profile", {}))

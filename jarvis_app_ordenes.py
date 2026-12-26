@@ -65,7 +65,7 @@ from jarvis_actions import (
     TiempoAgotado,
     ejecutar_con_limites,
 )
-from jarvis_agent import procesar_con_herramientas
+from jarvis_agent import procesar_con_herramientas, respuesta_en_pausa
 from jarvis_commands import (
     detectar_accion_ventana,
     detectar_borrado_historial,
@@ -914,6 +914,7 @@ class OrdenesMixin:
         rutinas, que interceptaba «… cómo sería la orden para crear una rutina …»."""
         core.REQUEST_COUNTER.labels(tipo=kind).inc()
         hablador: jarvis_voz_stream.HabladorEnVivo | None = None
+        frenada = False
         try:
             answer = None
             # Cada uno con la frase tal cual y dicha de otra forma («borrá la rutina…», «desactivá el aprendizaje…»).
@@ -964,6 +965,8 @@ class OrdenesMixin:
                             answer = (
                                 f"No guardé la rutina «{routine_request.name}»."
                             )
+                    elif core.ia_en_pausa():
+                        answer, frenada = respuesta_en_pausa(text), True
                     else:
                         hablador = self._new_live_speaker()
                         self._live_speaker = hablador  # para poder interrumpirlo con «Hey Jarvis»
@@ -980,7 +983,8 @@ class OrdenesMixin:
                             pensar=pensar,
                         )
                         self._preparar_oferta_piloto(text, answer, conversation_id)
-            core.guardar_turno(conversation_id, text, answer)
+            if not frenada:  # sin guardarla: la IA después la leería como una respuesta suya
+                core.guardar_turno(conversation_id, text, answer)
         except Exception:
             core.LATENCY_HIST.labels(estado="error").observe(
                 time.perf_counter() - started
@@ -1184,6 +1188,7 @@ class OrdenesMixin:
         "set_voice": "CAMBIANDO LA VOZ…",
         "apply_gpu_profile": "APLICANDO EL UNDERVOLT…",
         "get_gpu_profile_status": "REVISANDO LA GPU…",
+        "apply_gpu_fan_curve": "PONIENDO TU CURVA DE VENTILADORES…",
         "reset_gpu_defaults": "PONIENDO LA GPU DE FÁBRICA…",
         "video_fullscreen": "CAMBIANDO LA PANTALLA COMPLETA…",
         "video_theater": "CAMBIANDO EL MODO TEATRO…",

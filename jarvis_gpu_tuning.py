@@ -50,6 +50,8 @@ NOMBRES = {
 PREFERENCIA_ACTIVO = "gpu_perfil"
 PREFERENCIA_RUTA = "gpu_perfil_ruta"
 PREFERENCIA_EXTRAS = "gpu_perfil_extras"
+PREFERENCIA_MODO = "gpu_perfil_modo"  # qué parte del perfil se mantiene
+MODO_COMPLETO, MODO_VENTILADORES = "completo", "ventiladores"
 INTERVALO = 60.0
 ESPERA_INICIAL = 90.0  # tras arrancar, dar tiempo a que Adrenalin aplique lo suyo
 MAX_REAPLICACIONES = 3
@@ -260,6 +262,25 @@ def leer_estado() -> tuple[dict[int, Ajuste], str, str]:
             sesion.cerrar()
 
 
+# --- Solo la curva de ventiladores (2026-12-26, pedido del usuario) ------------------------
+# La curva venía junto con el undervolt: con la placa de fábrica (por los cuelgues) se perdía también, y jugando al GTA VI el
+# punto caliente llegó a 110 °C. Este perfil deja voltaje, VRAM y energía de fábrica y pone los ventiladores del XML.
+VENTILADORES = (OD8_FAN_ZERORPM, *range(OD8_FAN_CURVE_INICIO, OD8_FAN_CURVE_FIN + 1))
+
+
+def solo_ventiladores(perfil: dict[int, int], estado: dict[int, Ajuste]) -> dict[int, int]:
+    if OD8_FAN_CURVE_INICIO not in perfil:
+        raise ErrorGPU("Tu perfil de Adrenalin no tiene una curva de ventiladores (FEATURE 22).")
+    return {**{i: v for i, v in valores_de_fabrica(estado).items() if i not in VENTILADORES},
+            **{i: v for i, v in perfil.items() if i in VENTILADORES}}
+
+
+def describir_curva(perfil: dict[int, int]) -> str:
+    """«37 % a 30 °C, …, 74 % desde los 59 °C»: en el XML van de a pares, temperatura y velocidad."""
+    pares = [(perfil[i], perfil[i + 1]) for i in range(OD8_FAN_CURVE_INICIO, OD8_FAN_CURVE_FIN, 2)]
+    return ", ".join(f"{v} % a {t} °C" for t, v in pares[:-1]) + f" y {pares[-1][1]} % desde los {pares[-1][0]} °C"
+
+
 def pedido_completo(perfil: dict[int, int], estado: dict[int, Ajuste]) -> dict[int, int]:
     """Lo que se envía al driver: el perfil más lo que el SDK pide enviar junto."""
     valores = dict(perfil)
@@ -372,6 +393,10 @@ class VigilanteGPU:
             pass
         return perfil, dev
 
+    @property
+    def solo_ventiladores(self) -> bool:
+        return self._obtener(PREFERENCIA_MODO) == MODO_VENTILADORES
+
     def _recordar_extras(self, estado: dict[int, Ajuste]) -> None:
         if OD8_FAN_ZERORPM not in estado:
             return
@@ -391,6 +416,9 @@ class VigilanteGPU:
         try:
             base, dev = perfil_desde_xml(self.ruta())
             estado, _dev_gpu, _nombre = self._leer()
+            ventiladores = self.solo_ventiladores
+            if ventiladores:
+                base = solo_ventiladores(base, estado)
         except ErrorGPU as error:
             self.ultimo_estado = str(error)
             return
@@ -400,6 +428,7 @@ class VigilanteGPU:
             self._sospecha = False
             self.ultimo_estado = "aplicado"
             return
+        que = "la curva de ventiladores" if ventiladores else "el undervolt"
         if self.bloqueado:
             self.ultimo_estado = "perdido; no lo reaplico (se perdió demasiadas veces)"
             return
@@ -416,17 +445,19 @@ class VigilanteGPU:
             logging.warning("El perfil de la GPU se perdió %s veces en una hora; dejo de reaplicarlo.",
                             MAX_REAPLICACIONES)
             self._eventos.put(("gpu_profile_warning",
-                               f"El undervolt de la GPU se perdió {MAX_REAPLICACIONES} veces en una hora, así que "
-                               "dejé de reaplicarlo: puede ser inestable y estar causando los pantallazos. "
-                               "Revísalo en Adrenalin; para volver a aplicarlo di «aplica el undervolt»."))
+                               f"La GPU perdió {que} {MAX_REAPLICACIONES} veces en una hora, así que dejé de reaplicar el "
+                               "perfil. " + ("" if ventiladores else "Puede ser inestable y estar causando los pantallazos. ")
+                               + f"Revísalo en Adrenalin; para volver a aplicarlo di «aplica {que}»."))
             return
         try:
             perfil, dev = self.perfil()
+            if ventiladores:
+                perfil = solo_ventiladores(perfil, estado)
             pendientes = self._escribir(perfil, dev)
         except ErrorGPU as error:
             self.ultimo_estado = str(error)
             logging.warning("No se pudo reaplicar el perfil de la GPU: %s", error)
-            self._eventos.put(("gpu_profile_warning", f"No pude reaplicar el undervolt de la GPU: {error}"))
+            self._eventos.put(("gpu_profile_warning", f"No pude reaplicar {que} de la GPU: {error}"))
             self.bloqueado = True
             return
         self._aplicaciones.append(ahora)
@@ -435,8 +466,9 @@ class VigilanteGPU:
             logging.warning("Perfil de la GPU reaplicado con %s valores sin aceptar.", len(pendientes))
         else:
             self.ultimo_estado = "aplicado"
-            logging.info("Perfil de la GPU reaplicado (%s).", describir(perfil))
+            logging.info("Perfil de la GPU reaplicado (%s%s).", "solo ventiladores: " if ventiladores else "", describir(perfil))
         self._eventos.put(("gpu_profile_applied",
+                           "La GPU había perdido la curva de ventiladores; la volví a aplicar." if ventiladores else
                            f"La GPU había perdido el undervolt; lo volví a aplicar ({describir(perfil)})."))
 
     def _bucle(self) -> None:

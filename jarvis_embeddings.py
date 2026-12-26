@@ -38,7 +38,7 @@ def vectorizar(textos: list[str], *, consulta: bool = False) -> np.ndarray | Non
         return None
     if not textos:
         return np.zeros((0, 0), dtype=np.float32)
-    if time.monotonic() < _no_disponible_hasta:
+    if time.monotonic() < _no_disponible_hasta or core.ia_en_pausa():  # jugando se busca por palabras
         return None
     prefijo = PREFIJO_CONSULTA if consulta else PREFIJO_DOCUMENTO
     try:

@@ -133,6 +133,7 @@ def mensajes_nuevos(conversacion_id: str) -> list[tuple[int, str, str]]:
 
 
 def _chat_json(sistema: str, usuario: str, esquema: dict, num_predict: int) -> dict:
+    core.exigir_ia()
     respuesta = requests.post(
         core.LLM_URL.rsplit("/", 1)[0] + "/chat",
         json={

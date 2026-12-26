@@ -142,6 +142,9 @@ class _TestHost:
     def _tool_energy_report(self, **argumentos) -> str:
         return "ok"
 
+    def _tool_apply_gpu_fan_curve(self) -> str:
+        return self._record(("gpu_curva",), "gpu curva")
+
     def _tool_reset_gpu_defaults(self) -> str:
         return self._record(("gpu_fabrica",), "gpu de fabrica")
 
@@ -173,7 +176,7 @@ class ToolRegistryTests(unittest.TestCase):
 
     def test_registered_tools_export_ollama_schemas_without_handlers(self) -> None:
         tools = self.registry.ollama_tools()
-        self.assertEqual(len(tools), 128)
+        self.assertEqual(len(tools), 129)
         self.assertTrue(all(tool["type"] == "function" for tool in tools))
         self.assertEqual(
             {tool["function"]["name"] for tool in tools},
@@ -306,6 +309,7 @@ class ToolRegistryTests(unittest.TestCase):
                 "apply_gpu_profile",
                 "get_gpu_profile_status",
                 "reset_gpu_defaults",
+                "apply_gpu_fan_curve",
             },
         )
 

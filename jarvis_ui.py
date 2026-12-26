@@ -1353,6 +1353,10 @@ class JarvisUIMixin(OrbeMixin):
                  "Documentos) y lo reaplica si se perdió tras un reinicio o un pantallazo. Si se pierde 3 veces "
                  "en una hora deja de hacerlo y te avisa.",
                  "gpu_profile_button", "⚡  UNDERVOLT …", self._toggle_gpu_profile)
+            fila("Solo la curva de ventiladores de la GPU",
+                 "Pone la curva de ventiladores de ese mismo perfil y deja el voltaje, la VRAM y la energía de fábrica: enfría "
+                 "sin undervolt. También se mantiene sola. Reemplaza a la opción de arriba: es una o la otra.",
+                 "gpu_fans_button", "🌀  SOLO VENTILADORES …", self._toggle_gpu_fans)
             self._build_game_mode_settings(cuerpo)
             import jarvis_ui_camaras
 

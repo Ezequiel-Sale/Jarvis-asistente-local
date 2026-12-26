@@ -304,7 +304,9 @@ CATALOGO: tuple[Seccion, ...] = (
        ("Mostrá el widget de juegos / Ocultá el widget de juegos",
         "Tus juegos en el escritorio, al fondo: ▶ para jugar y ⚙ para sus acciones al abrir."),
        ("Desactiva el inicio con Windows", "Jarvis deja de abrirse al encender la PC."),
-       ("Aplica el undervolt / ¿Está aplicado el undervolt?", "Reaplica o revisa el perfil de la GPU.")),
+       ("Aplica el undervolt / ¿Está aplicado el undervolt?", "Reaplica o revisa el perfil de la GPU."),
+       ("Aplicá la curva de ventiladores", "Solo los ventiladores de ese perfil, con el voltaje, la VRAM y la energía de la placa de "
+        "video de fábrica (sin undervolt). Si la placa la pierde, la vuelve a poner.")),
 )
 
 AYUDA_IA = ("Si dices algo que no está en la lista, Jarvis lo interpreta con la IA y te propone "

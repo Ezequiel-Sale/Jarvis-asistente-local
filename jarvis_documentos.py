@@ -117,6 +117,7 @@ def preguntar_al_modelo(nombre: str, texto: str, pregunta: str, *, pedir=None, s
                                             f"Pedido del usuario: {pregunta}"}]
     if pedir is not None:
         return pedir(mensajes)
+    core.exigir_ia()
     respuesta = requests.post(
         core.LLM_URL.rsplit("/", 1)[0] + "/chat",
         json={"model": core.MODEL_LLM, "stream": False, "think": core.LLM_PIENSA, "keep_alive": core.LLM_KEEP_ALIVE,

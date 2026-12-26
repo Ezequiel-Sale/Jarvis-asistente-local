@@ -281,6 +281,7 @@ def buscar_por_vision(imagen, monitor, consulta: str, *, escribir: bool = False)
         "en una escala de 0 a 1000 (0,0 arriba a la izquierda; 1000,1000 abajo a la derecha). "
         "Si no lo ves con claridad, responde {\"encontrado\": false}."
     )
+    core.exigir_ia()
     respuesta = requests.post(
         core.LLM_URL.rsplit("/", 1)[0] + "/chat",
         json={
