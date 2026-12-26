@@ -30,6 +30,8 @@ class MonitoresMixin:
     ) -> str:
         numeros = (monitor,) if second_monitor is None else (monitor, second_monitor)
         mapa = jarvis_displays.cargar_mapa(core.obtener_preferencia)
+        if action == "disable" and (hecho := jarvis_displays.ya_esta_asi(action, numeros, mapa)):
+            return hecho  # sin esperar 20 s a un monitor que está apagado
         lote = getattr(self, "_display_batch", None)
         if lote is not None and lote["previa"] is None:
             lote["antes"] = self._estado_monitores(mapa)

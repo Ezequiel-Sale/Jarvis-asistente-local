@@ -282,6 +282,12 @@ def _modelo_monitor(ruta: str) -> str:
     return partes[1].upper() if len(partes) >= 3 and partes[0].upper().endswith("DISPLAY") else ""
 
 
+def _conector(ruta: str) -> str:
+    """«7&12802F67&0&UID268» de la ruta: la salida de la placa donde está enchufado, sea cual sea el monitor."""
+    partes = ruta.split("#")
+    return partes[2].upper() if len(partes) >= 3 and partes[0].upper().endswith("DISPLAY") else ""
+
+
 def asignar_numeros(
     monitores: list[tuple[str, int | None]], mapa: dict[str, int]
 ) -> dict[str, int]:
@@ -310,6 +316,10 @@ def asignar_numeros(
         if not modelo:
             continue
         ausentes = [r for r in resultado if r not in presentes and _modelo_monitor(r) == modelo]
+        if not ausentes:
+            # 2026-12-26: la tele se anuncia con dos modelos según cómo esté («Smart TV Pro», XXX8000, y «TCL Smart
+            # TV», TCL8000), siempre en la misma salida de la placa: era el monitor 3 y también el 4.
+            ausentes = [r for r in resultado if r not in presentes and _conector(r) and _conector(r) == _conector(ruta)]
         if len(ausentes) != 1:
             continue
         heredado = resultado.pop(ausentes[0])
@@ -636,9 +646,27 @@ def _par(numeros: tuple[int, ...], pantallas: list[Pantalla]) -> tuple[Pantalla,
     return (primero, segundo) if primero.activa or not segundo.activa else (segundo, primero)
 
 
-def ya_esta_asi(accion: str, numeros: tuple[int, ...], mapa: dict[str, int] | None = None) -> str | None:
+ESPERA_AUSENTE = 2.0  # s entre las dos lecturas antes de dar por desconectado un monitor
+
+
+def _falta(numero: int, mapa: dict[str, int] | None) -> bool:
+    """¿Es un monitor que Jarvis conoce y Windows no ve?"""
+    pantallas, actual = listar_pantallas(mapa)
+    return numero in actual.values() and bool(pantallas) and all(p.numero != numero for p in pantallas)
+
+
+def ya_esta_asi(accion: str, numeros: tuple[int, ...], mapa: dict[str, int] | None = None, *,
+                dormir=None) -> str | None:
     """«El monitor 3 ya está extendido.» si el cambio no haría nada; None si haría algo o no se puede saber."""
     try:
+        if accion == "disable" and _falta(numeros[0], mapa):
+            # 2026-12-26: con la tele apagada Windows ni la ve, y la rutina «Desactivar monitor 3…» preguntaba igual.
+            # Se mira dos veces: al cambiar de entrada desaparece un momento y vuelve.
+            import time
+
+            (dormir or time.sleep)(ESPERA_AUSENTE)
+            if _falta(numeros[0], mapa):
+                return f"El monitor {numeros[0]} ya está desactivado (Windows no lo detecta: apagado o en otra entrada)."
         pantallas, _ = listar_pantallas(mapa)
         planificar(accion, numeros, pantallas)
     except YaEstaAsi as ya:

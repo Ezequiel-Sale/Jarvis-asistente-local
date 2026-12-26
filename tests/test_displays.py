@@ -360,6 +360,40 @@ class StableNumberingTests(unittest.TestCase):
         self.assertEqual(texto, "Extendí el escritorio al monitor 2 (VX2428-FHD).")
 
 
+class AbsentMonitorTests(unittest.TestCase):
+    """2026-12-26: con la tele apagada Windows no la ve y la rutina pedía permiso para desactivarla."""
+
+    MAPA = {"ruta-1": 1, "ruta-2": 2, "ruta-3": 3}
+
+    def ver(self, *lecturas, accion="disable", numero=3, mapa=None):
+        mapa = self.MAPA if mapa is None else mapa
+        lecturas = list(lecturas)
+        self.dormidas = []
+        with patch.object(d, "listar_pantallas",
+                          side_effect=lambda _m: (lecturas.pop(0) if len(lecturas) > 1 else lecturas[0], dict(mapa))):
+            return d.ya_esta_asi(accion, (numero,), mapa, dormir=self.dormidas.append)
+
+    def test_a_known_monitor_windows_does_not_see_is_off(self) -> None:
+        self.assertIn("ya está desactivado", self.ver(TRES[:2]))
+        self.assertEqual(self.dormidas, [d.ESPERA_AUSENTE])
+
+    def test_still_asks_when_there_is_something_to_do(self) -> None:
+        self.assertIsNone(self.ver(TRES))  # activo
+        self.assertIsNone(self.ver(TRES[:2], TRES))  # desapareció un momento y volvió
+        self.assertIsNone(self.ver(TRES[:2], accion="extend"))
+        self.assertIsNone(self.ver(TRES[:2], numero=7))  # nunca existió
+        self.assertIsNone(self.ver([]))  # no se pudo leer nada
+
+    def test_the_tool_answers_without_waiting_or_asking(self) -> None:
+        host = Mock(_display_batch=None)
+        with patch("jarvis_core.obtener_preferencia", return_value=None), patch.object(
+                d, "ya_esta_asi", return_value="El monitor 3 ya está desactivado."), patch.object(
+                d, "esperar_monitores") as esperar, patch.object(d, "aplicar") as aplicar:
+            self.assertEqual(JarvisApp._tool_configure_display(host, "disable", 3), "El monitor 3 ya está desactivado.")
+        esperar.assert_not_called()
+        aplicar.assert_not_called()
+
+
 class VisionNumberingTests(unittest.TestCase):
     def tearDown(self) -> None:
         jarvis_vision.configurar_numeracion(None)
@@ -404,6 +438,18 @@ class MismoMonitorOtraRutaTests(unittest.TestCase):
         mapa = d.asignar_numeros([(self.KG, 1), (self.VX, 2), (self.TV_NUEVA, 4)],
                                  {self.KG: 1, self.VX: 2, self.TV_VIEJA: 3, self.TV_NUEVA: 4})
         self.assertEqual(mapa, {self.KG: 1, self.VX: 2, self.TV_NUEVA: 3})
+
+    def test_the_tv_with_its_other_name_is_the_same_monitor(self):
+        """2026-12-26: la tele cambia de modelo (EDID) en la misma salida y quedaba como monitor 4."""
+        pro = r"\\?\DISPLAY#XXX8000#7&aaa&0&UID268#{g}"
+        tcl = r"\\?\DISPLAY#TCL8000#7&aaa&0&UID268#{g}"
+        base = {self.KG: 1, self.VX: 2}
+        presentes = [(self.KG, 1), (self.VX, 2)]
+        for guardado in ({pro: 3}, {pro: 3, tcl: 4}):
+            with self.subTest(guardado=guardado):
+                mapa = d.asignar_numeros([*presentes, (tcl, None)], {**base, **guardado})
+                self.assertEqual(mapa, {**base, tcl: 3})
+                self.assertEqual(d.asignar_numeros([*presentes, (pro, None)], mapa), {**base, pro: 3})
 
     def test_both_present_are_two_monitors(self):
         mapa = d.asignar_numeros([(self.KG, 1), (self.TV_VIEJA, 3), (self.TV_NUEVA, 4)],

@@ -129,6 +129,9 @@ class OrdenesNuevasTests(ConBanco):
 
     def test_misheard_and_announced(self) -> None:
         self.directa("Entre la luz de la PC", "lights_control", {"light": "la pc", "action": "on"})
+        # 2026-12-24: «el cable de Internet» mal oído.
+        self.directa("Desactiva el cable de tu menú.", "network_adapter", {"name": "Ethernet", "state": "off"})
+        self.directa("Desactiva el cable de Internet", "network_adapter", {"name": "Ethernet", "state": "off"})
         self.directa("Pregunta: el underbolt está activado?", "get_gpu_profile_status")
         self.directa("Aplique el Wunderbolt", "apply_gpu_profile")
         self.assertIsNone(banco.ruta_de("entre la luz y la sombra").tipo)

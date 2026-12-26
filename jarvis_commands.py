@@ -724,6 +724,8 @@ _CORRECCIONES_VOZ = (
     (r"^ausa\s+(el|la)\b", r"Pausa \1"),
     # «Prende la luz de la PC» → «Entre la luz de la PC» (2026-12-22, iba a la IA y no la prendía).
     (r"^entre\s+(?=(?:la\s+luz|las\s+luces)(?:\s+del?\s|[\s.!]*$))(?!.*\sy\s)", "Prende "),
+    # «Desactiva el cable de Internet» → «… el cable de tu menú» (2026-12-24, 14 s en la IA y no hizo nada).
+    (r"\bcable\s+de\s+tu\s+men[uú](?!\w)", "cable de Internet"),
     (r"\branuda\b", "reanuda"),
     (r"\bsupendele\s+tipo\b", "suspende el equipo"),
     (r"\bsupende\b", "suspende"),
