@@ -1439,9 +1439,10 @@ class JarvisApp(
                         if decision is None and transcript and self._anotar_para_despues(transcript):
                             continue  # con un cartel abierto dijiste otra orden: se hace después de responderlo
                         if decision is None:
-                            # No era «sí» ni «no» (o era ruido): seguir esperando sin avisos.
+                            # No era «sí» ni «no» (o era ruido): seguir esperando.
+                            ajena = self.__dict__.get("_respuesta_ajena") is True
                             self._set_status(
-                                self._approval_hint(self._pending_approval_kind or "plan"), CYAN
+                                ("TE OÍ, PERO NO RECONOCÍ TU VOZ: " if ajena else "") + self._approval_hint(self._pending_approval_kind or "plan"), CYAN
                             )
                             continue
                         self.events.put(("plan_voice_decision", decision, transcript))

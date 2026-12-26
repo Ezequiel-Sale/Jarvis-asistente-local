@@ -92,6 +92,22 @@ class DecisionTests(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(JarvisApp._approval_decision(host, "power", texto), esperado)
 
+    def test_what_the_button_says_and_how_whisper_writes_it(self) -> None:
+        """2026-12-24: el botón dice «AUTORIZAR» y decirlo no valía (6 intentos con el ventilador prendido)."""
+        host = _host()
+        for kind in ("tool", "plan", "power", "cleanup", "screen"):
+            for texto in ("Autorizar.", "Autorizo", "Sí, autorizar.", "Sí autorizado", "Sí, autodiza.", "autorizarlo", "Sil.",
+                          "Cid.", "Sip", "Sí, Jarvis.", "Sí, señor", "Acepto", "Confirmar", "Autorizar la acción"):
+                with self.subTest(kind=kind, texto=texto):
+                    self.assertIs(JarvisApp._approval_decision(host, kind, texto), True)
+            for texto in ("No autorizar", "No, no autorizo", "No autorizado", "cancelar"):
+                with self.subTest(kind=kind, texto=texto):
+                    self.assertIs(JarvisApp._approval_decision(host, kind, texto), False)
+            for texto in ("Gracias.", "Steve.", "Claude Code.", "Todo risa.", "si autorizan el gasto mañana vemos", "Maximiza,",
+                          "el autor", "la autoridad dijo que sí", "autos"):
+                with self.subTest(kind=kind, texto=texto):
+                    self.assertIsNone(JarvisApp._approval_decision(host, kind, texto))
+
     def test_plan_accepts_its_phrase_or_a_plain_yes_no(self) -> None:
         host = _host()
         for kind in ("plan", "routine_save", "vision"):
@@ -119,11 +135,19 @@ class FreeListeningTests(unittest.TestCase):
 
     @patch("audio_capture.limpiar_audio")
     @patch("jarvis_core.procesar_stt", return_value="Sí")
-    def test_worker_sends_decision_for_that_confirmation(self, _stt: Mock, _limpiar: Mock) -> None:
+    def test_worker_sends_decision_for_that_confirmation(self, stt: Mock, _limpiar: Mock) -> None:
         host = _host()
         reply = host._pending_plan_reply
         JarvisApp._free_approval_worker(host, "r.wav", "power", reply)
         self.assertEqual(host.events.get_nowait(), ("free_approval_result", True, "Sí", reply))
+        stt.assert_called_once_with("r.wav", pista=False)  # con pista, el ventilador salía como «Claude Code»
+
+    @patch("audio_capture.limpiar_audio")
+    def test_an_unknown_voice_is_told_not_silent(self, _limpiar: Mock) -> None:
+        host = _host(_speaker_rejected=lambda _ruta, **_k: True, _voice_unsure=lambda: False)
+        JarvisApp._free_approval_worker(host, "r.wav", "tool", "r")
+        self.assertEqual(host.events.get_nowait(), ("free_approval_result", None, "", "r"))
+        self.assertIs(host._respuesta_ajena, True)
 
 
 if __name__ == "__main__":

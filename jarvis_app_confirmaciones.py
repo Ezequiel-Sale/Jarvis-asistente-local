@@ -23,6 +23,7 @@ from jarvis_commands import (
     detectar_decision_guardar_rutina,
     detectar_decision_monitores,
     detectar_decision_vision,
+    detectar_si_general,
     limpiar_transcripcion_voz,
 )
 from jarvis_theme import BG, CYAN, ERROR, MUTED, PANEL, PANEL_LIGHT, TEXT, VIOLET
@@ -46,7 +47,7 @@ class ConfirmacionesMixin:
         if decision is None:
             # Como en el apagado: también vale un «sí», «dale», «no» o «cancela» a secas.
             decision = detectar_decision_energia(texto, "")
-        return decision
+        return detectar_si_general(texto) if decision is None else decision
 
     def _free_approval_listening(self) -> bool:
         """El detector lo consulta desde su hilo: con una confirmación abierta,
@@ -79,6 +80,7 @@ class ConfirmacionesMixin:
     SIN_FILTRO_DE_VOZ = frozenset({"display"})
 
     def _free_approval_worker(self, audio_path: str, kind: str, reply) -> None:
+        self._respuesta_ajena = False
         try:
             dudosa = False
             if kind not in ConfirmacionesMixin.SIN_FILTRO_DE_VOZ and self._speaker_rejected(audio_path, corta_pasa=True):
@@ -86,10 +88,13 @@ class ConfirmacionesMixin:
                 # un «sí» dura ~0,4 s y con tan poco audio tu huella se parece poco; en la franja dudosa se
                 # transcribe igual y vale solo si es un sí o un no claro.
                 if not self._voice_unsure():
+                    self._respuesta_ajena = True  # la app lo dice: antes parecía que no había escuchado nada
                     self.events.put(("free_approval_result", None, "", reply))
                     return
                 dudosa = True
-            transcript = limpiar_transcripcion_voz(core.procesar_stt(audio_path))
+            # Sin la pista de palabras (2026-12-24): con tan poca voz Whisper la copiaba («Claude Code», «Maximiza»)
+            # y el «sí» se perdía. El ruido solo, sin pista, nunca dio un «sí».
+            transcript = limpiar_transcripcion_voz(core.procesar_stt(audio_path, pista=False))
             decision = self._approval_decision(kind, transcript) if transcript else None
             if dudosa:
                 logging.info("Confirmación con voz dudosa (parecido %.2f): %s.", self._last_speaker_check.similitud,
@@ -98,7 +103,8 @@ class ConfirmacionesMixin:
                     self.events.put(("free_approval_result", None, "", reply))
                     return
             # No se registra lo dicho: puede ser una conversación de fondo.
-            logging.info("Respuesta sin «Hey Jarvis» a la confirmación %s: %r.", kind, decision)
+            logging.info("Respuesta sin «Hey Jarvis» a la confirmación %s: %r (%d palabras).", kind, decision,
+                         len(transcript.split()))
             self.events.put(("free_approval_result", decision, transcript, reply))
         except Exception:
             logging.exception("No se pudo interpretar la respuesta a la confirmación.")
@@ -397,7 +403,7 @@ class ConfirmacionesMixin:
         tarjeta, cuerpo = self._confirmation_card(
             titulo="¿AUTORIZAS ESTA ACCIÓN?", color=ERROR if risk == "high" else CYAN,
             aprobar="AUTORIZAR", rechazar="NO",
-            pista="Di «sí» o «no», sin «Hey Jarvis». ENTER autoriza · ESC rechaza.",
+            pista="Di «sí», «autorizar» o «no», sin «Hey Jarvis». ENTER autoriza · ESC rechaza.",
         )
         self._plan_dialog = tarjeta
         # En lenguaje llano: qué se va a hacer y qué implica (sin la descripción
@@ -445,7 +451,7 @@ class ConfirmacionesMixin:
         "power": ("SÍ", "NO"),
         "screen": ("SÍ", "NO"),
         "display": ("SÍ", "NO"),
-        "tool": ("SÍ", "NO"),
+        "tool": ("SÍ, AUTORIZAR", "NO"),
         "cleanup": ("SÍ", "NO"),
     }
 

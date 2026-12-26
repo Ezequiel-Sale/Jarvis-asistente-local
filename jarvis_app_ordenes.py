@@ -760,7 +760,7 @@ class OrdenesMixin:
             if transcript is None:
                 transcript = limpiar_transcripcion_voz(
                     ejecutar_con_limites(
-                        lambda: core.procesar_stt(audio_path),
+                        lambda: core.procesar_stt(audio_path, pista=not plan_approval),  # un «sí»: sin pista
                         timeout=core.STT_TIMEOUT + 10,
                         descripcion="transcripción de voz",
                         cancel_token=cancel_token,

@@ -1451,6 +1451,25 @@ def detectar_decision_monitores(texto: str) -> bool | None:
     return detectar_decision_energia(texto, "")
 
 
+# 2026-12-24: el botón dice «AUTORIZAR» y decirlo no valía. Y un «sí» suelto, sin nada alrededor, Whisper lo escribe
+# «Sil», «Cid», «Sip»; «sí, autorizar» le sale «sí, autorizado», «sí, autodiza» (medido con cuatro voces y ventilador).
+_SI_GENERAL = re.compile(
+    r"(?:y\s+)?(?:si\s+){0,3}(?:"
+    r"si|sip|sii+|sil|cid|sid|"
+    r"si\s+(?:senor|claro|jarvis)|si\s+auto\w*|"
+    r"auto(?:riz|rit|ris)\w*|acepto|aceptar|aceptado|apruebo|aprobar|aprobado|confirmar|confirma|"
+    r"permitir|permito|permitilo|permitelo|hacerlo|liberar\s+espacio"
+    r")(?:\s+(?:la\s+accion|esta\s+accion|esa\s+accion|si))?(?:\s+(?:ya|ahora))?(?:\s+jarvis)?(?:\s+por\s+favor)?"
+)
+
+
+def detectar_si_general(texto: str) -> bool | None:
+    """«Autorizar», «sí, autorizo», «acepto», «sí, Jarvis»…: el sí de cualquier confirmación, con la frase entera.
+    Solo dice True o None: el «no» lo deciden antes los otros detectores."""
+    frase = " ".join(re.findall(r"[a-z0-9]+", _normalizar_consulta(texto)))
+    return True if _SI_GENERAL.fullmatch(frase) else None
+
+
 def detectar_decision_energia(texto: str, accion: str) -> bool | None:
     """Respuesta por voz a «¿Apago/Reinicio/Suspendo el equipo?».
 
