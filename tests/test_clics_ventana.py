@@ -123,6 +123,26 @@ class ClicsTests(unittest.TestCase):
             self.assertEqual(self.app._current_page, "discos")
         self.assertEqual("\n".join(self.fallas), "")
 
+    def test_las_tarjetas_de_inicio_vuelven_a_su_alto_solas(self):
+        """2026-12-26: al arrancar y mover la ventana quedaban estiradas hasta girar la rueda del mouse."""
+        self.app._show_page("inicio")
+        inicio = self.app._vista_inicio
+        lienzo = inicio.cuerpo.jarvis_scroll
+        justo = lambda: inicio.cuerpo.winfo_height() == max(lienzo.winfo_height(), inicio.cuerpo.winfo_reqheight())
+        for alto in (900, 1300):  # la segunda, con lugar de sobra: la vista llena la ventana
+            self.root.geometry(f"960x{alto}")
+            self.hasta(lambda: False, 0.6)
+            antes = inicio.cuerpo.winfo_height()
+            self.assertTrue(justo(), alto)
+            bloque = tk.Frame(inicio.clima1.master, height=900, width=10)  # como los textos con la vista todavía angosta
+            bloque.pack()
+            self.assertTrue(self.hasta(lambda: inicio.cuerpo.winfo_height() > antes + 200), alto)
+            bloque.destroy()
+            self.hasta(lambda: inicio.cuerpo.winfo_height() == antes, 2)
+            self.assertEqual(inicio.cuerpo.winfo_height(), antes)
+            region = [float(v) for v in str(lienzo.cget("scrollregion")).split()]
+            self.assertEqual(region[3], antes)
+
     def test_los_discos_se_abren_desde_sistema(self):
         self.app._nav_buttons["sistema"].invoke()
         pagina = self.app._pages["sistema"]
@@ -140,7 +160,7 @@ class ClicsTests(unittest.TestCase):
         from test_campo_barra import _Windows
 
         w = _Windows()
-        lector = Mock(medidas={h: w.medida(h) for h in w.lista}, claro=False)
+        lector = Mock(medidas={h: w.medida(h) for h in w.lista}, claro=False, ultima=float("inf"))
         for parche in (patch.object(jarvis_barra, "Windows", return_value=w),
                        patch.object(jarvis_barra, "Lector", return_value=lector)):
             parche.start()

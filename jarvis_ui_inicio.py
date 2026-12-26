@@ -314,10 +314,18 @@ class Inicio:
         item = lienzo.create_window((0, 0), window=cuerpo, anchor="nw")
         cuerpo.jarvis_scroll = lienzo
 
+        # Un listón invisible del alto de la ventana hace que el cuerpo la llene, sin fijarle el alto: fijo, si el
+        # contenido se achicaba no llegaba ningún <Configure> y las tarjetas quedaban estiradas (2026-12-26).
+        liston = tk.Frame(cuerpo, bg=t.BG, width=1, height=1)
+        liston.grid(row=0, column=1, rowspan=4, sticky="n")
+
         def ajustar(_e=None) -> None:
             # Ocupa todo el alto disponible (para que la grilla reparta); si no entra, se desplaza.
+            libre = max(1, lienzo.winfo_height() - 2 * round(28 * e))
+            if int(liston.cget("height")) != libre:
+                liston.configure(height=libre)
+            lienzo.itemconfigure(item, width=lienzo.winfo_width())
             alto = max(lienzo.winfo_height(), cuerpo.winfo_reqheight())
-            lienzo.itemconfigure(item, width=lienzo.winfo_width(), height=alto)
             lienzo.configure(scrollregion=(0, 0, lienzo.winfo_width(), alto))
             # La barra va encima del margen derecho (no le saca ancho) y solo si hay algo más abajo.
             if cuerpo.winfo_reqheight() > lienzo.winfo_height() + 1:

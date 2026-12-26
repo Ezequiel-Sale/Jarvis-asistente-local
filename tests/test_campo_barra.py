@@ -1,6 +1,8 @@
 """El campo para escribirle a Jarvis en la barra de tareas (2026-12-24). Con un Windows de mentira: ni la barra ni las
 ventanas de verdad se tocan; las del campo se abren lejos de cualquier pantalla."""
 
+import threading
+import time
 import tkinter as tk
 import types
 import unittest
@@ -90,7 +92,7 @@ class _ConCampos(unittest.TestCase):
         self.addCleanup(parche.stop)
         self.w = _Windows()
         self.lector = types.SimpleNamespace(medidas={h: self.w.medida(h) for h in self.w.lista}, claro=False,
-                                            start=Mock(), detener=Mock())
+                                            start=Mock(), detener=Mock(), ultima=float("inf"))
         self.enviado = Mock(return_value=True)
         self.c = b.CamposBarra(self.root, self.enviado, windows=self.w, lector=self.lector)
         self.addCleanup(self.c.cerrar)
@@ -193,6 +195,46 @@ class CamposTests(_ConCampos):
                 self.c._vuelta()
         self.assertEqual(len(registro.records), 1)
         self.assertIsNotNone(self.c._id)
+
+
+class SinLecturaTests(_ConCampos):
+    """2026-12-26: Jarvis arrancó y el campo no salió en ninguna pantalla: el hilo que mide las barras no contestó."""
+
+    def test_sale_igual_aunque_nunca_se_pueda_medir(self):
+        self.lector.medidas = {}
+        self.c.acomodar()
+        self.assertEqual(self.visibles(), set())  # un momento se espera
+        with patch.object(b, "ESPERA_LECTURA", 0), patch.object(self.w, "medida", lambda h: (
+                UNA[0] + 2242 if h == 101 else None, None)):
+            self.c.acomodar()
+            self.assertEqual(self.visibles(), {101, 102})
+        self.lector.medidas = {h: self.w.medida(h) for h in self.w.lista}  # al fin contestó: se acomoda
+        self.c.acomodar()
+        self.assertEqual(self.c.campos[102].sitio[0], b.lugar(OTRA, *self.w.medida(102), 96)[0])
+
+    def test_un_lector_trabado_se_reemplaza(self):
+        soltar = threading.Event()
+        self.addCleanup(soltar.set)
+        self.w.tema_claro = lambda: False
+        self.w.leer_barra = lambda _hwnd: soltar.wait(20)  # la primera lectura no vuelve nunca
+        trabado = self.c.lector = b.Lector(self.w)
+        trabado.start()
+        time.sleep(0.3)
+        self.w.leer_barra = self.w.medida
+        self.c._paciencia = 0.1
+        with self.assertLogs(level="WARNING") as registro:
+            self.c.cuidar_lector()
+        self.assertIn("soltar.wait", registro.output[0])  # dice dónde estaba
+        self.assertIsNot(self.c.lector, trabado)
+        hasta = time.monotonic() + 10
+        while not self.c.lector.medidas and time.monotonic() < hasta:
+            time.sleep(0.05)
+        self.c.acomodar()
+        self.assertEqual(self.visibles(), {101, 102})
+        self.c._paciencia = 60
+        otro = self.c.lector
+        self.c.cuidar_lector()
+        self.assertIs(self.c.lector, otro)  # el que anda no se toca
 
 
 class LectorTests(unittest.TestCase):

@@ -8,6 +8,9 @@ Windows 11 no deja meter nada dentro de su barra: cada campo es una ventanita pr
   un video en pantalla completa, o la barra oculta, no es la barra, y el campo se esconde.
 - **Se corre solo**: donde empieza la bandeja y dónde termina el último ícono se leen por
   accesibilidad en un hilo aparte (tarda ~50 ms por barra); la bandeja principal, además, en cada vuelta.
+- **No depende de esa lectura** (2026-12-26: un arranque se quedó sin campo en todas las pantallas porque el hilo
+  nunca entregó la primera): a los ``ESPERA_LECTURA`` s sale con las medidas de siempre, y un hilo trabado o
+  muerto se reemplaza por otro y deja en el registro dónde estaba.
 - Antes de mandar la orden, el teclado vuelve a la ventana de antes: «cerrá esta ventana» es la tuya.
 
 Los widgets solo se tocan desde el hilo de Tk; el hilo lector nada más deja números en un diccionario.
@@ -16,8 +19,11 @@ Los widgets solo se tocan desde el hilo de Tk; el hilo lector nada más deja nú
 import ctypes
 import logging
 import os
+import sys
 import threading
+import time
 import tkinter as tk
+import traceback
 from ctypes import wintypes
 
 import jarvis_theme
@@ -27,6 +33,8 @@ from jarvis_widget_juegos import area_de_trabajo, dpi_en
 REVISAR_MS = 50  # ¿la barra tapó el campo? (microsegundos)
 ACOMODAR_CADA = 3  # vueltas: lugar, pantallas y pantalla completa
 LEER_SEGUNDOS = 5.0
+ESPERA_LECTURA = 3.0  # s sin medidas de una barra: el campo sale igual, con lugares por defecto
+LECTOR_TRABADO = 20.0  # s sin terminar una vuelta (lo normal: 5); cada reemplazo espera el doble que el anterior
 ANCHO, ANCHO_MINIMO, ALTO, MARGEN = 340, 150, 32, 8  # a 96 ppp; el alto es el del buscador de Windows
 SIN_BANDEJA = 130  # lugar para el reloj mientras no se pudo leer dónde empieza
 TEXTO = "Escribile a Jarvis…"
@@ -168,6 +176,8 @@ class Lector(threading.Thread):
         self.windows = windows
         self.medidas: dict[int, tuple[int | None, int | None]] = {}
         self.claro = False
+        self.ultima = time.monotonic()  # cuándo terminó la última vuelta
+        self._fallan: set[int] = set()
         self._parar = threading.Event()
 
     def leer(self) -> None:
@@ -176,8 +186,11 @@ class Lector(threading.Thread):
         for hwnd in self.windows.barras():
             try:
                 nuevas[hwnd] = self.windows.leer_barra(hwnd)
+                self._fallan.discard(hwnd)
             except Exception as error:  # el Explorador se está reiniciando o esa pantalla se apagó
-                logging.debug("No se pudo leer la barra de tareas: %s", error)
+                if hwnd not in self._fallan:  # una vez por racha
+                    self._fallan.add(hwnd)
+                    logging.warning("No se pudo leer una barra de tareas (%s: %s).", type(error).__name__, error)
                 if hwnd in self.medidas:
                     nuevas[hwnd] = self.medidas[hwnd]
         self.medidas = nuevas
@@ -191,10 +204,16 @@ class Lector(threading.Thread):
                     self.leer()
                 except Exception:
                     logging.exception("No se pudieron leer las barras de tareas.")
+                self.ultima = time.monotonic()
                 self._parar.wait(LEER_SEGUNDOS)
 
     def detener(self) -> None:
         self._parar.set()
+
+    def donde(self) -> str:
+        """En qué línea está el hilo (para el registro)."""
+        cuadro = sys._current_frames().get(self.ident or 0)
+        return "".join(traceback.format_stack(cuadro)[-6:]) if cuadro is not None else "el hilo terminó"
 
 
 class _Campo:
@@ -342,6 +361,8 @@ class CamposBarra:
         self._id: str | None = None
         self._avisado = False
         self._vueltas = 0
+        self._sin_medir: dict[int, float] = {}  # barra → desde cuándo no hay medidas
+        self._paciencia = LECTOR_TRABADO
 
     def iniciar(self) -> None:
         self.lector.start()
@@ -408,6 +429,7 @@ class CamposBarra:
         self._id = None
         try:
             if self._vueltas % ACOMODAR_CADA == 0:
+                self.cuidar_lector()
                 self.acomodar()
                 self._avisado = False
             else:
@@ -418,6 +440,29 @@ class CamposBarra:
                 logging.exception("No se pudo acomodar el campo de la barra de tareas.")
         self._vueltas += 1
         self._id = self.root.after(REVISAR_MS, self._vuelta)
+
+    def cuidar_lector(self) -> None:
+        """El hilo que mide las barras se trabó o se murió: otro en su lugar, con lo último que se sabía."""
+        viejo = self.lector
+        quieto = time.monotonic() - viejo.ultima
+        if quieto < self._paciencia:
+            return
+        self._paciencia *= 2
+        logging.warning("La lectura de las barras de tareas lleva %.0f s sin responder; empiezo otra. Estaba en:\n%s",
+                        quieto, viejo.donde())
+        viejo.detener()
+        self.lector = Lector(self.windows)
+        self.lector.medidas, self.lector.claro = dict(viejo.medidas), viejo.claro
+        self.lector.start()
+
+    def _medidas(self, hwnd: int) -> tuple[int | None, int | None] | None:
+        """(bandeja, íconos); None mientras vale la pena esperar la primera lectura."""
+        medidas = self.lector.medidas.get(hwnd)
+        if medidas is not None:
+            self._sin_medir.pop(hwnd, None)
+            return medidas
+        desde = self._sin_medir.setdefault(hwnd, time.monotonic())
+        return (None, None) if time.monotonic() - desde >= ESPERA_LECTURA else None
 
     def destapar(self) -> None:
         """Al tocar la barra, Windows la pone encima del campo: se lo vuelve a levantar."""
@@ -433,9 +478,10 @@ class CamposBarra:
         for hwnd in [h for h in self.campos if h not in barras]:  # se apagó esa pantalla
             self.campos.pop(hwnd).ventana.destroy()
         for hwnd, rect in barras.items():
-            if hwnd not in self.lector.medidas:  # todavía no se sabe qué lugar hay
+            medidas = self._medidas(hwnd)
+            if medidas is None:  # todavía no se sabe qué lugar hay
                 continue
-            bandeja, iconos = self.lector.medidas[hwnd]
+            bandeja, iconos = medidas
             ahora = self.windows.bandeja(hwnd)
             dpi = dpi_en((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2)
             sitio = lugar(rect, bandeja if ahora is None else ahora, iconos, dpi)
@@ -444,6 +490,8 @@ class CamposBarra:
                 if sitio is None:
                     continue
                 campo = self.campos[hwnd] = _Campo(self)
+                logging.info("Campo de la barra de tareas creado (%s).",
+                             "con sus medidas" if hwnd in self.lector.medidas else "sin poder medir la barra")
             if sitio is None:
                 campo.esconder()
                 continue
