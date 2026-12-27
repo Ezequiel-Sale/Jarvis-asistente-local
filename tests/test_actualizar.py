@@ -113,7 +113,7 @@ class PendienteTests(unittest.TestCase):
             def _pause_gestures_for_game(self, pausar):
                 pass
 
-            def _frigate_por_juego(self, jugando):
+            def _frigate_por_juego(self, jugando, congelar=True):
                 pass
 
         app = Falso()

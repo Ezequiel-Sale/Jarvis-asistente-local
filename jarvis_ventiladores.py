@@ -45,6 +45,8 @@ CUADROS_POR_SEGUNDO = 25
 REINTENTO_S = 5
 ESPERA_ORDEN_S = 4
 SUSPENSION_S = 20  # el reloj saltó más que esto: la PC estuvo suspendida
+REINICIAR_CHIP_S = 15  # sin responder tanto tiempo: se reinicia el chip, no solo la conexión
+REINICIAR_CHIP_CADA_S = 600
 GRACIA_PRENDER_S = 0.04  # «prender» y «en rojo» llegan por separado: sin esto se veía un instante el color de antes
 GRACIA_SOLTAR_S = 0.3  # al soltar la música para darle otra orden, tampoco
 
@@ -72,6 +74,21 @@ def presente() -> bool:
     except Exception:
         logging.debug("No se pudo buscar el chip de luces de la placa.", exc_info=True)
         return False
+
+
+def reiniciar_chip() -> bool:
+    """Le pide a Windows que reinicie el dispositivo USB del chip (como desenchufarlo y enchufarlo).
+
+    2026-12-27: el chip dejó de contestar en medio de la noche («Uno de los dispositivos conectados al sistema no
+    funciona»); reabrir la conexión cada 5 s durante 8 horas no lo recuperó. Hace falta ser administrador."""
+    import subprocess
+
+    resultado = subprocess.run(
+        ["pnputil", "/restart-device", "/deviceid", f"USB\\VID_{FABRICANTE:04X}&PID_{PRODUCTO:04X}"],
+        capture_output=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=False)
+    texto = " ".join((resultado.stdout or b"").decode("oem", errors="replace").split())
+    logging.info("Ventiladores: reinicié el chip de luces (código %d): %s", resultado.returncode, texto[-200:])
+    return resultado.returncode == 0
 
 
 def _abrir_hid():
@@ -234,8 +251,10 @@ class Motor:
 
     BAJA_POR_SEGUNDO = 2.6  # el ecualizador sube de golpe y cae parejo, como el de la vista
 
-    def __init__(self, placa: Placa | None = None) -> None:
+    def __init__(self, placa: Placa | None = None, reiniciar=reiniciar_chip) -> None:
         self.placa = placa or Placa()
+        self._reiniciar = reiniciar
+        self.al_fallar = None  # el chip no volvió ni reiniciándolo: para avisarle al usuario (lo pone la app)
         self.niveles = None  # con la música: de dónde sale el ecualizador (``SincroMusica.niveles``)
         self.estilo = "ritmo"
         self.al_cambiar = None  # se apagó solo (temporizador): lo pone la vista de Luces
@@ -382,6 +401,8 @@ class Motor:
     def _correr(self) -> None:
         aviso = False
         proximo_intento, reloj = 0.0, time.time()
+        desde = reinicio = 0.0  # cuándo dejó de responder y cuándo se lo reinició por última vez
+        dicho = False
         while True:
             with self._cond:
                 self._cond.wait_for(lambda: self._fin or self._pedida not in (self._hecha, self._fallida),
@@ -412,14 +433,26 @@ class Motor:
                     self.placa.cerrar()
                     if not aviso:
                         logging.warning("Ventiladores: %s (antes: %s); lo reintento cada %d s.", error, primero, REINTENTO_S)
-                    aviso, proximo_intento = True, time.monotonic() + REINTENTO_S
+                    ahora_m = time.monotonic()
+                    desde = desde if aviso else ahora_m
+                    aviso, proximo_intento = True, ahora_m + REINTENTO_S
+                    if (ahora_m - desde >= REINICIAR_CHIP_S and not isinstance(error, PlacaNoEncontrada)
+                            and (not reinicio or ahora_m - reinicio >= REINICIAR_CHIP_CADA_S)):
+                        reinicio = ahora_m
+                        try:
+                            self._reiniciar()
+                        except Exception:
+                            logging.warning("Ventiladores: no pude reiniciar el chip de luces.", exc_info=True)
+                    elif reinicio and ahora_m - reinicio >= 2 * REINTENTO_S and not dicho:
+                        dicho = True
+                        self._avisar_falla()
                     with self._cond:
                         self.error, self._fallida = str(error), pedida
                         self._cond.notify_all()
                     continue
             if aviso:
                 logging.info("Ventiladores: la placa madre volvió a responder.")
-            aviso, proximo_intento = False, 0.0
+            aviso, dicho, proximo_intento, reinicio = False, False, 0.0, 0.0
             with self._cond:
                 self.error, self._hecha = None, pedida
                 self._cond.notify_all()
@@ -434,6 +467,15 @@ class Motor:
         self.placa.cerrar()
         self._ultimo = None
         self._guardar()
+
+    def _avisar_falla(self) -> None:
+        logging.warning("Ventiladores: el chip de luces sigue sin responder después de reiniciarlo.")
+        if callable(self.al_fallar):
+            try:
+                self.al_fallar("Las luces de los ventiladores no responden: se colgó el chip de la placa madre y reiniciarlo "
+                               "no alcanzó. Apagá la PC, cortale la corriente 10 segundos y volvé a prenderla.")
+            except Exception:
+                logging.debug("No se pudo avisar la falla de los ventiladores.", exc_info=True)
 
     def _espera(self, proximo_intento: float) -> float:
         """Cuánto puede dormir el hilo si nadie le pide nada."""

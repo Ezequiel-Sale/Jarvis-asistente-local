@@ -1639,8 +1639,8 @@ class JarvisUIMixin(OrbeMixin):
             self.game_quiet_button.configure(width=30)
             self.game_quiet_button.grid(row=0, column=1, rowspan=2, sticky="e", padx=(16, 0))
             tk.Label(marco, text="Programas que se cierran al jugar y se vuelven a abrir al terminar "
-                     "(separados por comas, p. ej. «Discord, Brave»). Primero se cierran como con la X; "
-                     "si a los 5 s siguen abiertos, a la fuerza.",
+                     "(separados por comas, p. ej. «Docker, Claude, Discord»). Docker y Claude vuelven a la bandeja. "
+                     "Sin Docker no hay órdenes por voz ni cámaras mientras jugás.",
                      bg=PANEL, fg=MUTED, justify="left", wraplength=540,
                      font=("Segoe UI", 9)).grid(row=2, column=0, columnspan=2, sticky="w", pady=(12, 4))
             fila = tk.Frame(marco, bg=PANEL)

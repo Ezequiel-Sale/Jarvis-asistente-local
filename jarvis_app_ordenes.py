@@ -849,10 +849,12 @@ class OrdenesMixin:
             )
         except Exception as error:
             logging.exception("Falló el procesamiento de voz.")
-            if plan_approval:
-                self.events.put(("plan_voice_error", str(error)))
+            if self.__dict__.get("_docker_por_juego") is True:
+                texto = ("Mientras jugás no puedo entenderte por voz: cerré Docker para liberar memoria. "
+                         "Las órdenes escritas andan igual.")
             else:
-                self.events.put(("error", f"Error al procesar el audio: {error}"))
+                texto = str(error) if plan_approval else f"Error al procesar el audio: {error}"
+            self.events.put(("plan_voice_error" if plan_approval else "error", texto))
         finally:
             audio_capture.limpiar_audio(audio_path)
 

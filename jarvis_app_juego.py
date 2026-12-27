@@ -8,6 +8,9 @@ los atributos de la app (``self.root``, ``self.events``, ``self.tool_registry``�
 import jarvis_acciones_juego
 import jarvis_agent
 import jarvis_core as core
+import jarvis_docker_claude_juego as docker_claude
+import jarvis_frigate
+import jarvis_games_watch
 import jarvis_modo_juego
 import logging
 import threading
@@ -77,25 +80,102 @@ class JuegoMixin:
         self._game_actions_if_missing(juego)
         self._free_gpu_for_game()
         self._pause_gestures_for_game(True)  # la cámara se cierra mientras jugás
-        self._frigate_por_juego(True)  # Frigate se congela: el procesador queda para el juego
         self._game_quiet = self._game_quiet_enabled()
         self._quiet_backlog: list[str] = []
         try:
-            nombres = jarvis_modo_juego.nombres_de(core.obtener_preferencia(jarvis_modo_juego.PREF_CERRAR))
+            nombres = jarvis_modo_juego.al_jugar(core.obtener_preferencia(jarvis_modo_juego.PREF_CERRAR))
         except Exception:
+            logging.exception("No se pudo leer qué programas cerrar al jugar.")
             nombres = []
-        if not nombres:
-            return
+        # Frigate se congela (el procesador queda para el juego), salvo que se cierre Docker entero: apagar un
+        # contenedor congelado lo mata de golpe (2026-12-26, «Exited (137)»).
+        self._frigate_por_juego(True, congelar=docker_claude.DOCKER not in nombres)
+        if nombres:
+            threading.Thread(target=self._cerrar_por_juego, args=(juego, nombres), name="JarvisModoJuego",
+                             daemon=True).start()
 
-        def cerrar() -> None:
-            cerrados = jarvis_modo_juego.cerrar(nombres)
-            self._closed_for_game = cerrados
-            if cerrados:
-                self.events.put(("game_mode_info",
-                                 f"Modo juego ({juego}): cerré {jarvis_modo_juego.describir(cerrados)}; "
-                                 "los vuelvo a abrir cuando termines."))
+    def _candado_juego(self) -> threading.Lock:
+        """Cerrar y reabrir van de a uno: un juego que se cierra a los segundos no los cruza."""
+        return self.__dict__.setdefault("_candado_de_juego", threading.Lock())
 
-        threading.Thread(target=cerrar, name="JarvisModoJuego", daemon=True).start()
+    def _sigue_jugando(self) -> bool:
+        return self.__dict__.get("_jugando") is True
+
+    def _cerrar_por_juego(self, juego: str, nombres: list[str]) -> None:
+        """Hilo «JarvisModoJuego»."""
+        with self._candado_juego():
+            if not self._sigue_jugando():
+                return
+            comunes = [n for n in nombres if n not in docker_claude.ESPECIALES]
+            cerrados = jarvis_modo_juego.cerrar(comunes) if comunes else []
+            self._closed_for_game = [*(self.__dict__.get("_closed_for_game") or []), *cerrados]
+            # Antes de empezar: mientras se apaga, los vigilantes no lo toman por una caída.
+            if docker_claude.DOCKER in nombres:
+                self._docker_por_juego = True
+            especiales = docker_claude.cerrar(nombres, core.APP_DIR)
+            if docker_claude.DOCKER in nombres and docker_claude.DOCKER not in especiales:
+                self._docker_por_juego = docker_claude.DOCKER in docker_claude.leer(core.APP_DIR)
+                if not self._docker_por_juego:
+                    self._frigate_por_juego(True)  # Docker sigue abierto: al menos se congela
+            textos = [jarvis_modo_juego.describir(cerrados)] if cerrados else []
+            textos += [n.capitalize() for n in especiales]
+            if textos:
+                logging.info("Modo juego: cerrados %s.", ", ".join(textos))
+                sin_voz = " Mientras tanto no te entiendo por voz; escribime." if docker_claude.DOCKER in especiales else ""
+                self.events.put(("game_mode_info", f"Modo juego ({juego}): cerré {', '.join(textos)}; "
+                                 f"los vuelvo a abrir cuando termines.{sin_voz}"))
+
+    def _reabrir_por_juego(self, arranque: bool = False) -> None:
+        """Hilo «JarvisReabreJuego»: Docker (con los contenedores que andaban) y Claude, los dos en la bandeja, y los
+        demás programas. ``arranque``: Jarvis recién se abre y de Frigate se ocupa ``_iniciar_alarmas_camaras``."""
+        with self._candado_juego():
+            pendientes = docker_claude.leer(core.APP_DIR)
+            if self._sigue_jugando():  # abriste otro juego enseguida: quedan cerrados y anotados
+                if docker_claude.DOCKER in pendientes:
+                    self._docker_start_finished.set()
+                return
+            comunes, self._closed_for_game = list(self.__dict__.get("_closed_for_game") or []), []
+            jarvis_modo_juego.reabrir(comunes)
+            if docker_claude.DOCKER in pendientes:
+                contenedores = pendientes[docker_claude.DOCKER]
+                self._docker_start_finished.clear()
+                try:
+                    docker_claude.abrir_docker()
+                    self._levantar_docker()  # espera a que esté listo, enciende la voz y esconde la ventana
+                    docker_claude.encender(n for n in contenedores if n != jarvis_frigate.CONTENEDOR)
+                    if jarvis_frigate.CONTENEDOR in contenedores and not arranque:
+                        self._volver_a_iniciar_frigate()
+                except Exception:
+                    logging.exception("Fin del juego: no se pudo volver a levantar Docker.")
+                finally:
+                    self._docker_por_juego = False
+                    self._docker_start_finished.set()
+            if docker_claude.CLAUDE in pendientes:
+                try:
+                    docker_claude.abrir_claude()
+                except Exception:
+                    logging.exception("Fin del juego: no se pudo volver a abrir Claude.")
+            if pendientes:
+                docker_claude.guardar(core.APP_DIR, {})
+                logging.info("Fin del juego: volvieron %s.", " y ".join(n.capitalize() for n in pendientes))
+
+    def _retomar_cerrados_por_juego(self) -> bool:
+        """Hilo del arranque de Docker. Si Jarvis se cerró en medio de un juego con programas cerrados: con el juego
+        todavía abierto quedan así (True: no hay que levantar Docker); si ya terminó, los vuelve a abrir."""
+        try:
+            pendientes = docker_claude.leer(core.APP_DIR)
+            if not pendientes:
+                return False
+            if jarvis_games_watch.juegos_abiertos(jarvis_games_watch.carpetas_de_juegos()):
+                self._jugando = True
+                self._docker_por_juego = docker_claude.DOCKER in pendientes
+                logging.info("Sigue abierto el juego: %s vuelven al cerrarlo.", ", ".join(pendientes))
+                return self._docker_por_juego
+        except Exception:
+            logging.exception("No se pudo revisar lo que cerró el modo juego.")
+            return False
+        self._reabrir_por_juego(arranque=True)
+        return docker_claude.DOCKER in pendientes
 
     def _vigilar_luces_de_juegos(self) -> None:
         """Desde que arranca Jarvis: con un juego conocido (GTA VI) entre los programas abiertos, los focos lo siguen."""
@@ -111,18 +191,18 @@ class JuegoMixin:
         """Hilo de Tk. Recarga la GPU, reabre lo cerrado y cuenta lo que pasó mientras jugabas."""
         self._restore_gpu_after_game()
         self._pause_gestures_for_game(False)
-        self._frigate_por_juego(False)
+        anotados = docker_claude.leer(core.APP_DIR)
+        # Con Docker cerrado no hay nada que descongelar: Frigate se enciende cuando Docker esté listo.
+        self._frigate_por_juego(False, congelar=docker_claude.DOCKER not in anotados)
+        if docker_claude.DOCKER in anotados:
+            self._docker_start_finished.clear()  # lo hablado («Mientras jugabas…») espera a que vuelva la voz
+        threading.Thread(target=self._reabrir_por_juego, name="JarvisReabreJuego", daemon=True).start()
         self._game_quiet = False
         if self.__dict__.pop("_actualizar_al_cerrar_juego", False):  # «compilá e instalá» durante el juego
             logging.info("Juego cerrado: arranco la actualización pendiente.")
             self._start_direct_tool_action("update_jarvis", {}, "compilá e instalá Jarvis (pendiente)")
         pendientes = list(getattr(self, "_quiet_backlog", []))
         self._quiet_backlog = []
-        cerrados = list(getattr(self, "_closed_for_game", []) or [])
-        self._closed_for_game = []
-        if cerrados:
-            threading.Thread(target=jarvis_modo_juego.reabrir, args=(cerrados,),
-                             name="JarvisReabre", daemon=True).start()
         if pendientes:
             resumen = "Mientras jugabas: " + " ".join(pendientes[:5])
             if len(pendientes) > 5:
@@ -257,7 +337,7 @@ class JuegoMixin:
 
     def _save_game_close_list(self) -> None:
         texto = self.game_close_entry.get()
-        nombres = jarvis_modo_juego.nombres_de(texto)
+        nombres = jarvis_modo_juego.al_jugar(texto)
         try:
             core.guardar_preferencia(jarvis_modo_juego.PREF_CERRAR, ", ".join(nombres))
         except Exception:
@@ -275,8 +355,8 @@ class JuegoMixin:
         entrada = getattr(self, "game_close_entry", None)
         if entrada is not None:
             try:
-                guardado = core.obtener_preferencia(jarvis_modo_juego.PREF_CERRAR) or ""
+                guardado = core.obtener_preferencia(jarvis_modo_juego.PREF_CERRAR)
             except Exception:
                 guardado = ""
             entrada.delete(0, "end")
-            entrada.insert(0, ", ".join(n.capitalize() for n in jarvis_modo_juego.nombres_de(guardado)))
+            entrada.insert(0, ", ".join(n.capitalize() for n in jarvis_modo_juego.al_jugar(guardado)))

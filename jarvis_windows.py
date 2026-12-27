@@ -760,7 +760,13 @@ WM_CLOSE = 0x0010
 
 
 def ocultar_docker_desktop(*, esperar: float = 25.0, listar=None, cerrar=None, dormir=None) -> int:
-    """Cierra la ventana de Docker Desktop (sigue corriendo en la bandeja, como al tocar la X).
+    return ocultar_en_bandeja("docker desktop", "Docker Desktop", esperar=esperar, listar=listar, cerrar=cerrar,
+                              dormir=dormir)
+
+
+def ocultar_en_bandeja(programa: str, nombre: str, *, esperar: float = 25.0, listar=None, cerrar=None,
+                       dormir=None) -> int:
+    """Cierra la ventana de un programa que sigue corriendo en la bandeja, como al tocar la X (Docker, Claude).
 
     2026-11-20, pedido del usuario: cuando Docker arranca y los contenedores de Jarvis están
     listos, que la ventana no quede abierta. La ventana puede aparecer un poco después de que los
@@ -772,11 +778,11 @@ def ocultar_docker_desktop(*, esperar: float = 25.0, listar=None, cerrar=None, d
     dormir = dormir or time.sleep
     fin = time.monotonic() + esperar
     while True:
-        ventanas = [v for v in listar() if v.programa == "docker desktop"]
+        ventanas = [v for v in listar() if v.programa == programa]
         for ventana in ventanas:
             cerrar(ventana.hwnd)
         if ventanas:
-            logging.info("Cerré la ventana de Docker Desktop: queda en la bandeja.")
+            logging.info("Cerré la ventana de %s: queda en la bandeja.", nombre)
             return len(ventanas)
         if time.monotonic() >= fin:
             return 0

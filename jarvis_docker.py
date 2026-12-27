@@ -267,9 +267,11 @@ class VigilanteDocker:
 
     def __init__(self, eventos, *, listar_: Callable[[], list[Contenedor]] = listar,
                  intervalo: float = INTERVALO_VIGILANCIA, espera_inicial: float = ESPERA_VIGILANCIA,
-                 reloj: Callable[[], float] = time.monotonic) -> None:
+                 reloj: Callable[[], float] = time.monotonic,
+                 pausado: Callable[[], bool] = lambda: False) -> None:
         self._eventos = eventos
         self._listar = listar_
+        self._pausado = pausado  # Docker cerrado por un juego: lo apagado a propósito no es una caída
         self._intervalo = intervalo
         self._espera_inicial = espera_inicial
         self._reloj = reloj
@@ -285,6 +287,9 @@ class VigilanteDocker:
         self._parar.set()
 
     def revisar(self) -> None:
+        if self._pausado():
+            self._previo = None  # al volver se empieza de nuevo
+            return
         try:
             actuales = {c.nombre: c for c in self._listar()}
         except Exception:

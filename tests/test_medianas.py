@@ -182,7 +182,7 @@ class GameModeTests(unittest.TestCase):
         host._restore_gpu_after_game.assert_called_once()
         self.assertFalse(host._game_quiet)
         host._announce.assert_called_once_with("Mientras jugabas: Aviso 1. Aviso 2.")
-        self.assertIs(hilo.call_args.kwargs["target"], mj.reabrir)
+        self.assertIs(hilo.call_args.kwargs["target"], host._reabrir_por_juego)
 
 
 # --- Avisos anticipados ---------------------------------------------------------

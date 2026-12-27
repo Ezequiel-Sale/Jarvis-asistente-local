@@ -459,17 +459,18 @@ class JarvisApp(
         self.root.after(5_000, self._vigilar_luces_de_juegos)
         threading.Thread(target=self._iniciar_alarmas_camaras, name="JarvisAlarmasInicio", daemon=True).start()
         reiniciar_docker = lambda: core.iniciar_servicios_docker(espera=120)  # noqa: E731
+        sin_docker = lambda: self.__dict__.get("_docker_por_juego") is True  # noqa: E731
         self.services_watcher = jarvis_servicios.VigilanteServicios(self.events, [
             jarvis_servicios.Servicio(
                 "la voz a texto",
                 lambda: jarvis_health.comprobar_puerto("STT", "127.0.0.1", jarvis_health.STT_PORT).ok,
                 "Mientras tanto, si la tarjeta gráfica está libre, sigo entendiéndote con ella.",
-                reiniciar_docker),
+                reiniciar_docker, sin_docker),
             jarvis_servicios.Servicio(
                 "la voz de Jarvis",
                 lambda: jarvis_health.comprobar_puerto("TTS", core.TTS_HOST, core.TTS_PORT).ok,
                 "Respondo solo por escrito hasta que vuelva; revisa que Docker Desktop esté abierto.",
-                reiniciar_docker),
+                reiniciar_docker, sin_docker),
             jarvis_servicios.Servicio(
                 "Ollama (la IA)",
                 lambda: jarvis_health.comprobar_ollama().ok,
@@ -477,7 +478,7 @@ class JarvisApp(
         ])
         self.services_watcher.start()
         # Avisos de Docker (2026-12-06): un contenedor que se cae solo avisa en la PC y el celular.
-        self.docker_watcher = jarvis_docker.VigilanteDocker(self.events)
+        self.docker_watcher = jarvis_docker.VigilanteDocker(self.events, pausado=sin_docker)
         self.docker_watcher.start()
         self._gpu_profile_enabled = self._gpu_profile_preferido()
         self.gpu_watcher = jarvis_gpu_tuning.VigilanteGPU(
@@ -767,6 +768,12 @@ class JarvisApp(
             self.events.put(("ollama_gpu_notice", aviso))
 
     def _docker_start_worker(self) -> None:
+        if self._retomar_cerrados_por_juego():  # jarvis_app_juego: Jarvis se abrió en medio de un juego
+            self._docker_start_finished.set()
+            return
+        self._levantar_docker()
+
+    def _levantar_docker(self) -> None:
         try:
             # Al encender la PC, Docker Desktop también está arrancando: más margen.
             core.iniciar_servicios_docker(
@@ -893,6 +900,9 @@ class JarvisApp(
             logging.exception("No se pudieron detener los servidores MCP.")
         if not self._docker_start_finished.wait(timeout=15):
             logging.warning("Docker todavía estaba arrancando al cerrar: no lo espero.")
+        if self.__dict__.get("_docker_por_juego") is True:  # ya está cerrado
+            self.events.put(("docker_shutdown_done",))
+            return
         try:
             core.detener_servicios_docker()
         except (OSError, RuntimeError, ValueError) as error:

@@ -94,7 +94,8 @@ class Base(unittest.TestCase):
             self.chips.append(ChipFalso())
             return self.chips[-1]
 
-        return ventiladores.Motor(ventiladores.Placa(abrir))
+        self.reinicios = []
+        return ventiladores.Motor(ventiladores.Placa(abrir), reiniciar=lambda: self.reinicios.append(1))  # nunca el real
 
     @property
     def chip(self):
@@ -187,6 +188,32 @@ class ControlTests(Base):
         self.hay_placa = True
         self.hasta(lambda: len(self.chips) == 2 and self.chip.color(0) == (0, 255, 0))
         self.hasta(lambda: self.motor.error is None)
+
+    def test_un_chip_colgado_se_reinicia_y_vuelve(self):
+        """2026-12-27: 8 horas sin responder; reabrir la conexión no alcanzaba."""
+        focos.controlar("color", color="rojo")
+        colgado = [True]
+        self.motor._reiniciar = lambda: (self.reinicios.append(1), colgado.clear())
+        original = ChipFalso.send_feature_report
+        with patch.object(ventiladores, "REINICIAR_CHIP_S", 0.1), self.assertLogs(level="WARNING"), \
+                patch.object(ChipFalso, "send_feature_report", lambda chip, d: -1 if colgado else original(chip, d)):
+            with self.assertRaises(RuntimeError):
+                focos.controlar("color", color="verde")
+            self.hasta(lambda: self.motor.error is None)
+            self.assertEqual(self.chip.color(0), (0, 255, 0))
+        self.assertEqual(self.reinicios, [1])
+
+    def test_si_reiniciarlo_no_alcanza_avisa_una_sola_vez(self):
+        focos.controlar("color", color="rojo")
+        avisos = []
+        self.motor.al_fallar = avisos.append
+        with patch.object(ventiladores, "REINICIAR_CHIP_S", 0.1), self.assertLogs(level="WARNING"), \
+                patch.object(ChipFalso, "send_feature_report", lambda *_: -1):
+            self.motor.ordenar({"24": "007803e803e8"}, esperar=False)
+            self.hasta(lambda: avisos)
+            time.sleep(0.3)
+        self.assertEqual((len(avisos), self.reinicios), (1, [1]))
+        self.assertIn("corriente", avisos[0])
 
     def test_otro_chip_no_se_toca(self):
         with patch.object(ChipFalso, "TEXTO", b"IT5702-OTRA COSA"), self.assertLogs(level="WARNING"):

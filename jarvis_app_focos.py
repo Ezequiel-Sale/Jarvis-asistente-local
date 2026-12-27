@@ -56,6 +56,7 @@ class FocosMixin:
         try:
             if any(f.es_placa for f in jarvis_focos.cargar()):
                 jarvis_ventiladores.MOTOR.al_cambiar = self._luces_refrescar_vista
+                jarvis_ventiladores.MOTOR.al_fallar = lambda texto: self.events.put(("service_alert", texto))
                 jarvis_ventiladores.MOTOR.restaurar()
         except Exception:
             logging.warning("No se pudieron reponer las luces de los ventiladores.", exc_info=True)

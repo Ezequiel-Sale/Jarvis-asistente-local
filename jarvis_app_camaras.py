@@ -293,13 +293,27 @@ class CamarasMixin:
         vigilante = self.__dict__.get("_frigate")
         return vigilante is not None and vigilante.activo
 
-    def _frigate_por_juego(self, jugando: bool) -> None:
-        """Hilo de Tk: jugando, Frigate se congela (no gasta procesador); al cerrar el juego sigue."""
+    def _volver_a_iniciar_frigate(self) -> None:
+        """Después de un juego que cerró Docker: el contenedor de nuevo; el vigilante es el mismo de siempre."""
+        camaras = self._camaras().camaras
+        vigilante = self.__dict__.get("_frigate")
+        if vigilante is None:  # Jarvis se abrió en medio del juego, con Docker cerrado
+            self._iniciar_frigate(camaras)
+            return
+        jarvis_frigate.iniciar(camaras)
+        vigilante.pausado = False
+        self._descripciones_aplicadas = None  # arranca con las descripciones prendidas: el horario las revisa
+
+    def _frigate_por_juego(self, jugando: bool, congelar: bool = True) -> None:
+        """Jugando, Frigate se congela (no gasta procesador); al cerrar el juego sigue. ``congelar=False``: Docker
+        se cierra entero (jarvis_docker_claude_juego), el contenedor no se toca."""
         self._jugando = jugando
         vigilante = self.__dict__.get("_frigate")
         if vigilante is None:
             return
         vigilante.pausado = jugando
+        if not congelar:
+            return
         threading.Thread(target=jarvis_frigate.pausar, args=(jugando,), name="JarvisFrigatePausa",
                          daemon=True).start()
 

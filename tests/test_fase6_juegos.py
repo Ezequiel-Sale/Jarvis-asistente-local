@@ -25,6 +25,8 @@ class GameDetectionTests(unittest.TestCase):
             r"C:\Program Files (x86)\Steam\steamapps\common\ProjectZomboid\UnityCrashHandler64.exe",
             r"C:\Games\Elden Ring\EasyAntiCheat\EasyAntiCheat_EOS_Setup.exe",
             r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+            r"C:\Program Files (x86)\Steam\steamapps\common\DSX\Main_v3_Beta\DSX.exe",
+            r"D:\Epic Games\Launcher\Portal\EpicGamesLauncher.exe",
             r"C:\Games\suelto.exe",  # directamente en la raíz: no es la carpeta de un juego
             "",
         ):
@@ -40,6 +42,38 @@ class GameDetectionTests(unittest.TestCase):
             rutas = {str(p) for p in g.bibliotecas_steam(steam)}
         self.assertIn(str(Path(r"D:\SteamLibrary") / "steamapps" / "common"), rutas)
         self.assertIn(str(steam / "steamapps" / "common"), rutas)
+
+
+class WindowTests(unittest.TestCase):
+    """2026-12-27: DSX quedó en la bandeja después del PES y Jarvis siguió en modo juego toda la noche."""
+
+    def setUp(self) -> None:
+        self.procesos, self.ventanas, self.ahora = {}, set(), 0.0
+        self.leer = g.LectorJuegos([], procesos=lambda _r: self.procesos, ventanas=lambda: self.ventanas,
+                                   reloj=lambda: self.ahora)
+
+    def test_a_program_in_the_tray_is_not_a_game(self) -> None:
+        self.procesos = {"Herramienta": {7}}
+        self.assertEqual(self.leer(), set())
+        self.procesos, self.ventanas = {"Herramienta": {7}, "PES": {8, 9}}, {9}
+        self.assertEqual(self.leer(), {"PES"})
+        self.procesos = {"Herramienta": {7}}
+        self.assertEqual(self.leer(), set())  # al cerrarse el juego, enseguida
+
+    def test_a_game_may_lose_its_window_for_a_while(self) -> None:
+        self.procesos, self.ventanas = {"PES": {8}}, {8}
+        self.assertEqual(self.leer(), {"PES"})
+        self.ventanas, self.ahora = set(), 40.0
+        self.assertEqual(self.leer(), {"PES"})
+        self.ahora = 61.0
+        self.assertEqual(self.leer(), set())
+        self.ventanas = {8}
+        self.assertEqual(self.leer(), {"PES"})
+
+    def test_one_reading(self) -> None:
+        with unittest.mock.patch.object(g, "juegos_en_procesos", return_value={"A": {1}, "B": {2}}), \
+                unittest.mock.patch.object(g, "procesos_con_ventana", return_value={2}):
+            self.assertEqual(g.juegos_abiertos([]), {"B"})
 
 
 class WatcherTests(unittest.TestCase):

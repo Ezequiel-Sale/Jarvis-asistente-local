@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 PREF_SILENCIO = "modo_juego_silencio"  # "0" = Jarvis habla igual al jugar; por defecto, silencio
 PREF_CERRAR = "modo_juego_cerrar"      # «Discord, Brave»: programas a cerrar al jugar
+CERRAR_POR_DEFECTO = "Docker, Claude"  # sin nada guardado; con la lista vacía a propósito, ninguno
 ESPERA_CIERRE = 5.0
 
 # Nunca se cierran (sistema, Jarvis, las tiendas de juegos que lanzan el juego…).
@@ -46,6 +47,14 @@ def nombres_de(texto: str | None) -> list[str]:
         if nombre and nombre not in PROTEGIDOS and nombre not in salida:
             salida.append(nombre)
     return salida
+
+
+def al_jugar(guardado: str | None) -> list[str]:
+    """Los programas a cerrar al abrir un juego. Docker está entre los ``PROTEGIDOS`` (cerrarlo a la fuerza corta los
+    contenedores), pero acá se puede elegir: lo cierra bien ``jarvis_docker_claude_juego``."""
+    texto = CERRAR_POR_DEFECTO if guardado is None else guardado
+    partes = [parte.strip() for parte in texto.replace(";", ",").split(",")]
+    return nombres_de(", ".join("docker" if p.casefold().removesuffix(".exe") == "docker desktop" else p for p in partes))
 
 
 def coincide(proceso: str, nombre: str) -> bool:

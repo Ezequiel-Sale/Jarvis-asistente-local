@@ -27,6 +27,7 @@ class Servicio:
     funciona: Callable[[], bool]
     consejo: str = ""                            # qué puede hacer el usuario si no se arregla solo
     reparar: Callable[[], None] | None = None    # reiniciar Docker…
+    pausado: Callable[[], bool] = lambda: False  # apagado a propósito (Docker, jugando): ni avisa ni lo reinicia
     fallos: int = 0
     avisado: bool = False
     ultima_reparacion: float = -float("inf")
@@ -59,6 +60,9 @@ class VigilanteServicios:
 
     def revisar_una_vez(self) -> None:
         for servicio in self.servicios:
+            if servicio.pausado():
+                servicio.fallos = 0
+                continue
             if self._comprobar(servicio):
                 if servicio.avisado:
                     self._eventos.put(("service_recovered", f"{servicio.nombre.capitalize()} volvió a funcionar."))
