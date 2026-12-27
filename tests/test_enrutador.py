@@ -65,6 +65,17 @@ class ConjugacionesTests(ConBanco):
 
 
 class OrdenesNuevasTests(ConBanco):
+    def test_music_on_youtube(self) -> None:
+        """2026-12-26, jugando: «Pon música YouTube» fue a la IA (en pausa) y no pasó nada."""
+        for frase in ("Bone Musica YouTube", "Bon Musica YouTube", "Pon música YouTube", "Poner música de YouTube",
+                      "Poné música en YouTube", "Ponemos música en YouTube"):
+            with self.subTest(frase=frase):
+                ruta = banco.ruta_de(frase)
+                self.assertEqual((ruta.tipo, tuple(ruta.argumentos[:2])), ("youtube_search", ("música", 1)))
+        self.assertEqual(banco.en_una_linea(banco.ruta_de("Ponemos YouTube")), banco.en_una_linea(banco.ruta_de("Pon YouTube")))
+        for frase in ("Bon Jovi en YouTube", "¡Luz les quiero un poco de marzo!"):  # no son órdenes claras
+            self.assertIsNone(banco.ruta_de(frase).tipo, frase)
+
     def test_common_orders(self) -> None:
         casos = {
             "subí el volumen": ("set_system_volume", {"change": 10}),
@@ -129,6 +140,7 @@ class OrdenesNuevasTests(ConBanco):
             "¿qué consume más memoria?": ("list_top_processes", None),
             "dame el resumen de energía de la semana pasada": ("energy_report", {"period": "last_week"}),
             "desactivá el resumen semanal de energía": ("energy_report", {"weekly_summary": False}),
+            "acomodar esclado": ("fix_display_scaling", {}),
         }
         for frase, (herramienta, argumentos) in casos.items():
             with self.subTest(frase=frase):

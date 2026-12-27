@@ -92,6 +92,8 @@ _SALIR_JARVIS = re.compile(r"^(?:sal|salte|cierrate|termina)\s*(?:de\s+)?(?:jarv
 _YOUTUBE = re.compile(
     r"^(?:pon|reproduce|toca|quiero\s+escuchar|escucha)\s+(?:(?:una?|la|el|algun|alguna|algo|las|los|unos|unas)\s+)?"
     r"(?:(?:mejores\s+|ultim[ao]s?\s+)?(?:canci[oó]n(?:es)?|temas?|m[uú]sica|discos?|[aá]lbum)\s+)?(?:de|del)\s+(?P<que>.{2,80})$", re.IGNORECASE)
+# «Pon música YouTube», sin el «en» (2026-12-26: Whisper escribió «Bon» y «Bone»). Con «de YouTube» se buscaba «YouTube».
+_MUSICA_YOUTUBE = re.compile(r"^(?:pon|bone?|reproduce|toca)\s+(?:algo\s+de\s+)?musica\s+(?:(?:en|de|por|desde)\s+)?youtube$")
 _NO_ES_MUSICA = re.compile(r"\b(?:temporizador|alarma|volumen|luz|luces|monitor|pantalla|tele|fondo|modo|escena|ventana|pestana|timer)\b")
 # «escribí hola mundo»: texto tal cual. «escribí un mail / sobre … / una carta»: que lo redacte la IA.
 _ESCRIBIR = re.compile(r"^\W*(?:escribe|escrib[ií]|tipe[aá]|teclea)\s+(?!(?:un|una|unos|unas|el|la|los|las|me|algo|sobre|c[oó]digo|texto|que|como|a|en|al)\b)(?P<texto>\S.*?)\s*$",
@@ -137,6 +139,8 @@ def quiere_salir(texto: str) -> bool:
 def detectar_youtube(texto: str) -> tuple[str, int] | None:
     """«Poné una canción de La Renga», «poné algo de cuarteto» → (búsqueda, 1: reproducir el primero)."""
     limpio = texto.strip().strip("¿?¡!.").strip()
+    if _MUSICA_YOUTUBE.fullmatch(_normal(limpio)):
+        return "música", 1
     m = _YOUTUBE.match(limpio)
     if m is None or _NO_ES_MUSICA.search(_normal(limpio)) or not re.search(
             r"\b(?:cancion(?:es)?|tema|temas|musica|algo|disco|discos|album)\b", _normal(limpio)):

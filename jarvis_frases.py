@@ -37,7 +37,7 @@ presionar apretar pulsar clickear tipear enseñar esconder anclar separar juntar
 
 # Formas que no salen de las reglas.
 _OTRAS_FORMAS = {
-    "poner": "poné ponga pongan pongo ponen pones pongas ponete", "hacer": "hacé haga hagan hago hacen hagas",
+    "poner": "poné ponga pongan pongo ponen pones pongas ponete ponemos", "hacer": "hacé haga hagan hago hacen hagas",
     "decir": "decí diga digan digo dicen digas", "salir": "salí salga salgan salgo salen salgas",
     "ir": "andá vaya vayan voy van vayas", "traer": "traé traiga traigan traigo traen traigas",
     "leer": "leé lea lean leo leen leas", "detener": "detené detenga detengan detengo detienen detengas deten",

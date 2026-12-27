@@ -1060,7 +1060,8 @@ _FIX_ESCALADO = re.compile(
     r"^(?:arregla|arreglar|arreglame|arregle|arreglo|corrige|corregir|corrija|repara|reparar|repare|reajusta|reajustar|"
     r"resetea|resetear|reinicia|reiniciar|soluciona|solucionar|acomoda|acomodar)\s+"
     # «escalador»: así lo transcribe Whisper a veces (2026-11-16: fue a la IA, que inventó haberlo hecho).
-    r"(?:el\s+|la\s+)?(?:escalado|escalador|escala|barra(?:\s+de\s+tareas)?)"
+    # «esclado»: escrito así el 2026-12-26; la IA acomodó las ventanas.
+    r"(?:el\s+|la\s+)?(?:escalado|escalador|esclado|escala|barra(?:\s+de\s+tareas)?)"
     r"(?:\s+(?:del|de\s+la|en\s+el|en\s+la)\s+(?:monitor|pantalla)\s+(?:numero\s+)?"
     + _NUM_MONITOR + r")?$"
 )
