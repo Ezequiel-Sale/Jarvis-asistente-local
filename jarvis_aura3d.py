@@ -312,7 +312,8 @@ def _escena(estado: dict) -> dict | None:
     except ValueError:
         return None
     return {"pasos": ["#%02x%02x%02x" % c for c in escena.pasos], "vuelta": round(escena.vuelta_s, 2),
-            "salta": escena.salta, "gira": escena.gira}
+            "salta": escena.salta, "gira": escena.gira, "hasta": [round(h, 4) for h in escena.hasta],
+            "recorrido": [[rapidez, round(corrido, 4)] for rapidez, corrido in escena.recorrido]}
 
 
 def en_vivo() -> dict:

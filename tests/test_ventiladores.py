@@ -164,6 +164,23 @@ class ControlTests(Base):
                 for color in escena.cuadro(t):
                     self.assertTrue(all(0 <= c <= 255 for c in color), nombre)
 
+    def test_cada_escena_se_mueve_a_su_manera(self):
+        """2026-12-27: aurora sube, Matrix baja, la galaxia chispea y la tormenta es un relámpago entero."""
+        escena = lambda nombre: ventiladores.Escena(focos.datos_escena(nombre))
+        self.assertTrue(set(focos.MOVIMIENTOS) <= set(focos.EFECTOS))
+        for nombre in ("aurora", "matrix"):
+            colores = escena(nombre).cuadro(1.0)
+            self.assertEqual([colores[i] for i in range(1, 8)], [colores[16 - i] for i in range(1, 8)])  # igual a los dos lados
+        aurora = escena("aurora")  # lo de abajo llega arriba un rato después
+        self.assertEqual(aurora.cuadro(3.0)[8], aurora.cuadro(3.0 + 0.7 * aurora.vuelta_s)[0])
+        matrix = escena("matrix")
+        self.assertEqual(matrix.cuadro(3.0)[0], matrix.cuadro(3.0 + 0.7 / 1.6 * matrix.vuelta_s)[8])
+        tormenta = escena("tormenta")
+        self.assertEqual(len(tormenta.cuadro(0.0)), 1)
+        pasos = 2000
+        blancos = sum(min(tormenta.cuadro(i / pasos * tormenta.vuelta_s)[0]) > 150 for i in range(pasos)) / pasos
+        self.assertTrue(0.1 < blancos < 0.25, blancos)
+
     def test_se_apagan_solos(self):
         focos.controlar("color", color="rojo")
         avisos = threading.Event()

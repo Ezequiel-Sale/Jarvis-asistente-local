@@ -587,6 +587,7 @@ class JarvisApp(
     # elevar. Para instalar una versión nueva basta con crear este archivo en
     # su carpeta: Jarvis lo borra y se cierra limpiamente (como «Salir»).
     SOLICITUD_CIERRE = "cerrar.solicitud"
+    SOLICITUD_DIAGNOSTICO = "diagnostico.solicitud"  # qué hilo gasta procesador: queda en logs/diagnostico.txt
 
     DASHBOARD_MS = 5000
 
@@ -631,7 +632,29 @@ class JarvisApp(
                 return
         except OSError:
             logging.exception("No se pudo leer la solicitud de cierre.")
+        self._check_diagnostic_request()
         self.root.after(2000, self._check_close_request)
+
+    def _check_diagnostic_request(self) -> None:
+        solicitud = core.APP_DIR / self.SOLICITUD_DIAGNOSTICO
+        try:
+            if not solicitud.exists():
+                return
+            solicitud.unlink()
+        except OSError:
+            logging.exception("No se pudo leer la solicitud de diagnóstico.")
+            return
+
+        def correr() -> None:
+            import jarvis_diagnostico
+
+            try:
+                jarvis_diagnostico.escribir(core.APP_DIR / "logs" / "diagnostico.txt")
+                logging.info("Diagnóstico de los hilos escrito en logs/diagnostico.txt.")
+            except Exception:
+                logging.exception("No se pudo hacer el diagnóstico de los hilos.")
+
+        threading.Thread(target=correr, name="JarvisDiagnostico", daemon=True).start()
 
     def _request_tray_autostart(self, _icon, _item) -> None:
         activar = not self._autostart_wanted

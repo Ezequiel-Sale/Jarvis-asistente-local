@@ -311,6 +311,7 @@ class DetectorPalabraActivacion(threading.Thread):
         self._microfono_amd = False
         self._vigia = jarvis_supresion.VigiaSilencio()
         self._modelo = None  # se carga una vez, no en cada intento de abrir el micrófono
+        self._modelo_usado = False  # oyó audio desde la última vez que se limpió
         self._escuchando_desde: float | None = None
         self._falta_desde: float | None = None  # desde cuándo no se puede escuchar
         self._con_calma = False
@@ -417,6 +418,13 @@ class DetectorPalabraActivacion(threading.Thread):
             self.sin_microfono = False
             self.events.put(("microphone_back",))
 
+    def _limpiar_modelo(self) -> None:
+        """Que el detector olvide lo que oyó, solo si oyó algo. [2026-12-27] Limpiarlo procesa 4 s de ruido, y con la escucha
+        continua se hacía en cada bloque (12 veces por segundo): usaba casi un núcleo entero todo el tiempo."""
+        if self._modelo_usado:
+            self._modelo.reset()
+            self._modelo_usado = False
+
     def _escuchar(self) -> None:
         import numpy as np
         import pyaudio
@@ -428,8 +436,9 @@ class DetectorPalabraActivacion(threading.Thread):
             from openwakeword.model import Model
 
             self._modelo = Model(wakeword_models=[MODELO], inference_framework="onnx")
+            self._modelo_usado = False  # recién creado ya está limpio
         modelo = self._modelo
-        modelo.reset()
+        self._limpiar_modelo()
         audio = pyaudio.PyAudio()
         try:
             stream = audio.open(
@@ -466,13 +475,13 @@ class DetectorPalabraActivacion(threading.Thread):
                 if self._falta_desde is not None and self._lleva_escuchando() >= self.ESTABLE_DESDE:
                     self._recuperado()
                 if not self.puede_escuchar() or time.monotonic() < bloqueado_hasta:
-                    modelo.reset()
+                    self._limpiar_modelo()
                     previos.clear()
                     continue
                 energia = rms(bloque)
                 if self.escucha_libre is not None and self.escucha_libre():
                     # Confirmación abierta: responder «sí»/«no» sin «Hey Jarvis».
-                    modelo.reset()
+                    self._limpiar_modelo()
                     voz, ruido = es_voz(energias, energia)
                     if not voz:
                         previos.append(bloque)
@@ -485,7 +494,7 @@ class DetectorPalabraActivacion(threading.Thread):
                         self.events.put(("approval_utterance", ruta))
                     continue
                 if self.continua is not None and self.continua():
-                    modelo.reset()
+                    self._limpiar_modelo()
                     voz, ruido = es_voz(energias, energia)
                     if not voz:
                         previos.append(bloque)
@@ -498,6 +507,7 @@ class DetectorPalabraActivacion(threading.Thread):
                     continue
                 previos.clear()
                 energias.append(energia)
+                self._modelo_usado = True
                 puntuacion = modelo.predict(np.frombuffer(bloque, dtype=np.int16)).get(MODELO, 0.0)
                 if puntuacion < self.umbral:
                     # Ayuda a ajustar el umbral si no reconoce bien la pronunciación.
@@ -509,7 +519,7 @@ class DetectorPalabraActivacion(threading.Thread):
                 self.events.put(("wakeword_detected",))
                 ruido = estimar_ruido(energias)
                 ruta = self._grabar_orden(stream, ruido)
-                modelo.reset()
+                self._limpiar_modelo()
                 bloqueado_hasta = time.monotonic() + ESPERA_TRAS_DETECCION
                 if ruta is None:
                     self.events.put(("wakeword_no_command",))

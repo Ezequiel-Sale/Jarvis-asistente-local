@@ -75,6 +75,7 @@ class Fila:
 
 class Consola:
     texto_buscar: str | None = "＋  Buscar aparatos nuevos"  # None: sin ese botón (AURA → Energía)
+    pie_estirado = True  # la caja de abajo a la izquierda llega hasta donde termina el panel
     con_cuenta = True  # «☁ CUENTA DE TUYA» en la cabecera
 
     def __init__(self, app, page: tk.Frame) -> None:
@@ -142,7 +143,7 @@ class Consola:
             self.pie.grid(row=2, column=0, sticky="nsew")
         else:
             self.panel.grid(row=0, column=1, rowspan=2, sticky="nsew", padx=(separacion, 0), pady=0)
-            self.pie.grid(row=1, column=0, sticky="nsew")
+            self.pie.grid(row=1, column=0, sticky="nsew" if self.pie_estirado else "new")
 
     def _etiqueta(self, padre: tk.Misc, texto: str) -> tk.Label:
         etiqueta = tk.Label(padre, text=texto, bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 10), width=9, anchor="w",
@@ -167,11 +168,14 @@ class Consola:
         self.detalle.configure(padx=0, bd=0)
         self.detalle.pack(fill="x")
 
-    def _armar_minutos(self, panel: tk.Frame, rapidos: tuple[int, ...], al_elegir) -> None:
-        """«Apagar en»: 15′ · 30′ · 1 h · 2 h · ✕, al pie del panel."""
+    def _armar_minutos(self, panel: tk.Frame, rapidos: tuple[int, ...], al_elegir, *, al_pie: bool = True) -> None:
+        """«Apagar en»: 15′ · 30′ · 1 h · 2 h · ✕, al pie del panel o donde se lo llame."""
         e = self.e
         fila = tk.Frame(panel, bg=t.PANEL)
-        fila.pack(fill="x", side="bottom", pady=(round(12 * e), 0))
+        if al_pie:
+            fila.pack(fill="x", side="bottom", pady=(round(12 * e), 0))
+        else:
+            fila.pack(fill="x", pady=(0, round(12 * e)))
         self._etiqueta(fila, "Apagar en")
         self.chips_minutos: dict[int, tk.Button] = {}
         for minutos in (*rapidos, 0):

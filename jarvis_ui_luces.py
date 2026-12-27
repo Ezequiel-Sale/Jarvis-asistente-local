@@ -33,6 +33,7 @@ import jarvis_ventiladores
 import jarvis_theme as t
 import jarvis_ui_consola as consola
 import jarvis_ui_kit as kit
+import jarvis_ui_ventilador as ventilador
 
 ESPERA_ESCRITURA_MS = 250
 DIAMETRO_RUEDA = 138
@@ -221,6 +222,7 @@ def detalle_foco(estado: dict | None, error: str | None, con_musica: bool, juego
     return " · ".join(partes)
 
 
+LADO_VENTILADOR = (62, 92)  # las tarjetas de las escenas, en media pantalla y con lugar
 MODOS = (("blanco", "Blanco"), ("color", "Color"), ("escenas", "Escenas"))
 SENSIBILIDADES = (("baja", 35), ("media", 60), ("alta", 90))
 BARRAS_MUSICA = musica.Espectro.BANDAS
@@ -293,6 +295,7 @@ class VistaLuces(consola.Consola):
     """Diseño «A · Consola» (elegido por el usuario entre tres del lienzo de diseño, 2026-12-21)."""
 
     texto_buscar = "＋  Buscar focos nuevos"
+    pie_estirado = False  # con los ventiladores el panel es mucho más alto: la música quedaba abajo de todo
 
     def __init__(self, app, page: tk.Frame) -> None:
         self.datos: dict = {"focos": [], "musica": {}, "nube": False}
@@ -340,7 +343,7 @@ class VistaLuces(consola.Consola):
             self.botones_estilo[estilo] = boton
         for columna in (0, 1):
             estilos.grid_columnconfigure(columna, weight=1, uniform="estilo")
-        self.barras = tk.Canvas(caja, height=round(64 * e), width=1, bg=t.PANEL, highlightthickness=0, bd=0)
+        self.barras = tk.Canvas(caja, height=round(110 * e), width=1, bg=t.PANEL, highlightthickness=0, bd=0)
         self.barras.jarvis_colores_propios = True  # con la música, el color que se manda a la luz
         self.barras.pack(fill="both", expand=True, pady=(round(8 * e), 0))
         self.barras.bind("<Configure>", lambda _e: self._dibujar_barras())
@@ -384,6 +387,7 @@ class VistaLuces(consola.Consola):
         self._etiqueta(fila, "Brillo")
         self.brillo = Deslizador(fila, e, lambda v: self._luego({"action": "brightness", "level": v}))
         self.brillo.lienzo.pack(side="left", fill="x", expand=True)
+        self._armar_minutos(panel, MINUTOS_RAPIDOS, lambda m: self._ejecutar({"action": "timer", "minutes": m}), al_pie=False)
 
         segmentos = tk.Frame(panel, bg=t.BG, highlightthickness=1, highlightbackground=t.BORDER)
         segmentos.pack(fill="x", pady=(0, round(12 * e)))
@@ -396,7 +400,6 @@ class VistaLuces(consola.Consola):
             boton.bind("<Button-1>", lambda _e, c=clave: self._mostrar_pestana(c))
             self.botones_modo[clave] = boton
 
-        self._armar_minutos(panel, MINUTOS_RAPIDOS, lambda m: self._ejecutar({"action": "timer", "minutes": m}))
         # Se ve una página por vez, en un marco con el alto de la más larga (``_fijar_alto``): el panel no salta al
         # cambiar. Apiladas en la misma celda de una grilla, Tk se quedaba acomodándolas para siempre al cambiar la escala
         # (la ventana en la tele al 300 %) y se colgaba.
@@ -427,35 +430,39 @@ class VistaLuces(consola.Consola):
         return tarjeta, tira, nombre
 
     def _armar_escenas(self, pagina: tk.Frame) -> None:
-        self.rejilla_escenas = kit.Rejilla(pagina, 92, separacion=7, max_columnas=6, fondo="PANEL")
-        self.rejilla_escenas.pack(fill="x")
-        self.rejilla_escenas.bind("<Configure>", self._reacomodado, add="+")
-        self.tarjetas_escena: dict[str, tuple[tk.Frame, tk.Canvas, tk.Label]] = {}
-        for nombre in focos.TODAS_LAS_ESCENAS:
-            piezas = self._muestra(self.rejilla_escenas, focos.NOMBRES_ESCENA[nombre], 14, lambda n=nombre: self._escena(n))
-            piezas[1].bind("<Configure>", lambda _e, n=nombre: self._pintar_muestra(n))
-            self.tarjetas_escena[nombre] = piezas
-        fila = tk.Frame(pagina, bg=t.PANEL)
-        fila.pack(fill="x", side="bottom")
+        """Cada escena es un ventilador RGB andando con sus colores (2026-12-27, pedido del usuario; antes, una tira)."""
+        fila = tk.Frame(pagina, bg=t.PANEL)  # arriba: abajo quedaba lejos, con tantas tarjetas
+        fila.pack(fill="x", pady=(0, round(8 * self.e)))
         self._etiqueta(fila, "Velocidad")
         self.velocidad = Deslizador(fila, self.e, self._velocidad_movida, sufijo="")
         self.velocidad.poner(50)
         self.velocidad.lienzo.pack(side="left", fill="x", expand=True)
+        self.rejilla_escenas = kit.Rejilla(pagina, 78, separacion=6, max_columnas=8, fondo="PANEL")
+        self.rejilla_escenas.pack(fill="x")
+        self.rejilla_escenas.bind("<Configure>", self._medir_ventiladores, add="+")
+        self.ventiladores = ventilador.Ventiladores(self.rejilla_escenas, self.lienzo, self._colores_tarjeta, self._jugando,
+                                                   self._fijar_alto)
+        self.tarjetas_escena: dict[str, tuple[tk.Frame, tk.Canvas, tk.Label]] = {}
+        for nombre in focos.TODAS_LAS_ESCENAS:
+            piezas = self._muestra(self.rejilla_escenas, focos.NOMBRES_ESCENA[nombre], LADO_VENTILADOR[0],
+                                   lambda n=nombre: self._escena(n))
+            piezas[1].pack_configure(pady=(round(5 * self.e), 0))
+            piezas[2].configure(anchor="center", padx=0, pady=round(3 * self.e), font=("Segoe UI", 8))
+            self.ventiladores.agregar(nombre, piezas[1])
+            self.tarjetas_escena[nombre] = piezas
 
-    def _pintar_muestra(self, nombre: str) -> None:
-        _tarjeta, c, _texto = self.tarjetas_escena[nombre]
-        c.delete("all")
-        ancho, alto = max(1, c.winfo_width()), max(1, c.winfo_height())
-        colores = colores_escena(nombre, self.rueda.rgb() if nombre == "respirar" else None)
-        if len(colores) == 1:
-            colores = colores * 2
-        pasos = 48
-        for i in range(pasos):  # degradé entre los colores de los pasos, como se ve el efecto
-            posicion = i / (pasos - 1) * (len(colores) - 1)
-            a = colores[min(int(posicion), len(colores) - 1)]
-            b = colores[min(int(posicion) + 1, len(colores) - 1)]
-            x0, x1 = ancho * i / pasos, ancho * (i + 1) / pasos + 1
-            c.create_rectangle(x0, 0, x1, alto, outline="", fill=_mezclar(a, b, posicion - int(posicion)))
+    def _medir_ventiladores(self, evento) -> None:
+        """Más grandes si las tarjetas son anchas (ventana completa)."""
+        chico, grande = (round(lado * self.e) for lado in LADO_VENTILADOR)
+        ancho = evento.width / self.rejilla_escenas.columnas - 12 * self.e
+        self.ventiladores.medir(grande if ancho >= grande else chico)
+        self._reacomodado()
+
+    def _jugando(self) -> bool:
+        return self.app.__dict__.get("_jugando") is True
+
+    def _colores_tarjeta(self, nombre: str, ahora: float) -> list[tuple[int, int, int]]:
+        return self._escena_dibujada({"escena": nombre}).cuadro(ahora)
 
     def _armar_color(self, pagina: tk.Frame) -> None:
         self.rueda = RuedaColor(pagina, self.e, self._color_elegido)
@@ -504,14 +511,18 @@ class VistaLuces(consola.Consola):
         kit.postergar(self.contenido, self._fijar_alto, 30, clave="alto")
 
     def _fijar_alto(self) -> None:
-        """El de la página más larga de las que ya se vieron con este ancho."""
+        """El de la página más larga entre Blanco y Color, de las que ya se vieron con este ancho; Escenas tiene el suyo, mucho
+        más alto. Los ventiladores lo revisan en cada cuadro (2026-12-27): que la rejilla pida otro alto no avisa con ningún
+        evento y a veces las últimas filas quedaban cortadas. Dejar que el marco lo tome solo (``pack_propagate``) cuelga
+        Tk al cambiar la escala."""
         if not self.contenido.winfo_exists() or self.contenido.winfo_width() <= 1:
             return
         ancho = self.contenido.winfo_width()
         if ancho != self._altos.get("ancho"):
             self._altos = {"ancho": ancho}
         self._altos[self.pestana] = self.paginas[self.pestana].winfo_reqheight()
-        alto = max(v for k, v in self._altos.items() if k != "ancho")
+        alto = (self._altos["escenas"] if self.pestana == "escenas"
+                else max(v for k, v in self._altos.items() if k not in ("ancho", "escenas")))
         if abs(alto - int(str(self.contenido.cget("height")))) > 1:
             self.contenido.configure(height=alto)
 
@@ -671,7 +682,7 @@ class VistaLuces(consola.Consola):
         color = self.rueda.rgb() if nombre == "respirar" else None
         clave = (nombre, self.velocidad.valor, color)
         if clave not in self._escenas:
-            if len(self._escenas) > 40:
+            if len(self._escenas) > 3 * len(focos.TODAS_LAS_ESCENAS):
                 self._escenas.clear()
             self._escenas[clave] = jarvis_ventiladores.Escena(
                 focos.datos_escena(nombre, self.velocidad.valor, consola.rgb(color) if color else None))
@@ -799,8 +810,10 @@ class VistaLuces(consola.Consola):
         actual = estado.get("escena") if estado.get("encendida") and estado.get("modo") == "escena" else None
         for nombre, (tarjeta, _muestra, texto) in self.tarjetas_escena.items():
             elegida = nombre == actual
-            tarjeta.configure(highlightbackground=t.CYAN if elegida else t.BORDER)
-            texto.configure(text=focos.NOMBRES_ESCENA[nombre] + ("  ●" if elegida else ""), fg=t.CYAN if elegida else t.TEXT)
+            fondo = t.BORDER if elegida else t.PANEL_LIGHT
+            tarjeta.configure(highlightbackground=t.CYAN if elegida else t.BORDER, bg=fondo)
+            _muestra.configure(bg=fondo)
+            texto.configure(fg=t.CYAN if elegida else t.TEXT, bg=fondo)
         self._pintar_minutos(estado.get("minutos_restantes") or 0)
         error = (self.datos.get("musica") or {}).get("error")
         if error and not (self.datos.get("musica") or {}).get("activa"):
@@ -839,8 +852,6 @@ class VistaLuces(consola.Consola):
     def _color_elegido(self, rgb: str, ya: bool = False) -> None:
         argumentos = {"action": "color", "color": rgb, "level": self.brillo.valor}
         self._ejecutar(argumentos) if ya else self._luego(argumentos)
-        if "respirar" in self.tarjetas_escena:
-            self._pintar_muestra("respirar")
 
     def _escena(self, nombre: str) -> None:
         argumentos = {"action": "scene", "scene": nombre, "speed": self.velocidad.valor}

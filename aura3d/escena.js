@@ -201,9 +201,10 @@ function marcar(objeto, id) {
 const LED_ARO = 16;
 let VIVO = {};
 const hexARgb = (h) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-function pasoDeEscena(escena, t, corrido) {
-  const n = escena.pasos.length, lugar = (t / escena.vuelta + corrido) % 1 * n, i = Math.floor(lugar) % n;
-  const r = escena.salta ? 0 : lugar - Math.floor(lugar), k = r * r * (3 - 2 * r);
+function pasoDeEscena(escena, t, rapidez, corrido) {
+  const n = escena.pasos.length, lugar = (((t / escena.vuelta * rapidez + corrido) % 1) + 1) % 1;
+  const i = Math.max(0, escena.hasta.findIndex(h => lugar < h)), desde = i ? escena.hasta[i - 1] : 0;
+  const r = escena.salta ? 0 : Math.min(1, (lugar - desde) / (escena.hasta[i] - desde)), k = r * r * (3 - 2 * r);
   const a = hexARgb(escena.pasos[i]), b = hexARgb(escena.pasos[(i + 1) % n]);
   return a.map((x, j) => x + (b[j] - x) * k);
 }
@@ -213,9 +214,9 @@ function luzAhora(e, conAro) {
   if (vivo) {
     rgb = hexARgb(vivo.color).map(x => x * brillo); if (conAro && vivo.aro) aro = vivo.aro.map(hexARgb);
   } else if (e.escena) {
-    const t = performance.now() / 1000, paso = (d) => pasoDeEscena(e.escena, t, d).map(x => x * brillo);
-    if (conAro && e.escena.gira) aro = Array.from({ length: LED_ARO }, (_, i) => paso(i / LED_ARO));
-    rgb = paso(0);
+    const t = performance.now() / 1000, paso = (v, d) => pasoDeEscena(e.escena, t, v, d).map(x => x * brillo);
+    if (conAro && e.escena.gira) aro = e.escena.recorrido.map(([v, d]) => paso(v, d)); // cómo se mueve cada escena
+    rgb = paso(1, 0);
   } else rgb = hexARgb(e.color || '#ffd9a6').map(x => x * brillo);
   if (aro) rgb = [0, 1, 2].map(j => aro.reduce((s, c) => s + c[j], 0) / aro.length); // lo que sale de la torre: la mezcla
   const fuerza = Math.max(...rgb) / 255, puro = rgb.map(x => x / (255 * fuerza || 1));

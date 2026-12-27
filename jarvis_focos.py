@@ -90,12 +90,35 @@ EFECTOS: dict[str, tuple[int, tuple]] = {
     "policia": (1, ((0, 1000, 1000), (240, 1000, 1000))),
     "vela": (2, (("blanco", 650, 0), ("blanco", 380, 0), ("blanco", 800, 80), ("blanco", 450, 0))),
     "respirar": (2, ()),
+    # 2026-12-27. Las nuevas van siempre al final: el número de escena sale del orden. Un cuarto valor es cuánto dura ese
+    # paso comparado con los demás (el relámpago).
+    "aurora": (2, ((150, 1000, 900), (175, 900, 1000), (265, 800, 900), (130, 1000, 500))),
+    "lava": (2, ((0, 1000, 1000), (12, 1000, 600), (28, 1000, 1000), (355, 1000, 300))),
+    "neon": (2, ((310, 1000, 1000), (270, 1000, 800), (185, 1000, 1000), (230, 1000, 900))),
+    "galaxia": (2, ((265, 950, 700), (235, 1000, 300), (300, 800, 1000), (215, 700, 900), (250, 1000, 200))),
+    "hielo": (2, ((195, 350, 1000), (205, 900, 750), (185, 150, 1000), (215, 1000, 500))),
+    "tormenta": (1, ((225, 900, 280), (210, 80, 1000, 0.1), (225, 900, 120, 0.2), (210, 80, 1000, 0.1), (232, 950, 180))),
+    "cometa": (2, ((195, 600, 1000), (205, 1000, 450), (215, 1000, 120), (220, 1000, 20), (220, 1000, 20))),
+    "caramelo": (2, ((330, 550, 1000), (190, 450, 1000), (50, 500, 1000), (280, 400, 1000))),
+    "tropical": (2, ((325, 1000, 1000), (25, 1000, 1000), (170, 1000, 900))),
+    "navidad": (2, ((0, 1000, 1000), (120, 1000, 900), (40, 900, 1000), (120, 1000, 300))),
+    "matrix": (2, ((120, 1000, 1000), (125, 1000, 350), (130, 1000, 80), (120, 1000, 30))),
+    "argentina": (2, ((195, 750, 1000), (195, 100, 1000), (45, 900, 1000), (195, 100, 1000))),
+    "luna": (2, (("blanco", 500, 100), ("blanco", 120, 70))),
 }
+# Cómo se mueve una escena en un ventilador (en un foco, los pasos van uno tras otro): las que no están acá giran o, si
+# son de un solo tono, laten enteras. «sube» y «baja» recorren el aro de una punta a la otra, «chispea» enciende cada LED
+# por su cuenta y «late» cambia el ventilador entero.
+MOVIMIENTOS = {"aurora": "sube", "lava": "sube", "matrix": "baja", "galaxia": "chispea", "navidad": "chispea",
+               "tormenta": "late"}
 NOMBRES_ESCENA = {
     "noche": "Noche", "lectura": "Lectura", "trabajo": "Trabajo", "ocio": "Ocio", "suave": "Suave",
     "colorido": "Colorido", "deslumbrante": "Deslumbrante", "hermoso": "Hermoso", "arcoiris": "Arcoíris",
     "fuego": "Fuego", "oceano": "Océano", "atardecer": "Atardecer", "bosque": "Bosque", "fiesta": "Fiesta",
     "policia": "Policía", "vela": "Vela", "respirar": "Respirar",
+    "aurora": "Aurora", "lava": "Lava", "neon": "Neón", "galaxia": "Galaxia", "hielo": "Hielo", "tormenta": "Tormenta",
+    "cometa": "Cometa", "caramelo": "Caramelo", "tropical": "Tropical", "navidad": "Navidad", "matrix": "Matrix",
+    "argentina": "Argentina", "luna": "Luna",
 }
 TODAS_LAS_ESCENAS = tuple(ESCENAS) + tuple(EFECTOS)
 # Formas de nombrar el mismo cuarto.
@@ -480,6 +503,11 @@ def _escena_de(datos: str) -> str | None:
     return efectos[indice - len(ESCENAS)] if indice - len(ESCENAS) < len(efectos) else None
 
 
+def movimiento(datos: str) -> str | None:
+    """El de una escena en un aro de LED (``MOVIMIENTOS``), por sus datos; ``None``: el de siempre."""
+    return MOVIMIENTOS.get(_escena_de(datos) or "")
+
+
 def _estado_crudo(dispositivo) -> dict:
     respuesta = dispositivo.status()
     if _error(respuesta) or not isinstance(respuesta, dict) or "dps" not in respuesta:
@@ -545,11 +573,12 @@ def datos_escena(nombre: str, velocidad: int = 50, color: tuple[int, int, int] |
     duracion = max(5, min(100, 105 - int(velocidad)))
     datos = "%02x" % (len(ESCENAS) + tuple(EFECTOS).index(nombre))
     for paso in pasos:
-        datos += "%02x%02x%02x" % (duracion, duracion, cambio)
+        dura = max(5, round(duracion * paso[3])) if len(paso) > 3 else duracion
+        datos += "%02x%02x%02x" % (dura, dura, cambio)
         if paso[0] == "blanco":
             datos += "000000000000" + "%04x%04x" % (paso[1], paso[2] * 10)
         else:
-            datos += hsv_a_hex(*paso) + "00000000"
+            datos += hsv_a_hex(*paso[:3]) + "00000000"
     return datos
 
 
@@ -689,7 +718,7 @@ def nombre_escena(escena: str | None) -> str | None:
         return None
     clave = _normalizar(escena).replace(" ", "")
     clave = {"arcoiris": "arcoiris", "oceano": "oceano", "policia": "policia", "velas": "vela",
-             "respiracion": "respirar", "relax": "suave", "lectura": "lectura", "leer": "lectura"}.get(clave, clave)
+             "respiracion": "respirar", "auroraboreal": "aurora", "relax": "suave", "lectura": "lectura", "leer": "lectura"}.get(clave, clave)
     return clave if clave in NOMBRES_ESCENA else None
 
 
@@ -882,7 +911,7 @@ _LUZ = r"(?:tod[ao]s |amb[ao]s )?(?:la |las |el |los )?(?:dos )?(?:luz|luces|foc
 _LUGAR = r"(?: (?:del?|de la|de los|de las|en el|en la) (?P<lugar>[a-z0-9 ]+?))?"
 _COLOR = r"(?P<color>" + "|".join(sorted(set(COLORES) | set(_FORMAS_COLOR), key=len, reverse=True)) + r")"
 _TONO = r"(?P<tono>calida|calido|neutra|neutro|natural|fria|frio)"
-_ESCENA = (r"(?P<escena>" + "|".join(sorted({"arco iris", "arcoiris", "oceano", "policia", "velas", "respiracion",
+_ESCENA = (r"(?P<escena>" + "|".join(sorted({"arco iris", "arcoiris", "oceano", "policia", "velas", "respiracion", "aurora boreal",
                                               *NOMBRES_ESCENA}, key=len, reverse=True)) + r")")
 _FIN = r"(?: por favor)?"
 _SOLO = r"(?:solo |solamente |nada mas |unicamente )?"

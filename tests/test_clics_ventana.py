@@ -307,6 +307,32 @@ class ClicsTests(unittest.TestCase):
         self.assertIsNotNone(self.boton(pagina, "＋  Torre"))
         self.assertEqual("\n".join(self.fallas), "")
 
+    def test_elegir_una_escena_tocando_su_ventilador(self):
+        """2026-12-27: las tarjetas de las escenas son ventiladores; el clic cae en el dibujo, no en un botón."""
+        import jarvis_focos
+        import jarvis_focos_nube
+        from test_focos import FocoDeMusica
+
+        archivo = Path(core.DB_PATH).parent / "focos.json"
+        falso = FocoDeMusica()
+        for parche in (patch.object(jarvis_focos, "ruta", lambda: archivo), patch.object(jarvis_focos, "_dispositivo", lambda f: falso),
+                       patch.object(jarvis_focos_nube, "configurada", return_value=True)):
+            parche.start()
+            self.addCleanup(parche.stop)
+        jarvis_focos.guardar([jarvis_focos.Foco("Cuarto", "cuarto", "", "k")])
+        self.app.tool_registry = crear_registro_herramientas(self.app)
+        self.app._show_page("luces")
+        vista = self.app._vista_luces
+        self.assertTrue(self.hasta(lambda: vista.seleccion == "cuarto"), self.fallas)
+        self.assertTrue(self.hasta(lambda: vista.ventiladores.lienzos["aurora"].find_withtag("ventilador")
+                                   or vista.lienzo.yview_moveto(0.4)), self.fallas)
+        for nombre in ("aurora", "tormenta"):
+            vista.ventiladores.lienzos[nombre].event_generate("<Button-1>", x=20, y=20)
+            self.assertTrue(self.hasta(lambda: jarvis_focos._escena_de(str(falso.dps.get("25") or "")) == nombre), self.fallas)
+            self.assertTrue(self.hasta(lambda: vista.tarjetas_escena[nombre][2].cget("fg") == vista.tarjetas_escena[nombre][0].cget(
+                "highlightbackground")), self.fallas)  # marcada como la que está puesta
+        self.assertEqual("\n".join(self.fallas), "")
+
     def test_el_segundo_router_en_la_vista_red_y_su_aviso(self):
         import jarvis_homelab
 

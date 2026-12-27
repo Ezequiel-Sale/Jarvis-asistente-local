@@ -191,38 +191,56 @@ def _entre(a: RGB, b: RGB, cuanto: float) -> RGB:
     return tuple(round(x + (y - x) * cuanto) for x, y in zip(a, b))
 
 
+# Por cada LED (el 0, arriba): a qué velocidad recorre la escena y cuánto está corrido.
+_ALTURA = [(1 + math.cos(2 * math.pi * led / ARO)) / 2 for led in range(ARO)]  # 1 arriba, 0 abajo
+_RECORRIDOS = {
+    "gira": [(1, led / ARO) for led in range(ARO)],
+    "late": [(1, 0.0)],
+    "sube": [(1, -0.7 * alto) for alto in _ALTURA],
+    "baja": [(1.6, 0.7 * alto) for alto in _ALTURA],
+    "chispea": [((1, 2, 1.5, 2.5)[led % 4], led * 7 % ARO / ARO) for led in range(ARO)],
+}
+
+
 class Escena:
     """Una escena del DP 25 (``jarvis_focos.datos_escena``) dibujada en el aro. Un foco entero cambia de color; acá los
-    pasos de la escena se reparten en la vuelta y giran."""
+    pasos de la escena se reparten en la vuelta y giran, o se mueven como diga ``jarvis_focos.MOVIMIENTOS``."""
 
     def __init__(self, datos: str) -> None:
         self.pasos: list[RGB] = []
-        self.salta, duracion, tonos = False, 50, set()
+        self.salta, tonos = False, set()
+        duran: list[float] = []
         for i in range(2, len(datos) - 25, 26):
             paso = datos[i:i + 26]
-            duracion, self.salta = int(paso[0:2], 16), paso[4:6] == "01"
+            duran.append(0.35 + 0.03 * int(paso[0:2], 16))
+            self.salta = paso[4:6] == "01"
             h, s, v = int(paso[6:10], 16), int(paso[10:14], 16), int(paso[14:18], 16)
             tonos.add(h if s or v else None)
             self.pasos.append(_de_hsv(h, s / 1000, v / 1000) if s or v
                               else blanco(int(paso[18:22], 16) / 1000, int(paso[22:26], 16) / 1000))
         self.pasos = self.pasos or [NEGRO]
         # Un solo tono («respirar», «vela»): late el ventilador entero, no gira.
-        self.gira = len(tonos) > 1
-        self.vuelta_s = len(self.pasos) * (0.35 + 0.03 * duracion)
+        import jarvis_focos  # él importa este módulo
+
+        self.movimiento = jarvis_focos.movimiento(datos) or ("gira" if len(tonos) > 1 else "late")
+        self.gira, self.recorrido = self.movimiento != "late", _RECORRIDOS[self.movimiento]
+        self.vuelta_s = sum(duran) or 1.85
+        # Dónde termina cada paso, de 0 a 1 en la vuelta.
+        self.hasta = [sum(duran[:i + 1]) / self.vuelta_s for i in range(len(duran))] or [1.0]
 
     @property
     def quieta(self) -> bool:
         return len(set(self.pasos)) == 1
 
     def cuadro(self, t: float) -> list[RGB]:
-        n = len(self.pasos)
-        colores = []
-        for led in range(ARO if self.gira else 1):
-            lugar = (t / self.vuelta_s + led / ARO) % 1 * n
-            paso = int(lugar) % n
-            resto = 0.0 if self.salta else lugar - int(lugar)
-            colores.append(_entre(self.pasos[paso], self.pasos[(paso + 1) % n], resto * resto * (3 - 2 * resto)))
-        return colores
+        return [self._color((t / self.vuelta_s * rapidez + corrido) % 1) for rapidez, corrido in self.recorrido]
+
+    def _color(self, lugar: float) -> RGB:
+        """El de un punto de la vuelta (0 a 1)."""
+        paso = next((i for i, hasta in enumerate(self.hasta) if lugar < hasta), len(self.pasos) - 1)
+        desde = self.hasta[paso - 1] if paso else 0.0
+        resto = 0.0 if self.salta else min(1.0, (lugar - desde) / (self.hasta[paso] - desde))
+        return _entre(self.pasos[paso], self.pasos[(paso + 1) % len(self.pasos)], resto * resto * (3 - 2 * resto))
 
 
 def ecualizador(niveles: tuple[float, ...], tono: float, estilo: str) -> list[RGB]:

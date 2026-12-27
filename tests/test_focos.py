@@ -164,6 +164,11 @@ class EscenasTests(unittest.TestCase):
         self.assertEqual(vela[8:20], "000000000000")  # pasos en blanco: sin HSV
         for nombre in focos.TODAS_LAS_ESCENAS:
             self.assertEqual(focos._escena_de(focos.datos_escena(nombre)), nombre)
+            self.assertLessEqual(len(focos.datos_escena(nombre)), 2 + 26 * 8)  # más de 8 pasos, el foco no los acepta
+        # Los números que ya tienen guardados los focos no se corren (2026-12-27: se sumaron escenas al final).
+        self.assertEqual((focos.datos_escena("arcoiris")[:2], focos.datos_escena("respirar")[:2]), ("08", "10"))
+        tormenta = focos.datos_escena("tormenta")
+        self.assertEqual((tormenta[2:4], tormenta[28:30]), ("37", "06"))  # el relámpago dura una décima
         with self.assertRaises(ValueError):
             focos.datos_escena("disco")
 
@@ -185,6 +190,11 @@ class DetectarTests(Base):
             "poné la luz blanca": ("lights_control", {"action": "white"}),
             "¿Está prendida la luz?": ("lights_status", {}),
             "Poné la escena lectura": ("lights_control", {"action": "scene", "scene": "lectura"}),
+            "Poné la luz en aurora boreal": ("lights_control", {"action": "scene", "scene": "aurora"}),
+            "Escena neón": ("lights_control", {"action": "scene", "scene": "neon"}),
+            "Modo navidad": ("lights_control", {"action": "scene", "scene": "navidad"}),
+            "Poné las luces en modo tormenta": ("lights_control", {"action": "scene", "scene": "tormenta"}),
+            "Efecto Matrix": ("lights_control", {"action": "scene", "scene": "matrix"}),
             "modo fiesta": ("lights_control", {"action": "scene", "scene": "fiesta"}),
             "poné la luz en modo arcoíris": ("lights_control", {"action": "scene", "scene": "arcoiris"}),
             "efecto fuego en la luz del cuarto": ("lights_control", {"action": "scene", "scene": "fuego", "light": "cuarto"}),
@@ -1460,7 +1470,8 @@ class VistaTests(Base):
                       "nube": True, "musica": {"activa": False, "focos": []}})
         self.root.update()
         self.assertEqual(vista.seleccion, "a")
-        self.assertIn("●", vista.tarjetas_escena["fuego"][2].cget("text"))
+        marcadas = [n for n, piezas in vista.tarjetas_escena.items() if piezas[2].cget("fg") == jarvis_ui_luces.t.CYAN]
+        self.assertEqual(marcadas, ["fuego"])
         self.assertEqual({c: (f.nombre.cget("text"), f.detalle.cget("text")) for c, f in vista.filas.items()},
                          {"todas": ("Todas las luces", "1 de 2 prendidas"), "a": ("Cuarto", "Fuego · 70 %"),
                           "b": ("Living", "No responde")})
@@ -1603,6 +1614,61 @@ class VistaTests(Base):
         self.assertNotEqual(segmentos(vista.aro), antes)
         pintar(luz("quieta", modo="escena", escena="lectura"))
         self.assertIsNone(vista._cuadro)
+
+    def test_las_escenas_son_ventiladores_andando(self):
+        """2026-12-27, pedido del usuario: cada tarjeta es un ventilador RGB con la animación de su escena."""
+        import jarvis_ui_luces
+
+        app = Mock()
+        app._ui_button = lambda padre, texto, comando, fg=None: tk.Button(padre, text=texto, command=comando)
+        self.root.geometry("680x700")
+        pagina = tk.Frame(self.root)
+        pagina.pack(fill="both", expand=True)
+        jarvis_ui_luces.construir(app, pagina)
+        vista = app._vista_luces
+        vista.pintar({"focos": [{"id": "a", "nombre": "PC", "lugar": "", "estado": None, "error": None}], "nube": True,
+                      "musica": {"activa": False, "focos": []}})
+        v = vista.ventiladores
+        pintados = []
+        original = v.pintar
+        v.pintar = lambda claves, ahora: (pintados.append(claves), original(claves, ahora))
+
+        def hasta(que):
+            limite = time.monotonic() + 8
+            while not que() and time.monotonic() < limite:
+                self.root.update()
+                time.sleep(0.01)
+            return que()
+
+        self.assertTrue(hasta(lambda: len(pintados) > 3))
+        self.assertEqual(set(v.lienzos), set(focos.TODAS_LAS_ESCENAS))
+        self.assertIn("noche", pintados[-1])
+        self.assertNotIn("luna", pintados[-1])  # quedó abajo, fuera de la vista: no se pinta
+        self.assertTrue(hasta(lambda: vista.lienzo.yview_moveto(1) or "luna" in pintados[-1] and "noche" not in pintados[-1]))
+        app._jugando = True  # con un juego abierto quedan quietos
+        self.assertTrue(hasta(lambda: v._proximo is not None and v.quieto()))
+        self._repintada()
+        antes = len(pintados)
+        self._repintada()
+        self.assertEqual(len(pintados), antes)
+        app._jugando = False
+        self.assertTrue(hasta(lambda: len(pintados) > antes))
+        vista.contenido.configure(height=200)  # quedó corto sin que ningún evento avise: se corrige solo
+        self.assertTrue(hasta(lambda: vista.contenido.winfo_height() >= vista.paginas["escenas"].winfo_reqheight() > 200))
+        vista._mostrar_pestana("color")
+        self._repintada()
+        self.assertEqual(v.a_la_vista(), [])
+
+    def test_el_ventilador_dibujado(self):
+        import jarvis_ui_ventilador as ventilador
+
+        rojo, azul = ventilador.cuadros(48, [[(255, 0, 0)], [(0, 0, 0)] * 8 + [(0, 0, 255)] * 8], 0.0, (1, 2, 3))
+        self.assertEqual((rojo.shape, tuple(rojo[0, 0])), ((48, 48, 3), (1, 2, 3)))  # la esquina, del color de la tarjeta
+        self.assertGreater(rojo[24, 4, 0], 200)  # el aro, a la izquierda
+        self.assertGreater(int(azul[24, 4, 2]), int(azul[24, 43, 2]) + 150)  # solo la mitad izquierda prendida
+        self.assertLess(rojo[24, 24].max(), 60)  # el centro, negro
+        girado, = ventilador.cuadros(48, [[(255, 0, 0)]], 0.5, (1, 2, 3))
+        self.assertTrue((girado != rojo).any())  # las aspas se movieron
 
     def _repintada(self):
         limite = time.monotonic() + 0.2

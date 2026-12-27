@@ -93,6 +93,30 @@ class RecordingTests(unittest.TestCase):
         self.assertEqual(len(bloques), ww.PREVIO_FRASE + 11 + silencio)
         self.assertEqual(len(mic.bloques), 20 - silencio + 5)  # lo que sigue no entra
 
+    def test_the_model_is_cleaned_once_and_not_on_every_block(self) -> None:
+        """2026-12-27: con la escucha continua se limpiaba en cada bloque y usaba casi un núcleo entero todo el tiempo."""
+        leidos, limpiezas = [], []
+        modo = {"continua": True}
+        detector = ww.DetectorPalabraActivacion(queue.Queue(), lambda: True, continua=lambda: modo["continua"],
+                                                microfono_actual=lambda: "")
+        detector._modelo = Mock()
+        detector._modelo.predict.return_value = {}
+        detector._modelo.reset.side_effect = lambda: limpiezas.append(len(leidos))
+
+        def leer(_n, exception_on_overflow=False):
+            leidos.append(1)
+            modo["continua"] = not 30 <= len(leidos) < 40  # del 30 al 39 escucha «Hey Jarvis»
+            if len(leidos) == 80:
+                detector.stop()
+            return _bloque(0)
+
+        audio = Mock()
+        audio.open.return_value.read = leer
+        with patch.dict("sys.modules", {"pyaudio": Mock(PyAudio=lambda: audio)}):
+            detector._escuchar()
+        self.assertEqual(detector._modelo.predict.call_count, 10)
+        self.assertEqual(limpiezas, [40])  # una sola vez, al volver: que no quede con lo que oyó antes
+
     @patch("jarvis_wakeword.guardar_wav")
     def test_phrase_is_dropped_when_listening_pauses_midway(self, guardar: Mock) -> None:
         """2026-12-02: una frase empezada antes de que WhatsApp grabara un audio se terminaba y transcribía."""
