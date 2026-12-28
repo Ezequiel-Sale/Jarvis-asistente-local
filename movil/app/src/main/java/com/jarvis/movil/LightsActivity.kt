@@ -1,13 +1,7 @@
 package com.jarvis.movil
 
 import android.content.res.ColorStateList
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.RadialGradient
-import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -63,6 +57,8 @@ class LightsActivity : JarvisActivity() {
     private var colorLevel = 100
     private var hue = 200
     private var renderedKey = ""
+    private val fans = mutableListOf<FanView>()  // los de la página Escenas; andan mientras se ven
+    private val fanSpin = FanSpin(fans)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -198,6 +194,7 @@ class LightsActivity : JarvisActivity() {
     override fun onStart() {
         super.onStart()
         val client = jarvisApi() ?: return finish()
+        fanSpin.start()
         val mine = ++generation
         thread(name = "luces") {
             while (mine == generation) {
@@ -216,6 +213,7 @@ class LightsActivity : JarvisActivity() {
 
     override fun onStop() {
         super.onStop()
+        fanSpin.stop()
         generation++
     }
 
@@ -454,6 +452,7 @@ class LightsActivity : JarvisActivity() {
                 if (active) null else getColor(R.color.border), 22)
         }
         modeBody.removeAllViews()
+        fans.clear()
         when (mode) {
             "white" -> renderWhite(state)
             "color" -> renderColor(state)
@@ -568,51 +567,55 @@ class LightsActivity : JarvisActivity() {
         val current = if (state?.optBoolean("encendida") == true && state.optString("modo") == "escena")
             state.optString("escena") else ""
         val scenes = data?.optJSONArray("scenes") ?: JSONArray()
+        // Arriba de las escenas, como en la PC: abajo quedaba lejos.
+        modeBody.addView(label("VELOCIDAD DE LOS EFECTOS"))
+        modeBody.addView(slider(speed, 1, null) {
+            speed = it
+            renderMode()  // los ventiladores toman la velocidad nueva
+            if ((0 until scenes.length()).any { j -> scenes.getJSONObject(j).optString("key") == current &&
+                    scenes.getJSONObject(j).optBoolean("effect") }) send(sceneBody(current))
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        // Cada escena es un ventilador RGB andando con sus colores, como en la PC (2026-12-28).
+        val routes = data?.optJSONObject("routes")
+        val columns = maxOf(3, (resources.displayMetrics.widthPixels - dp(64)) / dp(120))
         var row: LinearLayout? = null
         for (i in 0 until scenes.length()) {
-            if (i % 2 == 0) {
+            if (i % columns == 0) {
                 row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                modeBody.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+                modeBody.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
             val scene = scenes.getJSONObject(i)
             val key = scene.optString("key")
             val chosen = key == current
+            val back = getColor(if (chosen) R.color.panel_light else R.color.panel)
             val tile = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = touchable(getColor(R.color.panel), getColor(if (chosen) R.color.cyan else R.color.border), 12)
-                setPadding(dp(1), dp(1), dp(1), dp(1))
-                clipToOutline = true
+                background = touchable(back, getColor(if (chosen) R.color.cyan else R.color.border), 12)
+                setPadding(dp(8), dp(8), dp(8), dp(6))
                 isClickable = true
-                setOnClickListener {
-                    val body = JSONObject().put("action", "scene").put("scene", key).put("speed", speed)
-                    if (key == "respirar") body.put("color", hexOfHue(hue))
-                    send(body)
-                }
+                isSelected = chosen
+                setOnClickListener { send(sceneBody(key)) }
             }
-            val colors = scene.optJSONArray("colors") ?: JSONArray()
-            tile.addView(Strip(this, IntArray(colors.length()) { Color.parseColor(colors.getString(it)) }),
-                LinearLayout.LayoutParams(-1, dp(40)))
+            val color = if (key == "respirar") Color.HSVToColor(floatArrayOf(hue.toFloat(), 1f, 1f)) else null
+            tile.addView(FanView(this, FanScene.from(scene, routes, speed, color), back).also { fans.add(it) },
+                LinearLayout.LayoutParams(-1, -2))
             tile.addView(TextView(this).apply {
-                text = scene.optString("name") + if (chosen) "  ●" else ""
-                textSize = 14f
+                text = scene.optString("name")
+                textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(getColor(R.color.text))
-                setPadding(dp(12), dp(8), dp(12), dp(10))
-            })
-            row!!.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i % 2 == 0) marginEnd = dp(10) })
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setAutoSizeTextTypeUniformWithConfiguration(8, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                setTextColor(getColor(if (chosen) R.color.cyan else R.color.text))
+            }, LinearLayout.LayoutParams(-1, dp(24)).apply { topMargin = dp(4) })
+            row!!.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i % columns < columns - 1) marginEnd = dp(8) })
         }
-        if (scenes.length() % 2 == 1) row?.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        modeBody.addView(label("VELOCIDAD DE LOS EFECTOS"))
-        modeBody.addView(slider(speed, 1, null) {
-            speed = it
-            if (state?.optString("modo") == "escena" && current.isNotEmpty() && scenes.let { s ->
-                    (0 until s.length()).any { j -> s.getJSONObject(j).optString("key") == current &&
-                        s.getJSONObject(j).optBoolean("effect") } }) {
-                val body = JSONObject().put("action", "scene").put("scene", current).put("speed", speed)
-                if (current == "respirar") body.put("color", hexOfHue(hue))
-                send(body)
-            }
-        })
+        val missing = (columns - scenes.length() % columns) % columns
+        for (n in 1..missing) row?.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { if (n < missing) marginEnd = dp(8) })
+    }
+
+    private fun sceneBody(key: String): JSONObject = JSONObject().put("action", "scene").put("scene", key).put("speed", speed).apply {
+        if (key == "respirar") put("color", hexOfHue(hue))
     }
 
     // --- Ayudas ----------------------------------------------------------------------------
@@ -659,17 +662,6 @@ class LightsActivity : JarvisActivity() {
         (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt())
 
     private fun hexOfHue(h: Int): String = "#%06x".format(Color.HSVToColor(floatArrayOf(h.toFloat(), 1f, 1f)) and 0xFFFFFF)
-
-    /** Tira con los colores de una escena, en degradé. */
-    private class Strip(context: LightsActivity, private val colors: IntArray) : View(context) {
-        private val paint = Paint()
-
-        override fun onDraw(canvas: Canvas) {
-            val list = when (colors.size) { 0 -> intArrayOf(Color.DKGRAY, Color.DKGRAY); 1 -> intArrayOf(colors[0], colors[0]); else -> colors }
-            paint.shader = LinearGradient(0f, 0f, width.toFloat(), 0f, list, null, Shader.TileMode.CLAMP)
-            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-        }
-    }
 }
 
 /** Selector de arriba de AURA: HABITACIÓN · LUCES · ENCHUFES · TELE · CÁMARAS (cada una es su pantalla; se recuerda la última). */

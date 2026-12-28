@@ -155,7 +155,9 @@ class FocosMixin:
                       "game": datos["musica"].get("juego"), "style": datos["musica"]["estilo"], "styles": [
                           {"key": k, "name": jarvis_focos_musica.NOMBRES_ESTILO[k]} for k in jarvis_focos_musica.ESTILOS]},
             "scenes": [{"key": n, "name": jarvis_focos.NOMBRES_ESCENA[n], "effect": n in jarvis_focos.EFECTOS,
-                        "colors": jarvis_focos.colores_escena(n)} for n in jarvis_focos.TODAS_LAS_ESCENAS],
+                        "colors": jarvis_focos.colores_escena(n), "fan": jarvis_ventiladores.escena_para_celular(n)}
+                       for n in jarvis_focos.TODAS_LAS_ESCENAS],
+            "routes": jarvis_ventiladores.recorridos_para_celular(),
             "colors": [{"name": n, "hex": "#%02x%02x%02x" % rgb} for n, rgb in jarvis_focos.COLORES.items()
                        if n not in ("morado", "cian")],
             "cloud": datos["nube"],

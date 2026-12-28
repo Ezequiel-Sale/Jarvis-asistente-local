@@ -243,6 +243,21 @@ class Escena:
         return _entre(self.pasos[paso], self.pasos[(paso + 1) % len(self.pasos)], resto * resto * (3 - 2 * resto))
 
 
+def recorridos_para_celular() -> dict[str, list]:
+    return {nombre: [[rapidez, round(corrido, 4)] for rapidez, corrido in lista] for nombre, lista in _RECORRIDOS.items()}
+
+
+def escena_para_celular(nombre: str) -> dict:
+    """Lo que necesita la app para dibujar una escena en su ventilador (2026-12-28). ``lap``: lo que dura la vuelta con la
+    velocidad en 1 y en 100; ``route``: cuál de ``recorridos_para_celular``."""
+    import jarvis_focos
+
+    lenta, rapida = (Escena(jarvis_focos.datos_escena(nombre, velocidad)) for velocidad in (1, 100))
+    media = Escena(jarvis_focos.datos_escena(nombre))
+    return {"steps": ["#%02x%02x%02x" % paso for paso in media.pasos], "until": [round(hasta, 4) for hasta in media.hasta],
+            "jumps": media.salta, "lap": [round(lenta.vuelta_s, 2), round(rapida.vuelta_s, 2)], "route": media.movimiento}
+
+
 def ecualizador(niveles: tuple[float, ...], tono: float, estilo: str) -> list[RGB]:
     """Las bandas de la música en el aro: los graves en un punto y los agudos en el opuesto, igual por los dos lados."""
     ultima = len(niveles) - 1

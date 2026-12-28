@@ -1397,6 +1397,22 @@ class MovilTests(Base):
         self.assertEqual(datos["lights"][0]["name"], "Cuarto")
         self.assertEqual(len(datos["scenes"]), len(focos.TODAS_LAS_ESCENAS))
         self.assertEqual(datos["scenes"][0]["colors"], focos.colores_escena("noche"))
+        # Cada escena lleva lo que la app necesita para mover su ventilador igual que en la PC (2026-12-28).
+        import jarvis_ventiladores
+
+        json.dumps(datos)
+        for escena in datos["scenes"]:
+            with self.subTest(escena=escena["key"]):
+                fan = escena["fan"]
+                de_verdad = jarvis_ventiladores.Escena(focos.datos_escena(escena["key"]))
+                self.assertEqual(len(fan["steps"]), len(fan["until"]))
+                self.assertEqual((fan["until"][-1], fan["jumps"]), (1, de_verdad.salta))
+                self.assertGreaterEqual(fan["lap"][0], fan["lap"][1])
+                recorrido = datos["routes"][fan["route"]]
+                self.assertEqual(len(recorrido), len(de_verdad.recorrido))
+                for (rapidez, corrido), (real, real_corrido) in zip(recorrido, de_verdad.recorrido):
+                    self.assertEqual(rapidez, real)
+                    self.assertAlmostEqual(corrido, real_corrido, 3)
         self.assertEqual([e["key"] for e in datos["music"]["styles"]], list(musica.ESTILOS))
         self.assertEqual(datos["music"]["chosen"], ["a"])
 
