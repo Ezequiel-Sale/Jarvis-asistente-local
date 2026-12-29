@@ -219,6 +219,28 @@ class PreloadTests(unittest.TestCase):
         JarvisApp._preload_llm(host, "micrófono")
         self.assertEqual(hilo.call_count, 1)
 
+    def test_the_play_button_frees_the_model_before_the_game_appears(self) -> None:
+        """2026-12-29: con el lanzador del GTA VI abierto, la IA seguía en la placa."""
+        host = SimpleNamespace(ESPERA_DEL_JUEGO=600.0, PRECARGA_INTERVALO=60.0, games_watcher=None)
+        directo = lambda target, **_: SimpleNamespace(start=target)
+        with patch("threading.Thread", side_effect=directo), patch("time.sleep") as dormir, \
+                patch("jarvis_agent.precargar_modelo") as precargar, patch("jarvis_agent.descargar_modelo") as descargar:
+            JarvisApp._juego_pedido(host, "DSX")  # una utilidad: no se juega con eso
+            descargar.assert_not_called()
+            JarvisApp._preload_llm(host, "palabra de activación")
+            self.assertEqual(precargar.call_count, 1)
+            with patch("jarvis_agent.consulta_en_curso", side_effect=[True, False]):
+                JarvisApp._juego_pedido(host, "Grand Theft Auto VI")
+            dormir.assert_called_once()  # la abrió la IA: primero termina de contestar
+            descargar.assert_called_once_with()
+            host._last_llm_preload = -1e9
+            JarvisApp._preload_llm(host, "palabra de activación")
+            self.assertEqual(precargar.call_count, 1)  # está por aparecer el juego: no se vuelve a cargar
+            host._preload_llm = lambda motivo: JarvisApp._preload_llm(host, motivo)
+            with patch("jarvis_stt_gpu.reanudar"):
+                JarvisApp._restore_gpu_after_game(host)
+            self.assertEqual(precargar.call_count, 2)  # al cerrarlo vuelve enseguida
+
     def test_works_with_the_real_game_watcher(self) -> None:
         # Con un Mock, «jugando()» parecía bien; en el vigilante real es una propiedad (fallaba
         # «'set' object is not callable» al decir «Hey Jarvis»).

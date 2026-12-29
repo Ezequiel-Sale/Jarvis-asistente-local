@@ -74,6 +74,8 @@ portadas/
 juegos_cache.json
 juegos_ejecutables.json
 juegos_ejecutables.tmp
+juegos_afuera.json
+juegos_afuera.tmp
 juegos_cache.tmp
 apps_inicio.json
 apps_inicio.tmp

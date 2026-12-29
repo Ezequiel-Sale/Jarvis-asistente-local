@@ -37,6 +37,7 @@ import numpy as np
 
 import jarvis_focos as focos_mod
 import jarvis_focos_musica as musica
+import jarvis_games_watch
 import jarvis_ventiladores
 
 LECTURAS_PARA_MEDIR = 3
@@ -480,12 +481,20 @@ def juego_abierto(perfil: Perfil) -> bool:
     return Ventana(perfil).buscar() is not None
 
 
+_raices: list | None = None
+
+
+def _procesos_del_juego(perfil: Perfil) -> set[int]:
+    """Los que ``jarvis_games_watch`` reconoce por la carpeta o por el lanzador, se llamen como se llamen (2026-12-29)."""
+    global _raices
+    if _raices is None:
+        _raices = jarvis_games_watch.carpetas_de_juegos()
+    return {pid for juego, pids in jarvis_games_watch.juegos_en_procesos(_raices).items() if perfil_de(juego) is perfil
+            for pid in pids}
+
+
 # Un video o una nota sobre el juego también lleva su nombre en el título. No se exige que el programa esté en la carpeta
 # del juego: el lanzador puede correrlo desde otro lado.
-NO_SON_JUEGOS = frozenset({"brave", "chrome", "msedge", "firefox", "opera", "vlc", "mpc-hc64", "discord", "obs64", "explorer",
-                           "notepad", "code", "claude", "jarvis", "steamwebhelper", "spotify", "photos", "applicationframehost"})
-
-
 def _es_de_un_juego(pid: int) -> bool:
     import psutil
 
@@ -493,7 +502,7 @@ def _es_de_un_juego(pid: int) -> bool:
         nombre = psutil.Process(pid).name().casefold().removesuffix(".exe")
     except (psutil.Error, OSError):
         return False
-    return nombre not in NO_SON_JUEGOS
+    return nombre not in jarvis_games_watch.NO_SON_JUEGOS
 
 
 class Ventana:
@@ -503,6 +512,13 @@ class Ventana:
         self.perfil = perfil
         self._ventana: int | None = None
         self._programa = 0
+        self._pids: set[int] = set()
+        self._pids_de = -1e9  # cuándo se miraron
+
+    def _del_juego(self) -> set[int]:
+        if time.monotonic() - self._pids_de >= REVISAR_PROGRAMAS_S:  # se busca varias veces por segundo
+            self._pids, self._pids_de = _procesos_del_juego(self.perfil), time.monotonic()
+        return self._pids
 
     @staticmethod
     def _programa_de(ventana) -> int:
@@ -519,6 +535,8 @@ class Ventana:
 
         user32 = ctypes.windll.user32
         encontrada = None
+        otras: list[tuple[int, int, int]] = []  # del programa del juego, con cualquier título: (superficie, ventana, programa)
+        del_juego = self._del_juego()
 
         @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         def revisar(ventana, _dato):
@@ -529,9 +547,15 @@ class Ventana:
                 programa = self._programa_de(ventana)
                 if _es_de_un_juego(programa):
                     encontrada, self._programa = ventana, programa
+            elif del_juego and user32.IsWindowVisible(wintypes.HWND(ventana)):
+                programa, marco = self._programa_de(ventana), wintypes.RECT()
+                if programa in del_juego and user32.GetWindowRect(wintypes.HWND(ventana), ctypes.byref(marco)):
+                    otras.append(((marco.right - marco.left) * (marco.bottom - marco.top), ventana, programa))
             return encontrada is None
 
         user32.EnumWindows(revisar, 0)
+        if encontrada is None and otras:
+            _, encontrada, self._programa = max(otras)
         self._ventana = encontrada
         return encontrada
 

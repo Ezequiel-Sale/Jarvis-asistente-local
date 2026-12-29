@@ -1293,6 +1293,17 @@ class JuegoTests(Base):
         for nombre in ("LanzadorDelJuego.exe", "GTA5.exe", "Jarvis.exe", "brave.exe"):
             self.assertFalse(juego.GTA6.programa.match(nombre), nombre)
 
+    def test_reconoce_el_juego_que_abrio_su_lanzador(self):
+        """2026-12-29: el programa y el título cambiaron con una actualización del lanzador."""
+        with patch.object(juego, "_raices", []), patch.object(
+                juego.jarvis_games_watch, "juegos_en_procesos",
+                return_value={"Grand Theft Auto VI": {41, 42}, "Elden Ring": {7}}) as leer:
+            self.assertEqual(juego._procesos_del_juego(juego.GTA6), {41, 42})
+            ventana = juego.Ventana(juego.GTA6)
+            self.assertEqual(ventana._del_juego(), {41, 42})
+            ventana._del_juego()
+            self.assertEqual(leer.call_count, 2)  # la ventana no lo busca en cada lectura
+
     def _hasta(self, condicion, segundos=4):
         limite = time.monotonic() + segundos
         while not condicion():

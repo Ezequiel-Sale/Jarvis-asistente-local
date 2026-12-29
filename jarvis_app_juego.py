@@ -38,11 +38,34 @@ class JuegoMixin:
             vigilante = getattr(self, "games_watcher", None)
             if vigilante is not None and vigilante.jugando:  # propiedad: conjunto de juegos abiertos
                 return
+            if ahora < self.__dict__.get("_juego_pedido_hasta", 0.0):  # tocó JUGAR y el juego está por aparecer
+                return
             self._last_llm_preload = ahora
             logging.debug("Precarga del modelo de lenguaje (%s).", motivo)
             threading.Thread(target=jarvis_agent.precargar_modelo, name="JarvisPrecargaLLM", daemon=True).start()
         except Exception:
             logging.exception("No se pudo precargar el modelo de lenguaje.")
+
+    # Desde que se toca JUGAR, cuánto se espera al juego sin precargar la IA (el lanzador puede quedar abierto un rato).
+    ESPERA_DEL_JUEGO = 600.0
+
+    def _juego_pedido(self, juego: str) -> None:
+        """Al tocar JUGAR (o pedirlo por voz o desde el celular): la IA sale de la placa sin esperar a que aparezca la
+        ventana del juego (2026-12-29: con el lanzador del GTA VI abierto seguía cargada). La voz a texto queda hasta
+        entonces, y una pregunta a la IA la vuelve a cargar. DSX y las demás utilidades no son un juego."""
+        if juego.lower() in jarvis_games_watch.CARPETAS_IGNORADAS:
+            return
+        self._juego_pedido_hasta = time.monotonic() + self.ESPERA_DEL_JUEGO
+
+        def soltar() -> None:
+            limite = time.monotonic() + 60
+            while jarvis_agent.consulta_en_curso():  # el juego lo abrió la propia IA: que termine de contestar
+                if time.monotonic() > limite:
+                    return  # se libera igual cuando aparezca el juego
+                time.sleep(0.5)
+            jarvis_agent.descargar_modelo()
+
+        threading.Thread(target=soltar, name="JarvisSueltaIA", daemon=True).start()
 
     def _free_gpu_for_game(self) -> None:
         """Al abrir un juego, saca de la tarjeta los modelos de Ollama (~10 GB) y la voz a texto
@@ -66,7 +89,7 @@ class JuegoMixin:
             jarvis_stt_gpu.reanudar(core.CARPETA_STT_GPU)
 
         threading.Thread(target=recargar, name="JarvisRecargaGPU", daemon=True).start()
-        self._last_llm_preload = -1e9
+        self._last_llm_preload, self._juego_pedido_hasta = -1e9, 0.0
         self._preload_llm("fin del juego")
 
     def _game_quiet_enabled(self) -> bool:

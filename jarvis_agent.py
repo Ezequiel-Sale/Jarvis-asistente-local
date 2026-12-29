@@ -451,6 +451,11 @@ def modelos_cargados() -> list[str]:
         return []
 
 
+def consulta_en_curso() -> bool:
+    """¿La IA está contestando algo ahora?"""
+    return _consultas_en_curso > 0
+
+
 def descargar_modelo(modelos: Sequence[str] | None = None) -> list[str]:
     """Saca de la GPU los modelos cargados (al abrir un juego). Devuelve los que descargó.
 

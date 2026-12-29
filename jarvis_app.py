@@ -452,6 +452,7 @@ class JarvisApp(
             self.metricas = None
         self._iniciar_consumo()  # jarvis_app_enchufes
         self._iniciar_energia()  # jarvis_app_energia: PC, monitores, tele y focos
+        jarvis_games_watch.AFUERA.configurar(core.APP_DIR / "juegos_afuera.json")
         self.games_watcher = jarvis_games_watch.VigilanteJuegos(self.events)
         self.games_watcher.start()
         core.configurar_ia_en_pausa(lambda: self.games_watcher.jugando)

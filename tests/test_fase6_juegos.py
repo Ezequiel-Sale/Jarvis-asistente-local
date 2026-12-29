@@ -76,6 +76,78 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(g.juegos_abiertos([]), {"B"})
 
 
+class _Proceso:
+    def __init__(self, pid, exe, padre=None, *, memoria=6_000_000_000, empezo=1.0):
+        self.info, self._padre, self._memoria, self._empezo = {"pid": pid, "exe": exe}, padre, memoria, empezo
+
+    def exe(self):
+        if self.info["exe"] is None:
+            raise g.psutil.AccessDenied(self.info["pid"])
+        return self.info["exe"]
+
+    def parent(self):
+        return self._padre
+
+    def create_time(self):
+        return self._empezo
+
+    def memory_info(self):
+        return unittest.mock.Mock(rss=self._memoria)
+
+
+class LauncherTests(unittest.TestCase):
+    """2026-12-29: el lanzador del GTA VI empezó a correr el juego desde AppData, con otro nombre, y Jarvis no lo vio."""
+
+    AFUERA = r"C:\Users\Alguien\AppData\Local\motor\motor.exe"
+
+    def setUp(self) -> None:
+        self.afuera = g.JuegosDeAfuera()
+        self.lanzador = _Proceso(1, r"C:\Games\Un Juego\UnJuegoLauncher.exe")
+        self.consola = _Proceso(2, r"C:\Windows\System32\cmd.exe", self.lanzador)
+
+    def _leer(self, *procesos, ventanas=()) -> dict:
+        with unittest.mock.patch.object(g, "AFUERA", self.afuera), \
+                unittest.mock.patch.object(g, "procesos_con_ventana", return_value=set(ventanas)), \
+                unittest.mock.patch.object(g.psutil, "process_iter", return_value=list(procesos)):
+            return g.juegos_en_procesos(RAICES)
+
+    def test_what_the_launcher_opened_is_the_game(self) -> None:
+        juego = _Proceso(3, self.AFUERA, self.consola)
+        self.assertEqual(self._leer(self.lanzador, self.consola, ventanas={1}), {})  # solo el lanzador: no se juega
+        self.assertEqual(self._leer(self.lanzador, self.consola, juego, ventanas={1, 3}), {"Un Juego": {3}})
+        self.assertEqual(self._leer(self.lanzador, self.consola, juego, ventanas={1}), {"Un Juego": {3}})  # cargando
+        protegido = _Proceso(4, None, self.lanzador)
+        self.assertEqual(self._leer(_Proceso(5, self.AFUERA, protegido), ventanas={5}), {"Un Juego": {5}})
+
+    def test_other_things_a_launcher_opens_are_not_the_game(self) -> None:
+        for exe in (r"C:\Program Files\BraveSoftware\brave.exe", r"C:\Windows\System32\msinfo32.exe",
+                    r"C:\Users\Alguien\AppData\Local\motor\motor-launcher.exe", r"C:\x\CrashReporter.exe", ""):
+            with self.subTest(exe=exe):
+                self.assertEqual(self._leer(_Proceso(3, exe, self.lanzador), ventanas={3}), {})
+        suelto = _Proceso(3, self.AFUERA, _Proceso(9, r"C:\Windows\explorer.exe"))
+        self.assertEqual(self._leer(suelto, ventanas={3}), {})
+        de_wallpaper = _Proceso(3, self.AFUERA, _Proceso(9, str(RAICES[0] / "wallpaper_engine" / "wallpaper64.exe")))
+        self.assertEqual(self._leer(de_wallpaper, ventanas={3}), {})
+
+    def test_a_reused_process_number_is_looked_up_again(self) -> None:
+        chico = {"memoria": 1_000_000}
+        self.assertEqual(self._leer(_Proceso(3, self.AFUERA, self.consola, **chico), ventanas={3}), {"Un Juego": {3}})
+        self.assertEqual(self._leer(_Proceso(3, r"C:\x\otro.exe", None, empezo=2.0), ventanas={3}), {})
+        self.assertEqual(self._leer(_Proceso(7, self.AFUERA, None, **chico), ventanas={7}), {})  # chico: no se recordó
+
+    def test_the_game_is_remembered_without_its_launcher(self) -> None:
+        with tempfile.TemporaryDirectory() as carpeta:
+            archivo = Path(carpeta) / "juegos_afuera.json"
+            self.afuera.configurar(archivo)
+            self._leer(_Proceso(3, self.AFUERA, self.consola), ventanas={3})
+            self.afuera = g.JuegosDeAfuera()  # Jarvis se reinició y el lanzador ya no está
+            self.afuera.configurar(archivo)
+            self.assertEqual(self._leer(_Proceso(8, self.AFUERA.upper()), ventanas={8}), {"Un Juego": {8}})
+            archivo.write_text("[roto", encoding="utf-8")
+            with self.assertLogs(level="WARNING"):
+                g.JuegosDeAfuera().configurar(archivo)
+
+
 class WatcherTests(unittest.TestCase):
     def _vigilante(self, lecturas):
         eventos: queue.Queue = queue.Queue()

@@ -693,6 +693,7 @@ class HerramientasMixin:
     def _tool_launch_game(self, name: str) -> str:
         folder_name, executable = localizar_ejecutable_juego(name)
         iniciar_ejecutable_juego(executable)
+        self._juego_pedido(folder_name)
         texto = f"Inicié {folder_name} con {executable.name}."
         acciones = self._run_game_actions(folder_name)  # «⚙ ACCIONES» de la página Juegos
         if acciones:
