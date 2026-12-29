@@ -12,7 +12,7 @@ import jarvis_app
 import jarvis_barra as b
 import jarvis_floating
 
-LEJOS = 20_000  # fuera de todas las pantallas
+LEJOS = -20_000  # fuera de todas las pantallas (negativo: tests/correr.py respeta el lugar pedido)
 UNA = (LEJOS, 1392, LEJOS + 2560, 1440)
 OTRA = (LEJOS + 3000, 1032, LEJOS + 4920, 1080)
 
@@ -69,6 +69,15 @@ class _Windows:
     raton = staticmethod(lambda: (0, 0))
     preparar = borde = staticmethod(lambda *_a: None)
 
+    # Las ventanas del campo sí son de verdad (lejos de las pantallas): se miden y se mueven con el código real.
+    real = b.Windows()
+
+    def donde_esta(self, hwnd):
+        return self.real.donde_esta(hwnd)
+
+    def mover(self, hwnd, sitio):
+        self.real.mover(hwnd, sitio)
+
     def levantar(self, hwnd):
         self.levantadas.append(hwnd)
 
@@ -114,6 +123,35 @@ class CamposTests(_ConCampos):
         del self.w.lista[102]  # se apagó el monitor
         self.c.acomodar()
         self.assertEqual(set(self.c.campos), {101})
+
+    def test_vuelve_a_su_lugar_si_windows_lo_dejo_en_otro(self):
+        """2026-12-28: tras reiniciarse el Explorador quedó encima de los íconos de la bandeja."""
+        self.c.acomodar()
+        self.pasar()
+        campo = self.c.campos[101]
+        bien = campo.sitio[:4]
+        self.assertEqual(self.w.real.donde_esta(campo.hwnd), bien)
+        self.w.real.mover(campo.hwnd, (bien[0] + 188, *bien[1:]))  # sin que Tk ni Jarvis se lo hayan pedido
+        self.assertNotEqual(self.w.real.donde_esta(campo.hwnd), bien)
+        with self.assertLogs(level="WARNING") as registro:
+            for _ in range(3):
+                self.c.acomodar()
+                self.pasar(20)
+        self.assertEqual(self.w.real.donde_esta(campo.hwnd), bien)
+        self.assertEqual(len(registro.output), 1)
+        self.assertEqual(campo.corrido, 0)
+
+    def test_se_corre_cuando_vuelven_los_iconos_de_la_bandeja(self):
+        self.w.bandeja = lambda _h: UNA[0] + 2430  # el Explorador recién volvió: solo está el reloj
+        self.c.acomodar()
+        self.pasar(20)
+        self.w.bandeja = lambda _h: UNA[0] + 2242
+        with self.assertNoLogs(level="WARNING"):
+            for _ in range(3):
+                self.c.acomodar()
+                self.pasar(20)
+        x, _y, ancho, _alto = self.w.real.donde_esta(self.c.campos[101].hwnd)
+        self.assertEqual(x + ancho, UNA[0] + 2242 - b.MARGEN)
 
     def test_pantalla_completa_lo_esconde_solo_ahi(self):
         self.c.acomodar()

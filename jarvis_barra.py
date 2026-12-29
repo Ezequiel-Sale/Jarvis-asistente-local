@@ -11,6 +11,8 @@ Windows 11 no deja meter nada dentro de su barra: cada campo es una ventanita pr
 - **No depende de esa lectura** (2026-12-26: un arranque se quedó sin campo en todas las pantallas porque el hilo
   nunca entregó la primera): a los ``ESPERA_LECTURA`` s sale con las medidas de siempre, y un hilo trabado o
   muerto se reemplaza por otro y deja en el registro dónde estaba.
+- **Se mira dónde quedó de verdad** (2026-12-28: al reiniciarse el Explorador, la ventana siguió en el lugar que
+  tenía sin los íconos, encima del Wi-Fi y del micrófono, aunque ya se le había dicho que se corriera).
 - Antes de mandar la orden, el teclado vuelve a la ventana de antes: «cerrá esta ventana» es la tuya.
 
 Los widgets solo se tocan desde el hilo de Tk; el hilo lector nada más deja números en un diccionario.
@@ -106,6 +108,14 @@ class Windows:
     def levantar(self, hwnd: int) -> None:
         # HWND_TOPMOST; sin mover, cambiar el tamaño ni activar, y sin esperar a nadie
         self.u.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x4000)
+
+    def donde_esta(self, hwnd: int) -> tuple[int, int, int, int] | None:
+        """(x, y, ancho, alto) de la ventana de verdad, no lo último que se le pidió."""
+        rect = self._rect(hwnd)
+        return (rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]) if rect else None
+
+    def mover(self, hwnd: int, sitio: tuple[int, int, int, int]) -> None:
+        self.u.SetWindowPos(hwnd, None, *sitio, 0x0004 | 0x0010)  # sin cambiar el orden ni activar
 
     def activa(self) -> int | None:
         return self.u.GetForegroundWindow()
@@ -224,6 +234,7 @@ class _Campo:
         self.sitio: tuple | None = None  # (x, y, ancho, alto, dpi) con el que se dibujó
         self.visible = False
         self.sin_barra = 0  # vueltas seguidas sin ver la barra al lado
+        self.corrido = 0  # vueltas seguidas en que la ventana no estaba donde se la puso
         self.con_ayuda = False
         self.claro: bool | None = None
         v = self.ventana = tk.Toplevel(dueno.root)
@@ -321,7 +332,9 @@ class _Campo:
 
     def colocar(self, sitio: tuple[int, int, int, int], dpi: int) -> None:
         if (*sitio, dpi) == self.sitio:
+            self._comprobar(sitio)
             return
+        self.corrido = 0
         self.sitio = (*sitio, dpi)
         x, y, ancho, alto = sitio
         margen = round(10 * dpi / 96)
@@ -331,6 +344,20 @@ class _Campo:
         self.icono.pack_configure(padx=(margen, 0))
         self.entrada.pack_configure(padx=(round(8 * dpi / 96), margen))
         self.ventana.geometry(f"{ancho}x{alto}+{x}+{y}")
+
+    def _comprobar(self, sitio: tuple[int, int, int, int]) -> None:
+        """Windows puede haberla dejado, o puesto, en otro lado: se la devuelve al suyo."""
+        real = self.dueno.windows.donde_esta(self.hwnd) if self.visible else sitio
+        if real is None or real == sitio:
+            self.corrido = 0
+            return
+        self.corrido += 1
+        if self.corrido == 2:  # la primera puede ser el cambio de recién, todavía sin aplicar
+            logging.warning("El campo de la barra estaba en %s y va en %s: lo acomodo.", real, sitio)
+        if self.corrido >= 2:
+            x, y, ancho, alto = sitio
+            self.ventana.geometry(f"{ancho}x{alto}+{x}+{y}")  # Tk también tiene que saberlo
+            self.dueno.windows.mover(self.hwnd, sitio)
 
     def mostrar(self) -> None:
         if not self.visible:

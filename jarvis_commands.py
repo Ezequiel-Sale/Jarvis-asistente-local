@@ -726,6 +726,8 @@ _CORRECCIONES_VOZ = (
     (r"^entre\s+(?=(?:la\s+luz|las\s+luces)(?:\s+del?\s|[\s.!]*$))(?!.*\sy\s)", "Prende "),
     # «Desactiva el cable de Internet» → «… el cable de tu menú» (2026-12-24, 14 s en la IA y no hizo nada).
     (r"\bcable\s+de\s+tu\s+men[uú](?!\w)", "cable de Internet"),
+    # «Abre 7DS» → «Ávren si te deseo» (2026-12-27, la IA consultó la guía y no abrió nada).
+    (r"^(?:[aá]vren?|abr(?:e[ns]?|[ií]r?|a|o))\s+(?:si\s*te|siete)\s+(?:deseos?|d\.?\s*s\b\.?)(?=[\s.!]*$)", "Abre 7DS"),
     (r"\branuda\b", "reanuda"),
     (r"\bsupendele\s+tipo\b", "suspende el equipo"),
     (r"\bsupende\b", "suspende"),

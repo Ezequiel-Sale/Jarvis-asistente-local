@@ -155,6 +155,14 @@ class OrdenesNuevasTests(ConBanco):
         self.directa("Aplique el Wunderbolt", "apply_gpu_profile")
         self.assertIsNone(banco.ruta_de("entre la luz y la sombra").tipo)
 
+    def test_misheard_7ds(self) -> None:
+        """2026-12-27: «Ávren si te deseo» era «Abre 7DS»."""
+        for frase in ("Ávren si te deseo", "Abre si te deseo.", "Abrí siete DS", "Abre 7DS"):
+            with self.subTest(frase=frase):
+                ruta = banco.ruta_de(frase)
+                self.assertEqual((ruta.tipo, ruta.argumentos[0].rstrip(".")), ("game_action", "7DS"))
+        self.assertIsNone(banco.ruta_de("Si te deseo suerte, ¿qué me decís?").tipo)
+
     def test_music_by_artist(self) -> None:
         self.assertEqual(banco.ruta_de("poné una canción de La Renga").argumentos, ("La Renga", 1))
         self.assertEqual(banco.ruta_de("poné algo de cuarteto").argumentos, ("cuarteto", 1))

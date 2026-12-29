@@ -683,13 +683,26 @@ _ECO_PISTA = re.compile(
     r"(?:(?:^|(?<=[.!?]\s))Claude\s+Code\s*[.,]\s*)?\bNombres\s*:|\bÓrdenes\s+para\s+Jarvis\s*:",
     re.IGNORECASE,
 )
+# 2026-12-27: también al final, como otra oración («Volumen al 20. Claude Code.»: la IA trajo la ventana de Claude).
+_ECO_AL_FINAL = re.compile(r"(?<=[.!?])\s+Claude\s+Code\s*[.:]?\s*$", re.IGNORECASE)
+_SOLO_ECO = re.compile(r"Claude\s+Code\s*[.:]?", re.IGNORECASE)
+
+
+def _sin_eco(texto: str, transcribir_sin_pista: "Callable[[], str | None]") -> str:
+    """El texto sin la pista copiada. Si quedó solo «Claude Code» (lo que escribe con un ruido o con algo que no
+    entendió; 2026-12-28), se vuelve a transcribir sin la pista: vale lo que se oye de verdad."""
+    limpio = quitar_eco_pista(texto)
+    if not _SOLO_ECO.fullmatch(limpio.strip()):
+        return limpio
+    logging.info("Transcripción: solo salió la pista de Whisper; se repite sin ella.")
+    return transcribir_sin_pista() or ""
 
 
 def quitar_eco_pista(texto: str) -> str:
     """Saca de la transcripción los pedazos de la pista que Whisper copió (``STT_PROMPT`` + «Nombres:»)."""
     if not texto:
         return texto
-    limpio = _ECO_PISTA.sub(" ", texto.strip())
+    limpio = _ECO_AL_FINAL.sub("", _ECO_PISTA.sub(" ", texto.strip()).strip())
     if limpio == texto.strip():
         return texto
     limpio = re.sub(r"\s+", " ", limpio).strip(" .,;:")
@@ -714,7 +727,7 @@ def procesar_stt(ruta_audio: str, *, pista: bool = True) -> str:
     if texto is not None:
         logging.info("⏱️ STT (GPU): %.2fs", time.perf_counter() - inicio)
         registrar_latencia("stt", time.perf_counter() - inicio)
-        return quitar_eco_pista(texto) if prompt else texto
+        return _sin_eco(texto, lambda: procesar_stt(ruta_audio, pista=False)) if prompt else texto
     try:
         with open(ruta_audio, 'rb') as f:
             res = requests.post(
@@ -727,7 +740,7 @@ def procesar_stt(ruta_audio: str, *, pista: bool = True) -> str:
         texto = res.json().get("text", "")
         logging.info("⏱️ STT: %.2fs", time.perf_counter() - inicio)
         registrar_latencia("stt", time.perf_counter() - inicio)
-        return quitar_eco_pista(texto) if prompt else texto
+        return _sin_eco(texto, lambda: procesar_stt(ruta_audio, pista=False)) if prompt else texto
     except (OSError, requests.RequestException, ValueError) as e:
         ERROR_COUNTER.labels(modulo="STT").inc()
         logging.error("STT falló tras %.2fs: %s", time.perf_counter() - inicio, e)
