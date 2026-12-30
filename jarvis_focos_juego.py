@@ -5,7 +5,8 @@ Empieza con GTA VI. La vida se lee de la pantalla: un rectángulo chico arriba a
 unas 20 veces por segundo y solo con el juego a la vista. No se tocan los archivos ni la memoria del juego. El mando
 no sirve como fuente: DSX deja mandarle colores y vibración, pero no leer lo que le manda el juego.
 
-La barra de GTA VI tiene dos diseños conocidos, y ``Ojo`` prueba los dos. El de diciembre de 2026 (``LectorRosa``, medido
+La barra de GTA VI tiene tres diseños conocidos, y ``Ojo`` los prueba todos. El del 2026-12-30 (``LectorCorazon``) dibuja
+juntas la vida (rosa, con un corazón), la energía y la concentración. El de diciembre de 2026 (``LectorRosa``, medido
 el 2026-12-21 en 2560×1440): 242 px, lo que queda en rosa claro y lo perdido en malva; con cada golpe el pedazo perdido
 queda un momento en rojo vivo, y con poca vida **toda** la barra se pone roja y late: ahí la vida termina en la rayita
 oscura. El anterior (``LectorVida``, medido el 2026-12-18, ventana de 2560×1409): marco oscuro, lo que queda de vida en
@@ -243,6 +244,118 @@ class LectorRosa:
             return False
         return vida is not None or any(self._otra_barra(imagen, filas) == "concentracion"
                                        for filas in (self.ADENTRO, self.FILA_SOLA))
+
+
+class LectorCorazon:
+    """La barra del 2026-12-30: la vida, la energía y la concentración juntas, cada una con su ícono en un círculo. Medida en
+    2560×1440 con la vida llena; de cómo se ve lo perdido no hay medida, así que no se lo supone: la vida es hasta donde
+    llega el rosa desde la izquierda, y que la barra está ahí lo dice el círculo del ícono, que no cambia con la vida. Con poca
+    vida, como en ``LectorRosa``: toda roja, y lo que queda termina en la rayita oscura."""
+
+    alto, zona = 1440, (480, 160)
+    IZQUIERDA, LARGO = 85, 269
+    ADENTRO = (43, 53)
+    CIRCULO, ANILLO = ((45, 50), (70, 74)), (43, 76)  # columnas: el fondo del ícono a los lados del dibujo, y su borde
+    VIDA, FONDO_ICONO = (238, 167, 192), (58, 58, 58)
+    DIVISION = (130, 139)  # columnas de adentro: la marca blanca de la mitad
+    CONCENTRACION, FILA_CONCENTRACION = (144, 120, 220), (123, 133)
+    LARGOS = (200, 340)  # el total crece con el personaje: se mide en el marco
+    COMBATE_S = COMBATE_S
+    MOVIDA = 3  # columnas: menos que esto es ruido
+
+    def __init__(self, reloj=time.monotonic) -> None:
+        self.rojo = self.critica = False
+        self.firma: tuple | None = None  # los colores de lo que no es vida: ``Ojo`` guarda una imagen de cada uno
+        self.largo = self.LARGO
+        self._reloj = reloj
+        self._ultima: float | None = None
+        self._concentracion: int | None = None
+        self._combate_hasta = -1e9
+        self._otro_largo: tuple[int, int] = (0, 0)  # (medida, veces seguidas)
+
+    @staticmethod
+    def _cerca(columnas: np.ndarray, color, margen: int = 26) -> np.ndarray:
+        return np.abs(columnas - np.asarray(color)).max(axis=-1) <= margen
+
+    def _icono(self, filas: np.ndarray) -> bool:
+        """El círculo gris parejo con su borde oscuro, a los dos lados del dibujo."""
+        fondo = np.concatenate([filas[:, desde:hasta] for desde, hasta in self.CIRCULO], axis=1).reshape(-1, 3)
+        medio = np.median(fondo, axis=0)
+        if medio.max() - medio.min() > 14 or not 40 <= medio.mean() <= 110 or fondo.std(axis=0).max() > 8:
+            return False
+        centro = filas[3:7]  # es redondo: más arriba y más abajo, en esas columnas ya se ve el fondo
+        return all(centro[:, x].mean() < medio.mean() - 8 for x in self.ANILLO)
+
+    def _medir(self, imagen: np.ndarray) -> None:
+        """Hasta dónde llega el marco. Con un fondo oscuro no se distingue: queda la medida de antes."""
+        filas = imagen[37:59, self.IZQUIERDA:].astype(np.int16)
+        borde = (filas[0:3].max(axis=2).min(axis=0) < 75) & (filas[19:22].max(axis=2).min(axis=0) < 75)
+        fin = int(np.argmin(borde)) if not borde.all() else 0
+        if not self.LARGOS[0] <= fin <= self.LARGOS[1] or filas[1, fin + 3:fin + 12].max(axis=1).min() < 85:
+            return
+        largo = fin - 2  # el borde de la derecha
+        medida, veces = self._otro_largo
+        self._otro_largo = largo, veces + 1 if abs(largo - medida) <= 1 else 1
+        if self._otro_largo[1] >= LECTURAS_PARA_MEDIR and abs(largo - self.largo) > 2:
+            logging.info("Juego: la barra de vida mide %d px (creía que %d).", largo, self.largo)
+            self.largo = largo
+
+    def _tramo(self, columnas: np.ndarray, es_vida: np.ndarray) -> float:
+        """Hasta dónde llega, de 0 a 1; la marca de la división no la corta."""
+        es_vida = es_vida.copy()
+        es_vida[:2] = True  # el borde suavizado
+        desde, hasta = self.DIVISION
+        es_vida[desde:hasta] = es_vida[desde - 1]
+        fin = int(np.argmin(es_vida)) if not es_vida.all() else len(es_vida)
+        return 1.0 if fin >= len(es_vida) - 3 else fin / len(es_vida)
+
+    def leer(self, imagen: np.ndarray) -> float | None:
+        self.rojo = self.critica = False
+        self.firma = None
+        filas = imagen[slice(*self.ADENTRO)].astype(np.int16)
+        if not self._icono(filas):
+            return None
+        self._medir(imagen)
+        columnas = np.median(filas[:, self.IZQUIERDA:self.IZQUIERDA + self.largo], axis=0)
+        r, g = columnas[:, 0], columnas[:, 1]
+        principio = np.median(columnas[2:6], axis=0)
+        roja = principio[0] >= 110 and principio[1] <= 90 and principio[2] <= 100 and principio[0] - principio[1] >= 60
+        vida = None
+        # Apareciendo de a poco todavía no: el fondo se trasluce y cortaría el rosa (el gris del ícono lo delata).
+        entera = self._cerca(np.median(filas[:, slice(*self.CIRCULO[0])].reshape(-1, 3), axis=0), self.FONDO_ICONO, 14)
+        if entera and self._cerca(principio, self.VIDA, 16):
+            vida = self._tramo(columnas, self._cerca(columnas, self.VIDA))
+            fin = round(vida * self.largo)
+            self.rojo = int(((r >= 200) & (g <= 125) & (r - g >= 80))[fin:].sum()) >= 3
+        elif roja:
+            self.critica = True
+            # Late: lo que queda y lo perdido cambian de rojo, pero siempre los separa la rayita.
+            hasta_la_raya = self._tramo(columnas, columnas.max(axis=1) >= 105)
+            vida = hasta_la_raya if hasta_la_raya < 0.6 else self._ultima if (self._ultima or 1) < 0.4 else None
+        fin = round((vida or 0) * self.largo)
+        resto = columnas[max(fin + 4, 4):self.largo - 3]
+        colores = {tuple(int(c) // 40 for c in color) for color in resto[::6]} if vida != 1.0 else set()
+        self.firma = (vida is None, self.critica, self.rojo, tuple(sorted(colores))[:3])
+        self._anotar_combate(imagen, vida)
+        return vida
+
+    def _anotar_combate(self, imagen: np.ndarray, vida: float | None) -> None:
+        """Las tres barras se ven juntas, también corriendo: que estén no dice nada. Es combate si la vida baja o si se usa la
+        concentración."""
+        lila = np.median(imagen[slice(*self.FILA_CONCENTRACION), self.IZQUIERDA:self.IZQUIERDA + self.LARGO].astype(np.int16), axis=0)
+        es_lila = self._cerca(lila, self.CONCENTRACION)
+        usada = int(np.argmin(es_lila[2:])) if es_lila[2:6].all() and not es_lila.all() else None
+        bajo = vida is not None and self._ultima is not None and self._ultima - vida >= self.MOVIDA / self.largo
+        apunta = usada is not None and self._concentracion is not None and self._concentracion - usada >= self.MOVIDA
+        if bajo or apunta or self.rojo or self.critica:
+            self._combate_hasta = self._reloj() + self.COMBATE_S
+        if vida is not None:
+            self._ultima = vida
+        if usada is not None:
+            self._concentracion = usada
+
+    def en_combate(self, _imagen: np.ndarray, _vida: float | None) -> bool:
+        return self._reloj() < self._combate_hasta
 
 
 def barra_desconocida(imagen: np.ndarray) -> bool:
@@ -596,7 +709,7 @@ class Mirada:
     muerte: bool = False  # se ve la pantalla de «MORISTE»
 
 
-def _guardar_imagen(imagen: np.ndarray, nombre: str, que: str) -> None:
+def _guardar_imagen(imagen: np.ndarray, nombre: str, que: str, nivel: int = logging.WARNING) -> None:
     try:
         import jarvis_core as core
         from PIL import Image
@@ -604,7 +717,7 @@ def _guardar_imagen(imagen: np.ndarray, nombre: str, que: str) -> None:
         destino = core.APP_DIR / "logs" / nombre
         destino.parent.mkdir(exist_ok=True)
         Image.fromarray(np.ascontiguousarray(imagen)).save(destino)
-        logging.warning("Juego: %s; guardé la imagen en %s.", que, nombre)
+        logging.log(nivel, "Juego: %s; guardé la imagen en %s.", que, nombre)
     except Exception:
         logging.warning("Juego: %s y no pude guardar la imagen.", que, exc_info=True)
 
@@ -616,10 +729,12 @@ class Ojo:
     # El diseño viejo tiene que verse 1 s seguido y con vida: al correr, otra barra pasaba por la vieja vacía y las luces se
     # apagaban como si hubiera muerto (2026-12-26).
     PARA_RECONOCER_LA_VIEJA, VIDA_PARA_RECONOCER = 20, 0.15
+    ESTADOS_GUARDADOS = 12  # por partida: cómo se ve la barra del 2026-12-30 al perder vida (``LectorCorazon.firma``)
 
     def __init__(self, perfil: Perfil) -> None:
         self.perfil, self.ventana = perfil, Ventana(perfil)
-        self.lectores = [LectorRosa(), LectorVida(perfil)]
+        self.lectores = [LectorRosa(), LectorCorazon(), LectorVida(perfil)]
+        self._firmas: dict = {}
         self._conocido = None  # el diseño que se reconoció en esta partida
         self._veces: dict = {}
         self._vueltas = self._raras = 0
@@ -632,20 +747,25 @@ class Ojo:
         """``imagen``: la esquina de una ventana de ``alto`` px, a tamaño real."""
         self._vueltas += 1
         self.ultimas.append(imagen)
-        # Vista la barra nueva, no se vuelve a la vieja: el juego no cambia de diseño mientras se juega.
-        lectores = self.lectores[:1] if self._conocido is self.lectores[0] else self.lectores
+        # Vista una de las barras nuevas, no se vuelve a la vieja. Entre las nuevas sí se puede corregir: con poca vida (toda
+        # roja) se ven igual, y si la partida empieza así no se sabe cuál es.
+        conocida = self._conocido is not None and not isinstance(self._conocido, LectorVida)
+        lectores = [self._conocido, *(n for n in self.lectores if n is not self._conocido and not isinstance(n, LectorVida))
+                    ] if conocida else self.lectores
         for lector in lectores:
             vista = _a_medida(imagen, alto, lector)
             vida = lector.leer(vista)
+            if lector is self._conocido and isinstance(lector, LectorCorazon):
+                self._guardar_estado(lector.firma, imagen)
             if lector is not self._conocido:
                 # Un diseño nuevo se adopta después de verlo varias veces seguidas: mientras la barra rosa aparece, un
                 # cuadro suelto pasaba por la barra vieja vacía («murió», y de ahí en más se leía con el lector equivocado).
-                vieja = lector is not self.lectores[0]
+                vieja = isinstance(lector, LectorVida)
                 if vida is None or vieja and vida < self.VIDA_PARA_RECONOCER:
                     self._veces.pop(lector, None)
                     continue
                 self._veces[lector] = self._veces.get(lector, 0) + 1
-                if self._veces[lector] < (self.PARA_RECONOCER_LA_VIEJA if vieja else self.PARA_RECONOCER):
+                if self._veces[lector] < (self.PARA_RECONOCER_LA_VIEJA if vieja or conocida else self.PARA_RECONOCER):
                     continue
                 logging.info("Juego: reconocí la barra de vida (%s).", type(lector).__name__)
                 self._conocido = lector
@@ -660,6 +780,15 @@ class Ojo:
             if self._raras >= 8:  # sigue ahí: no es un cartel de paso ni la barra apareciendo
                 self._guardar(imagen)
         return Mirada(True)
+
+    def _guardar_estado(self, firma: tuple | None, imagen: np.ndarray) -> None:
+        """Una imagen de cada aspecto distinto de la barra (visto 3 veces), para ajustar el lector sin pedirle al usuario que grabe."""
+        if firma is None or len(self._firmas) >= 200:
+            return
+        self._firmas[firma] = veces = self._firmas.get(firma, 0) + 1
+        guardadas = sum(v >= 3 for v in self._firmas.values())
+        if veces == 3 and guardadas <= self.ESTADOS_GUARDADOS:
+            _guardar_imagen(imagen, f"juego_barra_estado_{guardadas}.png", f"la barra se ve distinta {firma}", logging.INFO)
 
     def _guardar(self, imagen: np.ndarray) -> None:
         self._guardada = True

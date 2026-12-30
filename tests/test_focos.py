@@ -1006,6 +1006,115 @@ class JuegoTests(Base):
         self.assertTrue(lector.en_combate(self._rosa(0.8), 0.8))
         self.assertFalse(lector.en_combate(self._rosa(None), None))
 
+    # --- El diseño del 2026-12-30: vida, energía y concentración juntas (medido en la imagen que guardó Jarvis) ---
+    @staticmethod
+    def _corazon(vida, *, recien=0.0, fondo=(107, 98, 84), falta=(120, 84, 96), critica=False, concentracion=1.0, largo=269):
+        """``falta``: no se sabe de qué color es lo perdido; las pruebas pasan varios."""
+        imagen = np.zeros((160, 480, 3), dtype=np.uint8)
+        imagen[:] = fondo
+        if vida is None:
+            return imagen
+        marco, y, x = (32, 32, 44), *np.mgrid[0:160, 0:480]
+        for fila, total, cuanto, color, dibujo in ((38, largo, vida, (238, 167, 192), (244, 173, 198)), (78, 198, 1.0, (97, 200, 186), (103, 206, 192)),
+                                                   (118, 212, concentracion, (144, 120, 220), (150, 126, 226))):
+            distancia = np.hypot(y - fila - 10, x - 60)
+            imagen[distancia <= 17.5], imagen[distancia <= 15.5], imagen[distancia <= 7] = marco, (58, 58, 58), dibujo
+            imagen[fila - 1:fila + 21, 83:85 + total + 2] = marco
+            de_vida = fila == 38
+            queda, resto = ((200, 30, 34), (156, 18, 18)) if critica and de_vida else (color, falta if de_vida else (60, 60, 70))
+            fin = 85 + round(total * cuanto)
+            imagen[fila + 1:fila + 19, 85:85 + total], imagen[fila + 1:fila + 19, 85:fin] = resto, queda
+            if de_vida:
+                imagen[fila + 1:fila + 19, fin:fin + round(total * recien)] = (255, 60, 70)
+                if critica:
+                    imagen[fila + 1:fila + 19, fin:fin + 2] = marco
+                imagen[fila + 1:fila + 19, 217:222], imagen[fila + 1:fila + 19, 218:220] = marco, (246, 243, 244)
+        return imagen
+
+    def test_la_barra_del_corazon(self):
+        for falta in ((120, 84, 96), (30, 30, 40), (178, 145, 156), (90, 20, 25), (240, 240, 240), (107, 98, 84)):
+            for fondo in ((107, 98, 84), (20, 18, 25), (225, 228, 235)):
+                lector = juego.LectorCorazon()
+                for vida in (1.0, 0.93, 0.8, 0.6, 0.5, 0.4, 0.2, 0.06):
+                    with self.subTest(falta=falta, fondo=fondo, vida=vida):
+                        self.assertAlmostEqual(lector.leer(self._corazon(vida, falta=falta, fondo=fondo)), vida, delta=0.025)
+                        self.assertFalse(lector.rojo)
+                self.assertAlmostEqual(lector.leer(self._corazon(0.6, recien=0.1, falta=falta, fondo=fondo)), 0.6, delta=0.02)
+                self.assertTrue(lector.rojo)
+                self.assertIsNone(lector.leer(self._corazon(None, fondo=fondo)))
+        lector = juego.LectorCorazon()
+        for vida in (0.15, 0.05):
+            self.assertAlmostEqual(lector.leer(self._corazon(vida, critica=True)), vida, delta=0.02)
+            self.assertTrue(lector.critica)
+
+    def test_una_pelea_entera_con_la_barra_del_corazon(self):
+        """2026-12-30: con un juego recién instalado las luces quedaban en verde, sin seguir la vida ni los golpes."""
+        with patch.object(juego, "_guardar_imagen") as guardar:
+            reloj = [0.0]
+            ojo, marcador, golpes = juego.Ojo(juego.GTA6), juego.Marcador(), 0
+            ojo.lectores[1]._reloj = lambda: reloj[0]
+
+            def ver(imagen, veces):
+                nonlocal golpes
+                for _ in range(veces):
+                    vista = ojo.leer(imagen, 1440)
+                    golpes += marcador.anotar(vista.vida, reloj[0], vista.combate, vista.rojo) > 0
+                    reloj[0] += 0.05
+
+            ver(self._corazon(1.0), 400)  # caminando 20 s con las barras a la vista
+            self.assertIsInstance(ojo._conocido, juego.LectorCorazon)
+            self.assertEqual((golpes, marcador.vida, marcador.en_combate(reloj[0])), (0, 1.0, False))
+            for i, vida in enumerate((0.9, 0.75, 0.6, 0.45, 0.3)):
+                ver(self._corazon(vida, recien=0.1 if i % 2 else 0), 20)  # con y sin el tramo rojo
+                self.assertEqual(golpes, i + 1)
+                self.assertAlmostEqual(marcador.vida, vida, delta=0.02)
+                self.assertTrue(marcador.en_combate(reloj[0]))
+            ver(self._corazon(0.1, critica=True), 20)
+            self.assertEqual((golpes, marcador.muerto), (6, False))
+            ver(self._corazon(1.0), 300)  # se curó
+            self.assertEqual((golpes, marcador.vida, marcador.en_combate(reloj[0])), (6, 1.0, False))
+            ver(self._corazon(1.0, concentracion=0.8), 3)  # apunta con la concentración
+            self.assertTrue(marcador.en_combate(reloj[0]))
+            self.assertLessEqual(guardar.call_count, juego.Ojo.ESTADOS_GUARDADOS)
+            self.assertGreaterEqual(guardar.call_count, 2)
+
+    def test_la_barra_del_corazon_apareciendo_no_es_un_golpe(self):
+        for fondo in ((8, 8, 12), (107, 98, 84), (240, 240, 240)):
+            nada, barra = self._corazon(None, fondo=fondo).astype(float), self._corazon(1.0, fondo=fondo).astype(float)
+            barra_sobre = nada.copy()
+            barra_sobre[:, 200:] = 255 - nada[:, 200:]  # un fondo de dos colores se trasluce distinto en cada mitad
+            for base in (nada, barra_sobre):
+                ojo, marcador, ahora = juego.Ojo(juego.GTA6), juego.Marcador(), 0.0
+                for cuanto in [1] * 5 + [0.95, 0.9, 0.8, 0.6, 0.4, 0.2, 0, 0.2, 0.4, 0.6, 0.8, 0.9, 0.95, 1]:
+                    for _ in range(3):
+                        with patch.object(juego, "_guardar_imagen"):
+                            vista = ojo.leer((base + (barra - base) * cuanto).astype(np.uint8), 1440)
+                        self.assertEqual(marcador.anotar(vista.vida, ahora, vista.combate, vista.rojo), 0, (fondo, cuanto))
+                        self.assertFalse(marcador.muerto)
+                        ahora += 0.05
+
+    def test_la_barra_del_corazon_puede_medir_distinto(self):
+        lector = juego.LectorCorazon()
+        for _ in range(4):
+            lector.leer(self._corazon(1.0, largo=300))
+        self.assertAlmostEqual(lector.leer(self._corazon(0.5, largo=300)), 0.5, delta=0.02)
+        for _ in range(10):
+            lector.leer(self._corazon(0.5, largo=300, fondo=(20, 18, 25)))  # de noche no se ve dónde termina: queda la medida
+        self.assertAlmostEqual(lector.leer(self._corazon(0.5, largo=300)), 0.5, delta=0.02)
+
+    def test_empezar_con_poca_vida_no_deja_el_lector_equivocado(self):
+        """Toda roja, la barra es igual en los dos diseños: se corrige cuando se ve el rosa."""
+        for con_poca, rosa, esperado in ((self._corazon(0.1, critica=True), self._corazon(0.7), juego.LectorCorazon),
+                                         (self._rosa(0.1, critica=True), self._rosa(0.7), juego.LectorRosa)):
+            ojo = juego.Ojo(juego.GTA6)
+            with patch.object(juego, "_guardar_imagen"):
+                for _ in range(5):
+                    self.assertLess(ojo.leer(con_poca, 1440).vida or 0, 0.2)
+                for _ in range(25):
+                    vista = ojo.leer(rosa, 1440)
+            self.assertIsInstance(ojo._conocido, esperado)
+            self.assertAlmostEqual(vista.vida, 0.7, delta=0.02)
+
     def test_una_barra_desconocida_se_guarda_una_vez(self):
         otra = np.zeros((160, 480, 3), dtype=np.uint8) + 90
         otra[37:59, 82:360], otra[39:57, 84:358] = (30, 30, 40), (120, 240, 120)
