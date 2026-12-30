@@ -29,7 +29,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import jarvis_core
-from jarvis_focos import _normalizar
+import jarvis_lecturas
+from jarvis_focos import _normalizar, anotar_callado, callado
 
 ACCIONES = ("on", "off", "toggle", "timer")
 ESPERA_SEGUNDOS = 4
@@ -79,6 +80,7 @@ class Enchufe:
 
 
 _lock = threading.Lock()
+_guardar_una_ip = threading.Lock()
 _candados: dict[str, threading.Lock] = {}
 
 
@@ -279,12 +281,15 @@ def _buscar_ip(enchufe: Enchufe) -> str | None:
 
 def _guardar_ip(enchufe: Enchufe, ip: str, enchufes: list[Enchufe] | None, archivo: Path | None) -> None:
     logging.info("El enchufe «%s» está en otra IP: la guardo.", enchufe.nombre)
-    enchufe.ip = ip
-    todos = enchufes if enchufes is not None else cargar(archivo)
-    for otro in todos:
+    for otro in (enchufe, *(enchufes or ())):
         if otro.id == enchufe.id:
             otro.ip = ip
-    guardar(todos, archivo)
+    with _guardar_una_ip:  # se leen varios a la vez: cada uno cambia solo la suya
+        todos = cargar(archivo)
+        for otro in todos:
+            if otro.id == enchufe.id:
+                otro.ip = ip
+        guardar(todos, archivo)
 
 
 def _intentar(enchufe: Enchufe, operacion):
@@ -300,25 +305,36 @@ def _con_reintento(enchufe: Enchufe, operacion, *, enchufes: list[Enchufe] | Non
     """Hace ``operacion(dispositivo)``. Si el enchufe no contesta, otra vez y después lo busca en la red."""
     with candado(enchufe.id):
         if not enchufe.ip:  # sin IP (no se lo vio al sumarlo): buscarlo antes, sin el modo automático de tinytuya
-            ip = _buscar_ip(enchufe)
+            ip = None if callado(enchufe.id) else _buscar_ip(enchufe)
             if not ip:
+                if not callado(enchufe.id):
+                    anotar_callado(enchufe.id, True)
                 raise RuntimeError(f"No encuentro el enchufe «{enchufe.nombre}» en la red. ¿Está enchufado?")
             _guardar_ip(enchufe, ip, enchufes, archivo)
         respuesta, problema = _intentar(enchufe, operacion)
         if problema is None:
+            anotar_callado(enchufe.id, False)
             return respuesta
+        if callado(enchufe.id):  # ya se lo buscó hace poco (``jarvis_focos.ESPERA_OTRA_BUSQUEDA_S``)
+            raise RuntimeError(_no_responde(enchufe))
         time.sleep(ESPERA_REINTENTO_S)
         respuesta, problema = _intentar(enchufe, operacion)
         if problema is None:
             return respuesta
         logging.info("El enchufe «%s» no respondió (%s): lo busco en la red.", enchufe.nombre, problema)
         ip = _buscar_ip(enchufe)
-        if ip and ip != enchufe.ip:
-            _guardar_ip(enchufe, ip, enchufes, archivo)
+        if ip:
+            if ip != enchufe.ip:
+                _guardar_ip(enchufe, ip, enchufes, archivo)
             respuesta, problema = _intentar(enchufe, operacion)
             if problema is None:
                 return respuesta
-    raise RuntimeError(f"El enchufe «{enchufe.nombre}» no responde. ¿Está enchufado a la pared?")
+        anotar_callado(enchufe.id, True)
+    raise RuntimeError(_no_responde(enchufe))
+
+
+def _no_responde(enchufe: Enchufe) -> str:
+    return f"El enchufe «{enchufe.nombre}» no responde. ¿Está enchufado a la pared?"
 
 
 def _medida(dps: dict, enchufe: Enchufe, codigo: str) -> float | None:
@@ -418,13 +434,25 @@ def controlar(accion: str, enchufe: str | None = None, *, minutos: int | None = 
                            "Si de verdad hace falta, sacale «Solo para medir» en ⚙ de AURA → Enchufes.")
     elegidos = [item for item in elegidos if item not in protegidos]
     if accion == "timer" and minutos:
-        prendidos = [item for item in elegidos if estado(item, enchufes=enchufes, archivo=archivo)["encendido"]]
-        if not prendidos:
+        leidos, fallas = jarvis_lecturas.en_paralelo(elegidos, lambda e: estado(e, enchufes=enchufes, archivo=archivo))
+        if not leidos:
+            raise next(iter(fallas.values()))
+        prendidos = [item for item in elegidos if item.id in fallas or leidos[item.id]["encendido"]]
+        if not any(item.id in leidos for item in prendidos):
             cuales = _cuales(elegidos)
             return (f"{cuales[0].upper()}{cuales[1:]} ya " + ("está apagado." if len(elegidos) == 1 else "están apagados."))
         elegidos = prendidos
-    for item in elegidos:
-        _con_reintento(item, _aplicar(item, accion, minutos), enchufes=enchufes, archivo=archivo)
+    # Todos a la vez: uno que no contesta no deja a los demás sin la orden (como las luces, 2026-12-30).
+    _hechos, fallas = jarvis_lecturas.en_paralelo(
+        elegidos, lambda e: _con_reintento(e, _aplicar(e, accion, minutos), enchufes=enchufes, archivo=archivo))
+    no_responden = " ".join(str(fallas[e.id]) for e in elegidos if e.id in fallas)
+    if len(fallas) == len(elegidos):
+        raise RuntimeError(no_responden)
+    texto = _texto(accion, [e for e in elegidos if e.id not in fallas], protegidos, minutos)
+    return f"{texto} {no_responden}" if no_responden else texto
+
+
+def _texto(accion: str, elegidos: list[Enchufe], protegidos: list[Enchufe], minutos: int | None) -> str:
     cuales = _cuales(elegidos)
     salvo = (" (" + ", ".join(f"«{e.nombre}»" for e in protegidos) + " no: es solo para medir)") if protegidos else ""
     if accion == "on":
@@ -473,16 +501,30 @@ def texto_consumo(datos: dict) -> str:
     return " · ".join(partes)
 
 
+def anticipar(estado: dict, argumentos: dict, *, solo_medir: bool = False) -> dict:
+    """Cómo queda un enchufe con esa orden, sin esperar a que conteste (la vista lo pinta en el momento del clic)."""
+    accion = argumentos.get("action")
+    if solo_medir and corta(accion, argumentos.get("minutes")):
+        return estado  # no se lo apaga
+    if accion == "timer":
+        return {**estado, "minutos_restantes": int(argumentos.get("minutes") or 0) if estado.get("encendido") else 0}
+    if accion == "on" or (accion == "toggle" and not estado.get("encendido")):
+        return {**estado, "encendido": True}
+    if accion in ("off", "toggle"):
+        return {**estado, "encendido": False, "potencia": 0, "corriente": 0, "minutos_restantes": 0}
+    return estado
+
+
 def describir_estado(enchufe: str | None = None, *, archivo: Path | None = None) -> str:
     enchufes = cargar(archivo)
     elegidos = elegir(enchufe or ("todos" if len(enchufes) > 1 else None), enchufes)
     partes = []
+    leidos, fallas = jarvis_lecturas.en_paralelo(elegidos, lambda e: estado(e, enchufes=enchufes, archivo=archivo))
     for item in elegidos:
-        try:
-            datos = estado(item, enchufes=enchufes, archivo=archivo)
-        except RuntimeError as error:
-            partes.append(str(error))
+        if item.id in fallas:
+            partes.append(str(fallas[item.id]))
             continue
+        datos = leidos[item.id]
         if not datos["encendido"]:
             texto = f"«{item.nombre}» está apagado."
         else:
@@ -500,10 +542,18 @@ def comprobar(argumentos: dict, *, archivo: Path | None = None) -> tuple[bool, s
     if accion == "toggle":
         return True, "No hay un estado fijo que comprobar."
     enchufes = cargar(archivo)
-    for item in elegir(argumentos.get("plug"), enchufes):
-        if item.solo_medir and corta(accion, argumentos.get("minutes")):
-            continue  # no se tocó a propósito
-        datos = estado(item, enchufes=enchufes, archivo=archivo)
+    # Los «solo para medir» no se tocaron a propósito; de los que no contestan ya avisó ``controlar``.
+    elegidos = [e for e in elegir(argumentos.get("plug"), enchufes)
+                if not (e.solo_medir and corta(accion, argumentos.get("minutes")))]
+    if len(elegidos) > 1:
+        elegidos = [e for e in elegidos if not callado(e.id)]
+    leidos, fallas = jarvis_lecturas.en_paralelo(elegidos, lambda e: estado(e, enchufes=enchufes, archivo=archivo))
+    if fallas and not leidos:
+        raise next(iter(fallas.values()))
+    for item in elegidos:
+        if item.id in fallas:
+            continue
+        datos = leidos[item.id]
         if accion == "timer":
             if argumentos.get("minutes", 0) > 1 and datos["encendido"] and not datos["minutos_restantes"]:
                 return False, f"«{item.nombre}» no quedó con el apagado programado."

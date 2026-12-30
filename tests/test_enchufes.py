@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 import jarvis_consumo
 import jarvis_enchufes as enchufes
+import jarvis_focos
 from jarvis_tool_registry import ToolRisk
 from jarvis_tools import crear_registro_herramientas
 
@@ -57,6 +58,7 @@ class Base(unittest.TestCase):
         self.archivo.write_text(json.dumps({"enchufes": [
             {"nombre": "Ventilador", "lugar": "cuarto", "id": "p1", "ip": "10.0.0.8", "clave": "k", "version": 3.5}]}),
             encoding="utf-8")
+        jarvis_focos.buscar_de_nuevo()  # los que no contestaron en otra prueba
         self.falso = EnchufeFalso()
         parche = patch.object(enchufes, "_dispositivo", return_value=self.falso)
         parche.start()
@@ -120,6 +122,24 @@ class SoloMedirTests(Base):
         self.assertEqual(self.falso.ordenes, [])  # no se le mandó nada
         self.assertEqual(enchufes.controlar("on", "tele"), "Prendí el enchufe «Tele».")
         self.assertIn("Cancelé", enchufes.controlar("timer", "tele", minutos=0))
+
+    def test_uno_que_no_contesta_no_deja_a_los_demas_sin_la_orden(self):
+        enchufes.editar("p2", aparato="", solo_medir=False)
+        falsos = {"p1": EnchufeFalso(responde=False), "p2": EnchufeFalso()}
+        with patch.object(enchufes, "_dispositivo", side_effect=lambda e: falsos[e.id]), patch.object(enchufes, "_buscar_ip", return_value=None) as buscar:
+            self.assertEqual(enchufes.controlar("off", "todos"), "Apagué el enchufe «Tele». El enchufe «Ventilador» no responde. "
+                                                                 "¿Está enchufado a la pared?")
+            self.assertFalse(falsos["p2"].dps["1"])
+            self.assertTrue(enchufes.comprobar({"action": "off", "plug": "todos"})[0])
+            self.assertIn("«Tele» está apagado", enchufes.describir_estado())
+            self.assertEqual(buscar.call_count, 1)  # en las lecturas de después no se lo busca otra vez
+
+    def test_anticipar_no_apaga_el_que_es_solo_para_medir(self):
+        estado = {"encendido": True, "potencia": 40.0, "corriente": 0.2, "minutos_restantes": 0}
+        self.assertEqual(enchufes.anticipar(estado, {"action": "off"}, solo_medir=True), estado)
+        self.assertEqual(enchufes.anticipar(estado, {"action": "toggle"}),
+                         {"encendido": False, "potencia": 0, "corriente": 0, "minutos_restantes": 0})
+        self.assertEqual(enchufes.anticipar(estado, {"action": "timer", "minutes": 30})["minutos_restantes"], 30)
 
     def test_todos_lo_saltea(self):
         texto = enchufes.controlar("off", "todos")
@@ -346,6 +366,14 @@ class VistaTests(Base):
 
     def test_pinta_y_ordena(self):
         app, v = self._vista()
+
+        def ejecutar(argumentos):  # lo que hace ``EnchufesMixin``: se ve ya, sin esperar al enchufe
+            for item in v.datos["enchufes"]:
+                if item["id"] == argumentos["plug"]:
+                    item["estado"] = enchufes.anticipar(item["estado"], argumentos)
+            v.pintar(v.datos)
+
+        app._enchufes_ejecutar.side_effect = ejecutar
         self.assertEqual(v.nombre.cget("text"), "Sin enchufes todavía")
         lista = [self._enchufe("p0", "Cargador", encendido=False, potencia=0, corriente=0), self._enchufe(hora=[None] * 30 + [40.0] * 30)]
         v.pintar({"enchufes": lista, "nube": True})

@@ -12,6 +12,8 @@ import logging
 import threading
 
 import jarvis_aura3d
+import jarvis_lecturas
+from jarvis_app_focos import ESPERA_CELULAR_S
 
 INTERVALO_HABITACION_MS = 5_000
 LECTURAS_PARA_SIN_SENAL = 2  # Frigate a veces da 0 fps un momento: «sin señal» recién con dos lecturas seguidas
@@ -99,8 +101,11 @@ class HabitacionMixin:
 
     def _aura3d_for_mobile(self) -> dict:
         """La habitación del celular (hilo HTTP: bloquea mientras lee luces, enchufes y Frigate)."""
-        luces = self._luces_leer() if callable(getattr(self, "_luces_leer", None)) else None
-        enchufes = self._enchufes_leer() if callable(getattr(self, "_enchufes_leer", None)) else None
+        luces = self._luces_leer(espera=ESPERA_CELULAR_S) if callable(getattr(self, "_luces_leer", None)) else None
+        enchufes = self._enchufes_leer(espera=ESPERA_CELULAR_S) if callable(getattr(self, "_enchufes_leer", None)) else None
+        for datos, clave, antes in ((luces, "focos", "_luces_ultimos"), (enchufes, "enchufes", "_enchufes_ultimos")):
+            if datos is not None:
+                jarvis_lecturas.completar(datos.get(clave) or [], (self.__dict__.get(antes) or {}).get(clave))
         try:
             import jarvis_frigate
 

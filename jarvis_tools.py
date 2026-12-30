@@ -1479,7 +1479,7 @@ def crear_registro_herramientas(
         lambda **argumentos: host._tool_lights_control(**argumentos),
         risk=ToolRisk.LOW,  # solo luces: así las rutinas por horario las usan sin preguntar, como la tele
         label="Control de las luces",
-        timeout_seconds=30,
+        timeout_seconds=45,  # con dos que no contestan, buscarlos en la red lleva ~30 s; los demás ya cambiaron
         verifier=verificadores.get("lights_control"),
     )
     registry.register(
@@ -1527,7 +1527,7 @@ def crear_registro_herramientas(
         lambda **argumentos: host._tool_plugs_control(**argumentos),
         risk=ToolRisk.LOW,  # como las luces: las rutinas por horario los usan sin preguntar
         label="Control de los enchufes",
-        timeout_seconds=30,
+        timeout_seconds=45,  # con dos que no contestan, buscarlos en la red lleva ~30 s; los demás ya cambiaron
         verifier=verificadores.get("plugs_control"),
     )
     registry.register(

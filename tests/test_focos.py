@@ -92,6 +92,8 @@ class Base(unittest.TestCase):
             parche.start()
             self.addCleanup(parche.stop)
 
+        focos.buscar_de_nuevo()  # los que no contestaron en otra prueba
+
     def escribir(self, *nombres, lugar=""):
         focos.guardar([focos.Foco(n, f"id{i}", f"10.0.0.{i + 5}", "clave", 3.5, lugar) for i, n in enumerate(nombres)])
 
@@ -307,6 +309,58 @@ class ControlarTests(Base):
         with patch.object(focos, "_buscar_ip", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "no responde"):
                 focos.controlar("off")
+
+    def test_al_que_no_contesta_no_se_lo_busca_en_cada_lectura(self):
+        self.foco.responde = False
+        foco = focos.cargar()[0]
+        with patch.object(focos, "_buscar_ip", return_value=None) as buscar:
+            for _ in range(3):
+                with self.assertRaisesRegex(RuntimeError, "no responde"):
+                    focos.estado(foco)
+            self.assertEqual(buscar.call_count, 1)
+            focos.buscar_de_nuevo()  # ⟳
+            with self.assertRaises(RuntimeError):
+                focos.estado(foco)
+            self.assertEqual(buscar.call_count, 2)
+            self.foco.responde = True  # volvió la luz
+            self.assertFalse(focos.estado(foco)["encendida"])
+            self.foco.responde = False
+            with self.assertRaises(RuntimeError):
+                focos.estado(foco)
+            self.assertEqual(buscar.call_count, 3)
+
+    def test_una_que_no_contesta_no_deja_a_las_demas_sin_la_orden(self):
+        """2026-12-30: «Todas las luces» se cortaba en la primera que no respondía."""
+        self.escribir("Cama", "PC", "Techo")
+        falsos = {"id0": FocoFalso(), "id1": FocoFalso(responde=False), "id2": FocoFalso()}
+        with patch.object(focos, "_dispositivo", side_effect=lambda f: falsos[f.id]), patch.object(focos, "_buscar_ip", return_value=None):
+            texto = focos.controlar("on", "todas")
+            self.assertEqual(texto, "Prendí las luces «Cama», «Techo». La luz «PC» no responde. ¿Está prendida de la llave de la pared?")
+            self.assertEqual([falsos[i].dps["20"] for i in ("id0", "id2")], [True, True])
+            self.assertEqual(focos.comprobar({"action": "on", "light": "todas"})[0], True)
+            falsos["id2"].dps["20"] = False
+            self.assertEqual(focos.comprobar({"action": "on", "light": "todas"}), (False, "«Techo» sigue apagada."))
+            self.assertIn("«PC» no responde", focos.describir_estado())
+            for foco in falsos.values():
+                foco.responde = False
+            with self.assertRaisesRegex(RuntimeError, "«Cama» no responde.*«Techo» no responde"):
+                focos.controlar("off", "todas")
+
+    def test_anticipar_coincide_con_lo_que_despues_se_lee(self):
+        """Lo que la vista pinta en el clic es lo que la luz termina haciendo."""
+        foco = focos.cargar()[0]
+        focos.controlar("on")
+        for argumentos in ({"action": "off"}, {"action": "toggle"}, {"action": "toggle"}, {"action": "on"}, {"action": "brightness", "level": 40},
+                           {"action": "color", "color": "#0000ff", "level": 60}, {"action": "white", "temperature": 100, "level": 30},
+                           {"action": "scene", "scene": "fuego"}, {"action": "timer", "minutes": 25}, {"action": "brightness", "level": 0}):
+            with self.subTest(argumentos=argumentos):
+                antes = focos.estado(foco)
+                focos.controlar(argumentos["action"], nivel=argumentos.get("level"), color=argumentos.get("color"),
+                                temperatura=argumentos.get("temperature"), escena=argumentos.get("scene"), minutos=argumentos.get("minutes"))
+                queda, previsto = focos.estado(foco), focos.anticipar(antes, argumentos)
+                claves = ["encendida"] + (["modo", "brillo"] if queda["encendida"] and argumentos["action"] != "scene" else ["modo"])
+                claves += {"color": ["color"], "white": ["temperatura"], "scene": ["escena"], "timer": ["minutos_restantes"]}.get(argumentos["action"], [])
+                self.assertEqual({c: previsto[c] for c in claves}, {c: queda[c] for c in claves})
 
     def test_la_musica_se_delega_y_una_orden_a_mano_la_corta(self):
         with patch.object(musica.SINCRO, "iniciar", return_value="sigue") as iniciar:

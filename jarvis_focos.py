@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import jarvis_core
+import jarvis_lecturas
 import jarvis_ventiladores
 
 ACCIONES = ("on", "off", "toggle", "brightness", "brighter", "dimmer", "color", "white", "scene", "timer",
@@ -151,6 +152,7 @@ class Foco:
 
 
 _lock = threading.Lock()
+_guardar_una_ip = threading.Lock()
 _candados: dict[str, threading.Lock] = {}
 
 
@@ -404,6 +406,29 @@ def buscar_en_la_red(probar, *, conocidas: set[str] = frozenset(), nombre: str =
     return None
 
 
+# 2026-12-30: buscar en la red a uno que no contesta lleva unos 12 s, y a una luz cortada de la pared se la buscaba en
+# cada lectura. Ahora, después de buscarlo en vano, por un rato se lo prueba una sola vez en su IP de siempre.
+ESPERA_OTRA_BUSQUEDA_S = 300
+_buscados: dict[str, float] = {}
+
+
+def callado(aparato_id: str) -> bool:
+    """No contestó hace poco y ya se lo buscó en la red (focos y enchufes)."""
+    return time.monotonic() - _buscados.get(aparato_id, float("-inf")) < ESPERA_OTRA_BUSQUEDA_S
+
+
+def anotar_callado(aparato_id: str, si: bool) -> None:
+    if si:
+        _buscados[aparato_id] = time.monotonic()
+    else:
+        _buscados.pop(aparato_id, None)
+
+
+def buscar_de_nuevo() -> None:
+    """⟳ o recién abierta la vista: a los callados se los vuelve a buscar ya."""
+    _buscados.clear()
+
+
 def _buscar_ip(foco: Foco) -> str | None:
     def probar(ip: str) -> bool:
         dispositivo = _dispositivo(Foco(foco.nombre, foco.id, ip, foco.clave, foco.version))
@@ -423,6 +448,18 @@ def _en_la_placa(foco: Foco, operacion):
     return respuesta
 
 
+def _guardar_ip(foco: Foco, ip: str, focos: list[Foco] | None, archivo: Path | None) -> None:
+    for otro in (foco, *(focos or ())):
+        if otro.id == foco.id:
+            otro.ip = ip
+    with _guardar_una_ip:  # se leen varios a la vez: cada uno cambia solo la suya
+        todos = cargar(archivo)
+        for otro in todos:
+            if otro.id == foco.id:
+                otro.ip = ip
+        guardar(todos, archivo)
+
+
 def _con_reintento(foco: Foco, operacion, *, focos: list[Foco] | None = None, archivo: Path | None = None):
     """Hace ``operacion(dispositivo)``. Si el foco no contesta, lo busca en la red por si cambió de IP."""
     if foco.es_placa:
@@ -434,7 +471,10 @@ def _con_reintento(foco: Foco, operacion, *, focos: list[Foco] | None = None, ar
         except (OSError, RuntimeError) as error:
             respuesta, problema = None, str(error)
         if problema is None:
+            anotar_callado(foco.id, False)
             return respuesta
+        if callado(foco.id):
+            raise RuntimeError(_no_responde(foco))
         # Puede estar soltando otra conexión (acepta una sola): un momento y otra vez, antes de buscarlo.
         time.sleep(ESPERA_REINTENTO_S)
         try:
@@ -446,21 +486,22 @@ def _con_reintento(foco: Foco, operacion, *, focos: list[Foco] | None = None, ar
             return respuesta
         logging.info("El foco «%s» no respondió (%s): lo busco en la red.", foco.nombre, problema)
         ip = _buscar_ip(foco)
-        if ip and ip != foco.ip:
-            logging.info("El foco «%s» cambió de IP: la actualizo.", foco.nombre)
-            foco.ip = ip
-            todos = focos if focos is not None else cargar(archivo)
-            for otro in todos:
-                if otro.id == foco.id:
-                    otro.ip = ip
-            guardar(todos, archivo)
+        if ip:
+            if ip != foco.ip:
+                logging.info("El foco «%s» cambió de IP: la actualizo.", foco.nombre)
+                _guardar_ip(foco, ip, focos, archivo)
             try:
                 respuesta = operacion(_dispositivo(foco))
                 if _error(respuesta) is None:
                     return respuesta
             except (OSError, RuntimeError):
-                logging.debug("El foco tampoco respondió en la IP nueva.", exc_info=True)
-    raise RuntimeError(f"La luz «{foco.nombre}» no responde. ¿Está prendida de la llave de la pared?")
+                logging.debug("El foco tampoco respondió en la IP encontrada.", exc_info=True)
+        anotar_callado(foco.id, True)
+    raise RuntimeError(_no_responde(foco))
+
+
+def _no_responde(foco: Foco) -> str:
+    return f"La luz «{foco.nombre}» no responde. ¿Está prendida de la llave de la pared?"
 
 
 def _dp(dispositivo, clave: str, defecto: str) -> str:
@@ -761,15 +802,23 @@ def controlar(accion: str, luz: str | None = None, *, nivel: int | None = None, 
             raise ValueError("Los ventiladores no tienen «no molestar».")
     if accion not in ("timer", "do_not_disturb"):
         jarvis_focos_musica.SINCRO.soltar(elegidos)  # una orden a mano corta la música en esos focos
-    for foco in elegidos:
+
+    def aplicar(foco: Foco) -> None:
         if jarvis_focos_musica.SINCRO.activa_en(foco.id):  # por la conexión de la música (no acepta otra)
             valor = {"26": max(0, min(MAX_MINUTOS, int(minutos or 0))) * 60} if accion == "timer" else {"34": bool(activado)}
             jarvis_focos_musica.SINCRO.encargar(foco.id, valor)
-            continue
+            return
         _con_reintento(foco, lambda d: _aplicar(d, accion, nivel, rgb, temperatura, escena, velocidad, minutos,
                                                 activado), focos=focos, archivo=archivo)
-    return _texto(accion, elegidos, nivel=nivel, color=color, temperatura=temperatura, escena=escena,
-                  minutos=minutos, activado=activado)
+
+    # Todos a la vez: antes iba uno por uno y con uno cortado de la pared los que seguían se quedaban sin la orden.
+    _hechos, fallas = jarvis_lecturas.en_paralelo(elegidos, aplicar)
+    no_responden = " ".join(str(fallas[f.id]) for f in elegidos if f.id in fallas)
+    if len(fallas) == len(elegidos):
+        raise RuntimeError(no_responden)
+    texto = _texto(accion, [f for f in elegidos if f.id not in fallas], nivel=nivel, color=color, temperatura=temperatura,
+                   escena=escena, minutos=minutos, activado=activado)
+    return f"{texto} {no_responden}" if no_responden else texto
 
 
 def _controlar_musica(accion: str, luz: str | None, focos: list[Foco], activado: bool, archivo: Path | None, **ajustes) -> str:
@@ -847,18 +896,45 @@ def _texto(accion: str, focos: list[Foco], *, nivel, color, temperatura, escena,
     return f"Puse {cuales} en blanco {tono}."
 
 
+def anticipar(estado: dict, argumentos: dict) -> dict:
+    """Cómo queda el estado de una luz con esa orden, sin esperar a que conteste: la vista lo pinta en el momento del
+    clic y la lectura de después lo confirma o lo corrige."""
+    accion, nivel = argumentos.get("action"), argumentos.get("level")
+    encendida = bool(estado.get("encendida"))
+    if accion == "off" or (accion == "toggle" and encendida) or (accion == "brightness" and not nivel):
+        return {**estado, "encendida": False, "minutos_restantes": 0}
+    if accion in ("on", "toggle"):
+        return {**estado, "encendida": True}
+    if accion == "timer":
+        return {**estado, "minutos_restantes": int(argumentos.get("minutes") or 0)}
+    if accion == "do_not_disturb":
+        return {**estado, "no_molestar": bool(argumentos.get("enabled"))}
+    nuevo = {**estado, "encendida": True, "brillo": nivel or estado.get("brillo")}
+    if accion == "brightness":
+        return nuevo
+    if accion == "white":
+        temperatura = argumentos.get("temperature")
+        return {**nuevo, "modo": "blanco", "temperatura": estado.get("temperatura") if temperatura is None else temperatura}
+    if accion == "color" and (nombre := nombre_color(argumentos.get("color"))):
+        h, s, _v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb_de(nombre)))
+        return {**nuevo, "modo": "color", "color": "#%02x%02x%02x" % tuple(round(c * 255) for c in colorsys.hsv_to_rgb(h, s, 1.0))}
+    if accion == "scene" and (escena := nombre_escena(argumentos.get("scene"))):
+        return {**nuevo, "modo": "escena", "escena": escena, "escena_datos": None}
+    return estado
+
+
 def describir_estado(luz: str | None = None, *, archivo: Path | None = None) -> str:
     focos = cargar(archivo)
     elegidos = elegir(luz or ("todas" if len(focos) > 1 else None), focos)
     import jarvis_focos_musica
 
     partes = []
+    leidos, fallas = jarvis_lecturas.en_paralelo(elegidos, lambda f: estado(f, focos=focos, archivo=archivo))
     for foco in elegidos:
-        try:
-            datos = estado(foco, focos=focos, archivo=archivo)
-        except RuntimeError as error:
-            partes.append(str(error))
+        if foco.id in fallas:
+            partes.append(str(fallas[foco.id]))
             continue
+        datos = leidos[foco.id]
         fem, esta = ("as", "están") if foco.es_placa else ("a", "está")
         if not datos["encendida"]:
             texto = f"«{foco.nombre}» {esta} apagad{fem}."
@@ -882,8 +958,16 @@ def comprobar(argumentos: dict, *, archivo: Path | None = None) -> tuple[bool, s
     if accion in ("toggle", "brighter", "dimmer", "music", "music_add", "music_remove", "game", "do_not_disturb"):
         return True, "No hay un estado fijo que comprobar."
     focos = cargar(archivo)
-    for foco in elegir(argumentos.get("light"), focos):
-        datos = estado(foco, focos=focos, archivo=archivo)
+    elegidos = elegir(argumentos.get("light"), focos)
+    if len(elegidos) > 1:  # de las que no contestan ya avisó ``controlar``: acá se comprueban las demás
+        elegidos = [f for f in elegidos if not callado(f.id)]
+    leidos, fallas = jarvis_lecturas.en_paralelo(elegidos, lambda f: estado(f, focos=focos, archivo=archivo))
+    if fallas and not leidos:
+        raise next(iter(fallas.values()))
+    for foco in elegidos:
+        if foco.id in fallas:
+            continue
+        datos = leidos[foco.id]
         if accion == "timer":
             if bool(argumentos.get("minutes")) != bool(datos["minutos_restantes"]) and argumentos.get("minutes", 0) > 1:
                 return False, f"«{foco.nombre}» no quedó con el apagado programado."

@@ -743,6 +743,7 @@ class VistaLuces(consola.Consola):
 
     # --- Datos -----------------------------------------------------------------------------------------
     def entrar(self) -> None:
+        focos.buscar_de_nuevo()  # a la que no contestaba también se la busca otra vez en la red
         self.app._luces_cargar()
 
     def _elegido(self) -> dict | None:

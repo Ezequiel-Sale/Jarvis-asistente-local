@@ -1126,9 +1126,11 @@ class JarvisApp(
                         self._on_tv_entrada(event[1], event[2])
                     elif event[0] in ("sonido_refrescar", "sonido_datos", "sonido_error"):
                         self._on_sonido_evento(event)
-                    elif event[0] in ("luces_refrescar", "luces_datos", "luces_info", "luces_error"):
+                    elif event[0] in ("luces_refrescar", "luces_lista", "luces_foco", "luces_datos", "luces_leidas", "luces_info",
+                                      "luces_error"):
                         self._on_luces_evento(event)
-                    elif event[0] in ("enchufes_refrescar", "enchufes_datos", "enchufes_info", "enchufes_error"):
+                    elif event[0] in ("enchufes_refrescar", "enchufes_lista", "enchufes_uno", "enchufes_datos", "enchufes_leidos",
+                                      "enchufes_info", "enchufes_error"):
                         self._on_enchufes_evento(event)
                     elif event[0] in ("energia_datos", "energia_info", "energia_error", "energia_refrescar"):
                         self._on_energia_evento(event)

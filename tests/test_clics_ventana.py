@@ -6,6 +6,7 @@ error de la interfaz o de un evento hace fallar el test. **Toda vista o botón n
 
 import queue
 import tempfile
+import threading
 import time
 import tkinter as tk
 import traceback
@@ -305,6 +306,118 @@ class ClicsTests(unittest.TestCase):
         self.boton(pagina, "DETENER").invoke()
         self.assertTrue(self.hasta(lambda: self.boton(pagina, "SINCRONIZAR") is not None and not siguen()), self.fallas)
         self.assertIsNotNone(self.boton(pagina, "＋  Torre"))
+        self.assertEqual("\n".join(self.fallas), "")
+
+    def _casa(self, modulo, archivo, aparatos, falsos):
+        """Aparatos falsos en la ventana de verdad; buscar en la red a uno que no contesta tarda hasta ``self.buscado``."""
+        import jarvis_focos
+        import jarvis_focos_nube
+
+        jarvis_focos.buscar_de_nuevo()
+        self.addCleanup(jarvis_focos.buscar_de_nuevo)
+        self.buscado = threading.Event()
+        self.addCleanup(self.buscado.set)
+        ruta = Path(core.DB_PATH).parent / archivo
+        for parche in (patch.object(modulo, "ruta", lambda: ruta), patch.object(modulo, "_dispositivo", lambda a: falsos[a.id]),
+                       patch.object(modulo, "_buscar_ip", lambda _a: self.buscado.wait(60) and None), patch.object(modulo, "ESPERA_REINTENTO_S", 0),
+                       patch.object(jarvis_focos_nube, "configurada", return_value=True)):
+            parche.start()
+            self.addCleanup(parche.stop)
+        modulo.guardar(aparatos)
+        self.app.tool_registry = crear_registro_herramientas(self.app)
+
+    def _tocar(self, interruptor):
+        self.root.update()
+        interruptor.event_generate("<Button-1>", x=5, y=5)
+
+    def test_los_interruptores_de_las_luces_cambian_en_el_clic(self):
+        """2026-12-30: la luz cambiaba y el interruptor no, hasta que se leían todas; una cortada de la pared tardaba 16 s."""
+        import jarvis_focos
+        from test_focos import FocoDeMusica
+
+        class Lento(FocoDeMusica):
+            def status(self):
+                foto = super().status()  # lo que había al preguntar llega después
+                time.sleep(0.3)
+                return foto
+
+            def turn_on(self):
+                time.sleep(0.3)
+                return super().turn_on()
+
+        falsos = {"cama": Lento(), "pc": Lento(responde=False), "torre": Lento()}
+        self._casa(jarvis_focos, "focos.json", [jarvis_focos.Foco(n, i, "10.0.0.1", "k") for n, i in (
+            ("Cama", "cama"), ("PC", "pc"), ("Torre", "torre"))], falsos)
+        self.app._show_page("luces")
+        vista = self.app._vista_luces
+        esta = lambda clave: vista.filas[clave].interruptor.jarvis_encendido
+        self.assertTrue(self.hasta(lambda: "cama" in vista.filas and esta("cama") is False and esta("torre") is False, 15), self.fallas)
+        self.assertIn("Leyendo", vista.filas["pc"].detalle.cget("text"))  # las que contestan no la esperan
+
+        self._tocar(vista.filas["torre"].interruptor)
+        self.assertEqual((esta("torre"), esta("todas"), falsos["torre"].dps["20"]), (True, True, False))  # antes que la luz
+        cambios = []
+        self.assertFalse(self.hasta(lambda: cambios.append(esta("torre")) or not all(cambios), 2), "volvió atrás")
+        self.assertTrue(falsos["torre"].dps["20"])
+        self.assertIn("Prendí", vista.estado.cget("text"))
+
+        self.assertIn("Leyendo", vista.filas["pc"].detalle.cget("text"))
+        self.buscado.set()
+        self.assertTrue(self.hasta(lambda: "No responde" in vista.filas["pc"].detalle.cget("text"), 15), self.fallas)
+        self.assertIsNone(esta("pc"))
+        self._tocar(vista.filas["todas"].interruptor)  # apaga las que contestan, aunque la PC esté cortada
+        self.assertEqual((esta("todas"), esta("torre"), esta("cama")), (False, False, False))
+        self.assertTrue(self.hasta(lambda: "«PC» no responde" in vista.estado.cget("text"), 15), self.fallas)
+        self.assertEqual((falsos["torre"].dps["20"], falsos["cama"].dps["20"], esta("torre")), (False, False, False))
+
+        falsos["cama"].responde = False  # se cortó recién: el clic se deshace y se dice por qué
+        self._tocar(vista.filas["cama"].interruptor)
+        self.assertTrue(esta("cama"))
+        self.assertTrue(self.hasta(lambda: esta("cama") is None and "«Cama» no responde" in vista.estado.cget("text"), 15), self.fallas)
+        self.assertEqual("\n".join(self.fallas), "")
+
+    def test_la_voz_y_el_celular_se_ven_en_los_interruptores(self):
+        import jarvis_focos
+        from test_focos import FocoDeMusica
+
+        falsos = {"cama": FocoDeMusica(), "pc": FocoDeMusica(responde=False)}
+        self._casa(jarvis_focos, "focos.json", [jarvis_focos.Foco("Cama", "cama", "10.0.0.1", "k"), jarvis_focos.Foco("PC", "pc", "10.0.0.2", "k")],
+                   falsos)
+        self.app._show_page("luces")
+        vista = self.app._vista_luces
+        self.assertTrue(self.hasta(lambda: "cama" in vista.filas and vista.filas["cama"].interruptor.jarvis_encendido is False, 15), self.fallas)
+        self.app._lights_action_from_mobile({"action": "on", "light": "cama"})
+        self.assertTrue(self.hasta(lambda: vista.filas["cama"].interruptor.jarvis_encendido, 15), self.fallas)
+        with patch("jarvis_app_focos.ESPERA_CELULAR_S", 1):
+            luces = self.app._lights_for_mobile()["lights"]  # el celular tampoco espera a la que no contesta
+        self.assertFalse(self.buscado.is_set())
+        self.assertEqual((luces[0]["state"]["encendida"], luces[1]["state"], luces[1]["error"]), (True, None, "Todavía no contesta."))
+        self.assertEqual("\n".join(self.fallas), "")
+
+    def test_los_interruptores_de_los_enchufes_cambian_en_el_clic(self):
+        import jarvis_enchufes
+        from test_enchufes import EnchufeFalso
+
+        class Lento(EnchufeFalso):
+            def status(self):
+                foto = super().status()
+                time.sleep(0.3)
+                return foto
+
+        falsos = {"cargador": Lento(), "ventilador": Lento(responde=False)}
+        self._casa(jarvis_enchufes, "enchufes.json", [jarvis_enchufes.Enchufe(n, i, "10.0.0.1", "k") for n, i in (
+            ("Ventilador", "ventilador"), ("Cargador", "cargador"))], falsos)
+        self.app._show_page("enchufes")
+        vista = self.app._vista_enchufes
+        esta = lambda: vista.filas["cargador"].interruptor.jarvis_encendido
+        self.assertTrue(self.hasta(lambda: "cargador" in vista.filas and esta(), 15), self.fallas)
+        self.app._enchufes_cargar()  # la lectura de cada 5 s, justo antes del clic
+        self.root.update()
+        self._tocar(vista.filas["cargador"].interruptor)
+        self.assertFalse(esta())
+        cambios = []
+        self.assertFalse(self.hasta(lambda: cambios.append(esta()) or any(cambios), 2), "volvió atrás")
+        self.assertFalse(falsos["cargador"].dps["1"])
         self.assertEqual("\n".join(self.fallas), "")
 
     def test_elegir_una_escena_tocando_su_ventilador(self):

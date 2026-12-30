@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import tkinter as tk
 
-import jarvis_enchufes as enchufes
+import jarvis_focos
 import jarvis_theme as t
 import jarvis_ui_consola as consola
 import jarvis_ui_kit as kit
@@ -334,6 +334,7 @@ class VistaEnchufes(consola.Consola):
 
     # --- Datos y acciones ------------------------------------------------------------------------------
     def entrar(self) -> None:
+        jarvis_focos.buscar_de_nuevo()  # al que no contestaba también se lo busca otra vez en la red
         self.app._enchufes_cargar()
 
     def pintar(self, datos: dict) -> None:
@@ -358,16 +359,7 @@ class VistaEnchufes(consola.Consola):
     def _ejecutar(self, argumentos: dict) -> None:
         if not argumentos.get("plug"):
             return
-        if argumentos.get("action") in ("on", "off"):  # se ve ya; la lectura de después confirma
-            for item in self._lista():
-                if item["id"] == argumentos["plug"] and item.get("estado"):
-                    item["estado"] = {**item["estado"], "encendido": argumentos["action"] == "on"}
-                    if argumentos["action"] == "off":
-                        item["estado"].update(potencia=0, corriente=0, minutos_restantes=0)
-            self._pintar()
-            self.estado.configure(text="")
-        else:
-            self.estado.configure(text="Hablando con el enchufe…", fg=t.MUTED)
+        self.estado.configure(text="" if argumentos.get("action") in ("on", "off") else "Hablando con el enchufe…", fg=t.MUTED)
         self.app._enchufes_ejecutar(argumentos)
 
     def _buscar(self) -> None:
