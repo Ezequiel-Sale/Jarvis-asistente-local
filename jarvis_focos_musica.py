@@ -32,6 +32,7 @@ import numpy as np
 
 import jarvis_focos as focos_mod
 import jarvis_ventiladores
+from jarvis_tuya_avisos import al_dia
 
 ESTILOS = ("ritmo", "espectro", "suave", "pulso")
 NOMBRES_ESTILO = {"ritmo": "Ritmo", "espectro": "Espectro", "suave": "Suave", "pulso": "Pulso"}
@@ -333,6 +334,7 @@ class _Emisor(threading.Thread):
         foco = self.foco
         no_responde = f"La luz «{foco.nombre}» no responde"
         with focos_mod.candado(foco.id):
+            al_dia(foco)
             dispositivo = focos_mod._dispositivo(foco)
             try:
                 estado = _con_paciencia(dispositivo.status, no_responde, lambda: self._fin)
@@ -772,6 +774,7 @@ class SincroMusica:
         def volver(foco: focos_mod.Foco, anterior: dict) -> None:
             try:
                 with focos_mod.candado(foco.id):
+                    al_dia(foco)
                     dispositivo = focos_mod._dispositivo(foco)
                     valores = valores_de_antes(anterior)
                     valores[focos_mod._dp(dispositivo, "switch", "20")] = bool(anterior.get("20", True))

@@ -476,7 +476,7 @@ class BusquedaTests(unittest.TestCase):
             return ip == "10.0.0.7"
 
         with patch.object(jarvis_focos, "red_de_casa", return_value=["10.0.0.5", "10.0.0.7", "10.0.0.9"]), \
-                patch.object(jarvis_focos, "con_puerto_tuya", side_effect=lambda _red: vueltas.pop(0)):
+                patch.object(jarvis_focos, "con_puerto_tuya", side_effect=lambda _red, _espera: vueltas.pop(0)):
             ip = jarvis_focos.buscar_en_la_red(probar, conocidas={"10.0.0.5"})
         self.assertEqual(ip, "10.0.0.7")
         self.assertEqual(probadas, ["10.0.0.9", "10.0.0.5", "10.0.0.7"])

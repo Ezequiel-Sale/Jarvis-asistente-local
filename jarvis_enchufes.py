@@ -31,6 +31,7 @@ from pathlib import Path
 import jarvis_core
 import jarvis_lecturas
 from jarvis_focos import _normalizar, anotar_callado, callado
+from jarvis_tuya_avisos import AVISOS, al_dia
 
 ACCIONES = ("on", "off", "toggle", "timer")
 ESPERA_SEGUNDOS = 4
@@ -271,12 +272,28 @@ def _buscar_ip(enchufe: Enchufe) -> str | None:
     """Busca el enchufe en la red de casa probándole su clave a cada equipo con el puerto de Tuya."""
     import jarvis_focos
 
+    avisada = AVISOS.ip_de(enchufe.id)
+    if avisada:
+        return avisada
+
     def probar(ip: str) -> bool:
         respuesta = _dispositivo(Enchufe(enchufe.nombre, enchufe.id, ip, enchufe.clave, enchufe.version)).status()
         return _error(respuesta) is None and isinstance(respuesta, dict) and "dps" in respuesta
 
     conocidas = {e.ip for e in cargar() if e.ip and e.id != enchufe.id} | {f.ip for f in jarvis_focos.cargar() if f.ip}
     return jarvis_focos.buscar_en_la_red(probar, conocidas=conocidas, nombre=f"el enchufe «{enchufe.nombre}»")
+
+
+def anotar_ip(enchufe_id: str, ip: str, archivo: Path | None = None) -> str | None:
+    """Guarda la IP nueva de un enchufe. Devuelve su nombre, o None si no es de Jarvis o ya estaba en esa."""
+    with _guardar_una_ip:
+        todos = cargar(archivo)
+        enchufe = next((e for e in todos if e.id == enchufe_id and e.ip != ip), None)
+        if enchufe is None:
+            return None
+        enchufe.ip = ip
+        guardar(todos, archivo)
+        return enchufe.nombre
 
 
 def _guardar_ip(enchufe: Enchufe, ip: str, enchufes: list[Enchufe] | None, archivo: Path | None) -> None:
@@ -304,6 +321,7 @@ def _con_reintento(enchufe: Enchufe, operacion, *, enchufes: list[Enchufe] | Non
                    archivo: Path | None = None):
     """Hace ``operacion(dispositivo)``. Si el enchufe no contesta, otra vez y después lo busca en la red."""
     with candado(enchufe.id):
+        al_dia(enchufe)
         if not enchufe.ip:  # sin IP (no se lo vio al sumarlo): buscarlo antes, sin el modo automático de tinytuya
             ip = None if callado(enchufe.id) else _buscar_ip(enchufe)
             if not ip:

@@ -106,6 +106,7 @@ from jarvis_app_gestos import GestosMixin
 from jarvis_player import AudioPlayerMixin
 from jarvis_tool_registry import ToolRisk
 from jarvis_tools import crear_registro_herramientas
+from jarvis_tuya_avisos import AVISOS
 from jarvis_verifiers import crear_verificadores
 
 
@@ -457,6 +458,7 @@ class JarvisApp(
         self.games_watcher.start()
         core.configurar_ia_en_pausa(lambda: self.games_watcher.jugando)
         self.root.after(1_000, self._restaurar_ventiladores)  # jarvis_app_focos
+        self.root.after(2_000, AVISOS.vigilar)  # dónde está cada foco y enchufe de la red
         self.root.after(5_000, self._vigilar_luces_de_juegos)
         threading.Thread(target=self._iniciar_alarmas_camaras, name="JarvisAlarmasInicio", daemon=True).start()
         reiniciar_docker = lambda: core.iniciar_servicios_docker(espera=120)  # noqa: E731
@@ -1681,6 +1683,7 @@ class JarvisApp(
             jarvis_focos_juego.VIGIA.apagar()
             jarvis_focos_musica.SINCRO.detener()
             jarvis_ventiladores.MOTOR.cerrar()
+            AVISOS.apagar()
 
         def atajo() -> None:
             self.global_hotkey_listener.stop()

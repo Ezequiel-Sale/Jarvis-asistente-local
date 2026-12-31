@@ -38,6 +38,7 @@ from pathlib import Path
 import jarvis_core
 import jarvis_lecturas
 import jarvis_ventiladores
+from jarvis_tuya_avisos import AVISOS, al_dia
 
 ACCIONES = ("on", "off", "toggle", "brightness", "brighter", "dimmer", "color", "white", "scene", "timer",
             "do_not_disturb", "music", "music_add", "music_remove", "game")
@@ -345,8 +346,7 @@ def _error(respuesta) -> str | None:
 # (6668) abierto y, a cada uno, le prueba la clave del aparato; el que contesta es él. Una búsqueda a la vez.
 ESCANEO = threading.Lock()
 PUERTO_TUYA = 6668
-ESPERA_PUERTO_S = 1.0  # los aparatos Wi-Fi a veces tardan en contestar
-VUELTAS_BUSQUEDA = 2
+ESPERAS_PUERTO_S = 1.0, 2.5  # una vuelta con cada una: los aparatos Wi-Fi con poca señal tardan más de 1 s (2026-12-31)
 
 
 def red_de_casa() -> list[str]:
@@ -372,17 +372,17 @@ def red_de_casa() -> list[str]:
     return []
 
 
-def con_puerto_tuya(direcciones: list[str]) -> list[str]:
-    """Las direcciones que tienen abierto el puerto local de Tuya (en paralelo, unos 4 s)."""
+def con_puerto_tuya(direcciones: list[str], espera: float = ESPERAS_PUERTO_S[0]) -> list[str]:
+    """Las direcciones que tienen abierto el puerto local de Tuya (en paralelo, unos 2 a 5 s)."""
     import socket
     from concurrent.futures import ThreadPoolExecutor
 
     def abierto(ip: str) -> bool:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as conexion:
-            conexion.settimeout(ESPERA_PUERTO_S)
+            conexion.settimeout(espera)
             return conexion.connect_ex((ip, PUERTO_TUYA)) == 0
 
-    with ThreadPoolExecutor(max_workers=64) as hilos:
+    with ThreadPoolExecutor(max_workers=128) as hilos:
         return [ip for ip, si in zip(direcciones, hilos.map(abierto, direcciones)) if si]
 
 
@@ -392,8 +392,8 @@ def buscar_en_la_red(probar, *, conocidas: set[str] = frozenset(), nombre: str =
     probadas: set[str] = set()
     with ESCANEO:
         red = red_de_casa()
-        for _vuelta in range(VUELTAS_BUSQUEDA):
-            candidatas = [ip for ip in con_puerto_tuya([ip for ip in red if ip not in probadas])]
+        for espera in ESPERAS_PUERTO_S:
+            candidatas = [ip for ip in con_puerto_tuya([ip for ip in red if ip not in probadas], espera)]
             candidatas.sort(key=lambda ip: ip in conocidas)
             for ip in candidatas:
                 probadas.add(ip)
@@ -430,6 +430,10 @@ def buscar_de_nuevo() -> None:
 
 
 def _buscar_ip(foco: Foco) -> str | None:
+    avisada = AVISOS.ip_de(foco.id)
+    if avisada:  # lo dijo el propio foco hace un momento: no hace falta recorrer la red
+        return avisada
+
     def probar(ip: str) -> bool:
         dispositivo = _dispositivo(Foco(foco.nombre, foco.id, ip, foco.clave, foco.version))
         return _error(dispositivo.status()) is None
@@ -446,6 +450,18 @@ def _en_la_placa(foco: Foco, operacion):
     if problema:
         raise RuntimeError(f"Las luces de «{foco.nombre}» no responden: {problema}.")
     return respuesta
+
+
+def anotar_ip(foco_id: str, ip: str, archivo: Path | None = None) -> str | None:
+    """Guarda la IP nueva de un foco. Devuelve su nombre, o None si no es de Jarvis o ya estaba en esa."""
+    with _guardar_una_ip:
+        todos = cargar(archivo)
+        foco = next((f for f in todos if f.id == foco_id and f.ip != ip), None)
+        if foco is None:
+            return None
+        foco.ip = ip
+        guardar(todos, archivo)
+        return foco.nombre
 
 
 def _guardar_ip(foco: Foco, ip: str, focos: list[Foco] | None, archivo: Path | None) -> None:
@@ -465,6 +481,7 @@ def _con_reintento(foco: Foco, operacion, *, focos: list[Foco] | None = None, ar
     if foco.es_placa:
         return _en_la_placa(foco, operacion)
     with candado(foco.id):
+        al_dia(foco)
         try:
             respuesta = operacion(_dispositivo(foco))
             problema = _error(respuesta)

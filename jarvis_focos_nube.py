@@ -21,6 +21,7 @@ from pathlib import Path
 import jarvis_core
 import jarvis_enchufes
 import jarvis_focos
+from jarvis_tuya_avisos import AVISOS
 
 # Centros de datos de Tuya (el de la cuenta de la app; Argentina y Brasil: «us», Western America).
 REGIONES = {"us": "América (oeste)", "us-e": "América (este)", "eu": "Europa central", "eu-w": "Europa (oeste)",
@@ -104,7 +105,7 @@ def _en_la_red() -> dict[str, dict]:
     import tinytuya
 
     try:
-        with jarvis_focos.ESCANEO:  # una búsqueda a la vez: comparten los puertos UDP de Tuya
+        with jarvis_focos.ESCANEO, AVISOS.en_pausa():  # una búsqueda a la vez: comparten los puertos UDP de Tuya
             vistos = tinytuya.deviceScan(verbose=False, maxretry=18)
         return {info.get("gwId") or info.get("id"): {"ip": ip, "version": info.get("version")}
                 for ip, info in vistos.items()}
