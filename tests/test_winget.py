@@ -163,6 +163,17 @@ class ProgresoTests(unittest.TestCase):
                                  ("descargando", 1.0), ("instalando", None), ("terminado", 1.0)])
         self.assertTrue(all((e["paquete"], e["indice"], e["cantidad"]) == ("Git", 2, 5) for e in eventos))
 
+    def test_una_falla_al_instalar_no_habla_de_actualizar(self):
+        for orden, palabra in (("install", "instalar"), ("upgrade", "actualizar")):
+            proceso, eventos, trozos = Mock(returncode=5), [], [b"algo raro\r\n", b""]
+            proceso.stdout.read1.side_effect = lambda _n, t=trozos: t.pop(0)
+            proceso.poll.return_value = 5
+            with patch.object(w.subprocess, "Popen", return_value=proceso), patch.object(w, "ruta_winget", return_value="winget"), \
+                    patch.object(w, "al_progreso", eventos.append):
+                w._correr_con_progreso([orden], 60, "VLC")
+            self.assertEqual((eventos[-1]["fase"], eventos[-1]["instalar"]), ("error", orden == "install"))
+            self.assertIn(f"no pudo {palabra} VLC", eventos[-1]["detalle"])
+
 
 class MotivosTests(unittest.TestCase):
     def test_installer_technology_mismatch_is_explained(self):
@@ -198,6 +209,22 @@ class MotivosTests(unittest.TestCase):
         self.assertIn("Ollama", w.aviso_propio("OBSProject.OBSStudio"))
         self.assertEqual(w.aviso_propio("Git.Git"), "")
 
+    def test_docker_vuelve_a_abrirse(self):
+        """2026-12-31: su instalador lo cierra y no lo abre."""
+        import jarvis_docker
+        import jarvis_docker_claude_juego as d
+
+        docker = w.Paquete("Docker Desktop", "Docker.DockerDesktop", "4.102.0", "4.103.0")
+        for abierto, codigo, espera in (([True, False], 0, [["frigate", "jarvis-stt"]]), ([True, False], 1, [["frigate", "jarvis-stt"]]),
+                                        ([True, True], 0, []), ([False], 0, [])):
+            abiertos = []
+            with self.subTest(abierto=abierto, codigo=codigo), patch.object(d, "docker_abierto", side_effect=abierto), \
+                    patch.object(jarvis_docker, "_docker", return_value=Mock(stdout="frigate\njarvis-stt\n")), patch.object(w, "reabrir_docker", abiertos.append), \
+                    patch.object(w, "version_instalada", return_value="4.103.0"), patch.object(w, "_correr_con_progreso", return_value=(codigo, "")):
+                w._actualizar_uno(docker)
+            self.assertEqual(abiertos, espera)
+        self.assertIn("lo vuelvo a abrir", w.aviso_propio("Docker.DockerDesktop"))
+
     def _actualizar(self, paquete, versiones, nombre=None):
         """Con winget que siempre termina «bien»; ``versiones``: lo que Windows dice en cada lectura."""
         eventos, reloj = [], iter(range(0, 100_000, 5))
@@ -216,6 +243,11 @@ class MotivosTests(unittest.TestCase):
         algo = w.Paquete("Algo", "Casa.Algo", "1.0", "2.0")
         texto, eventos = self._actualizar(algo, ["1.0", "2.0"])  # tarda un poco en anotarse
         self.assertEqual((texto, eventos[-1]["fase"]), ("Actualicé Algo a la 2.0.", "terminado"))
+        with patch.object(w, "al_actualizar") as anotar:  # lo que muestra PROGRAMAS como lo último que se actualizó
+            self._actualizar(algo, ["2.0.1"])
+            anotar.assert_called_once_with("Algo", "1.0", "2.0.1")
+            self._actualizar(algo, itertools.repeat("1.0"))
+            anotar.assert_called_once()
         texto, eventos = self._actualizar(algo, itertools.repeat("1.0"))
         self.assertIn("terminó sin errores, pero sigue la versión 1.0", texto)
         self.assertEqual((eventos[-1]["fase"], eventos[-1]["detalle"]), ("error", texto))

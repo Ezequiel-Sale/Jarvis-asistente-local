@@ -22,6 +22,7 @@ import jarvis_ajustes
 import jarvis_brave
 import jarvis_red
 import jarvis_windows
+import jarvis_ui_programas
 import jarvis_winget
 import jarvis_power
 import jarvis_deshacer
@@ -424,8 +425,11 @@ class JarvisApp(
         # Antes de apagar o suspender (por Jarvis o por Windows), dejar la PC por cable para poder
         # encenderla desde el celular (pedido del 2026-11-20).
         jarvis_power.antes_de_apagar = jarvis_red.preparar_sin_fallar
-        # Barras de progreso de winget en la vista PROGRAMAS.
+        # Barras de progreso de winget en la vista PROGRAMAS, y lo último que se actualizó.
         jarvis_winget.al_progreso = lambda evento: self.events.put(("winget_progreso", evento))
+        jarvis_winget.al_actualizar = jarvis_ui_programas.anotar
+        jarvis_winget.reabrir_docker = lambda contenedores: threading.Thread(
+            target=self._reabrir_docker_actualizado, args=(contenedores,), name="JarvisReabreDocker", daemon=True).start()
         jarvis_red.VigilanteApagado().start()
         self.battery_watcher = HeadsetBatteryWatcher(self.events)
         self.battery_watcher.start()
@@ -1510,6 +1514,8 @@ class JarvisApp(
                         self._contornear(self._pages.get(event[1]))
                     elif event[0] == "winget_progreso":
                         self._progreso_winget(event[1])
+                    elif event[0] == "programas_busqueda":
+                        self._vista_programas.encontrados(event[1], event[2])
                     elif event[0] == "grabacion":
                         self._manejar_grabacion(event[1])
                     elif event[0] == "grabacion_lista":

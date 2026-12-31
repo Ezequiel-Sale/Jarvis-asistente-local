@@ -87,19 +87,31 @@ def datos_salud(pregunta: str) -> str:
         return f"No pude revisar: {error}"
 
 
-def datos_programas() -> dict:
+def datos_programas(inicio_nomas: bool = False) -> dict:
+    """``inicio_nomas``: tras cambiar un programa del inicio, sin volver a preguntarle a winget (tarda segundos)."""
     import jarvis_ajustes
+    import jarvis_iconos_programas as iconos
+    import jarvis_ui_programas
     import jarvis_winget
 
-    datos: dict = {"actualizaciones": [], "inicio": [], "error_winget": ""}
+    datos: dict = {"actualizaciones": [], "inicio": [], "error_winget": "", "iconos": {}, "recientes": [], "parcial": inicio_nomas}
+    try:
+        programas = jarvis_ajustes.listar_inicio()
+        datos["inicio"] = [(p.nombre, p.activo) for p in programas]
+        datos["iconos"] = iconos.de_inicio(programas)
+    except Exception:
+        logging.debug("No se pudieron leer los programas de inicio para la vista.", exc_info=True)
+    if inicio_nomas:
+        return datos
     try:
         datos["actualizaciones"] = [(p.nombre, p.id, p.version, p.disponible) for p in jarvis_winget.actualizaciones()]
     except Exception as error:
         datos["error_winget"] = str(error)
     try:
-        datos["inicio"] = [(p.nombre, p.activo) for p in jarvis_ajustes.listar_inicio()]
+        datos["recientes"] = jarvis_ui_programas.recientes()
+        datos["iconos"] |= iconos.de_programas({a[0] for a in datos["actualizaciones"]} | {r[0] for r in datos["recientes"]})
     except Exception:
-        logging.debug("No se pudieron leer los programas de inicio para la vista.", exc_info=True)
+        logging.exception("No se pudieron leer los íconos de los programas.")
     return datos
 
 
@@ -195,6 +207,11 @@ class VistasMixin:
         self._vista_cargada: dict[str, float] = {}
         self._vista_datos: dict[str, dict] = {}  # lo último leído (los filtros redibujan sin releer)
         for nombre in VISTAS:
+            if nombre == "programas":  # en tarjetas, con su propio dock (2026-12-31)
+                import jarvis_ui_programas
+
+                self._vista_programas = jarvis_ui_programas.construir(self, paginas[nombre])
+                continue
             cuerpo = self._vista_desplazable(paginas[nombre], nombre)
             self._vista_cuerpos[nombre] = cuerpo
 
@@ -220,10 +237,6 @@ class VistasMixin:
         lienzo.configure(yscrollcommand=barra.set)
         barra.pack(side="right", fill="y", padx=(0, 6), pady=8)
         lienzo.pack(side="left", fill="both", expand=True)
-        if nombre == "programas":  # barras de las descargas en curso, fuera de lo que se redibuja
-            self._progreso_marco = tk.Frame(page, bg=BG, padx=28)
-            self._progreso_marco.pack(fill="x", before=lienzo)
-            self._progresos: dict[str, tuple] = {}
         cuerpo = tk.Frame(lienzo, bg=BG, padx=28, pady=4)
         ventana = lienzo.create_window((0, 0), window=cuerpo, anchor="nw")
         cuerpo.bind("<Configure>", lambda _e: lienzo.configure(scrollregion=lienzo.bbox("all")))
@@ -285,14 +298,19 @@ class VistasMixin:
         return etiqueta
 
     # Carga ---------------------------------------------------------------------------------------
-    def _cargar_vista(self, nombre: str, *, forzar: bool = False) -> None:
-        """Lee los datos en otro hilo. Sin «forzar», no relee si se leyó hace menos de 1 minuto."""
+    def _cargar_vista(self, nombre: str, *, forzar: bool = False, inicio_nomas: bool = False) -> None:
+        """Lee los datos en otro hilo. Sin «forzar», no relee si se leyó hace menos de 1 minuto. ``inicio_nomas``: de PROGRAMAS,
+        solo lo que arranca con Windows."""
         if not forzar and time.monotonic() - self._vista_cargada.get(nombre, -1e9) < 60:
             return
-        self._vista_cargada[nombre] = time.monotonic()
-        self._vista_estado[nombre].configure(text="Leyendo…")
+        if not inicio_nomas:
+            self._vista_cargada[nombre] = time.monotonic()
+        if nombre != "programas":
+            self._vista_estado[nombre].configure(text="Leyendo…")
+        elif not inicio_nomas:
+            self._vista_programas.leyendo()
         portapapeles = getattr(self, "portapapeles", None)
-        lectores = {"sistema": datos_sistema, "programas": datos_programas, "mensajeria": datos_mensajeria,
+        lectores = {"sistema": datos_sistema, "programas": lambda: datos_programas(True) if inicio_nomas else datos_programas(), "mensajeria": datos_mensajeria,
                     "tareas": lambda: datos_tareas(portapapeles), "red": self._datos_red}
 
         def trabajar() -> None:
@@ -306,6 +324,9 @@ class VistasMixin:
         threading.Thread(target=trabajar, name=f"JarvisVista-{nombre}", daemon=True).start()
 
     def _render_vista(self, nombre: str, datos: dict) -> None:
+        if nombre == "programas":
+            self._vista_programas.poner(datos)
+            return
         cuerpo = self._vista_cuerpos[nombre]
         self.__dict__.setdefault("_vista_datos", {})[nombre] = datos
         for hijo in cuerpo.winfo_children():
@@ -314,25 +335,31 @@ class VistasMixin:
         if "error" in datos:
             self._texto(self._seccion(cuerpo, "NO PUDE LEER ESTA VISTA"), datos["error"], ERROR)
             return
-        {"sistema": self._render_sistema, "programas": self._render_programas, "mensajeria": self._render_mensajeria,
+        {"sistema": self._render_sistema, "mensajeria": self._render_mensajeria,
          "tareas": self._render_tareas, "red": self._render_red}[nombre](cuerpo, datos)
         pregunta = self.__dict__.get("_pregunta_vista")
         if pregunta is not None and pregunta["vista"] == nombre and not pregunta["marco"].winfo_exists():
             self._dibujar_pregunta_vista()  # se actualizó la vista con la pregunta sin contestar
 
-    def _accion_vista(self, herramienta: str, argumentos: dict, comando: str, ancla: tk.Frame | None = None) -> None:
-        """Un botón: la misma herramienta que por voz. Si pide autorización, se pregunta en ``ancla`` (la tarjeta del botón) o,
-        sin ella, en una barra al pie de la vista."""
+    def _accion_vista(self, herramienta: str, argumentos: dict, comando: str, clave: str | None = None) -> None:
+        """Un botón: la misma herramienta que por voz. Si pide autorización, se pregunta en una barra al pie de la vista o, en
+        PROGRAMAS, en la tarjeta que se tocó (``clave``)."""
         if self.busy:
             self._set_status("ESPERÁ A QUE TERMINE LO ANTERIOR", MUTED)
             return
         self._vista_pendiente = self._current_page
-        self._vista_accion = (herramienta, dict(argumentos), comando, ancla)
+        self._vista_accion = (herramienta, dict(argumentos), comando, clave)
         self._start_direct_tool_action(herramienta, argumentos, comando)
 
     def _refrescar_tras_accion(self) -> None:
         """Tras una acción lanzada desde una vista, se vuelve a leer esa vista."""
         nombre = getattr(self, "_vista_pendiente", None)
+        if nombre == "programas":
+            self._vista_programas.termino()
+            if (self.__dict__.get("_vista_accion") or ("",))[0] == "startup_apps":
+                self._vista_pendiente = self._vista_accion = None
+                self._cargar_vista(nombre, forzar=True, inicio_nomas=True)
+                return
         self._vista_pendiente = self._vista_accion = None
         if nombre in VISTAS:
             self.root.after(800, lambda: self._cargar_vista(nombre, forzar=True))
@@ -350,22 +377,19 @@ class VistasMixin:
 
     def _mostrar_pregunta_vista(self, detalle: str, reply) -> None:
         """La misma confirmación de la tarjeta del chat, con sus dos botones; la voz, el celular y el chat siguen valiendo."""
-        _herramienta, _argumentos, comando, ancla = self._vista_accion
-        self._pregunta_vista = {"reply": reply, "comando": comando, "detalle": detalle, "ancla": ancla, "vista": self._current_page, "marco": None}
-        self._dibujar_pregunta_vista()
+        _herramienta, _argumentos, comando, clave = self._vista_accion
+        self._pregunta_vista = {"reply": reply, "comando": comando, "detalle": detalle, "vista": self._current_page, "marco": None}
+        if self._current_page == "programas":
+            self._vista_programas.preguntar(clave, comando, detalle, reply)
+        else:
+            self._dibujar_pregunta_vista()
 
     def _dibujar_pregunta_vista(self) -> None:
         import jarvis_ui_kit as kit
 
         datos = self._pregunta_vista
-        ancla = datos["ancla"]
-        if ancla is not None and not ancla.winfo_exists():  # la vista se volvió a dibujar con la pregunta abierta
-            ancla = datos["ancla"] = None
-        pie = ancla is None
-        caja = pie or getattr(ancla, "jarvis_suelta", False)  # con su propio recuadro; en la tarjeta de un programa ya lo tiene
-        marco = datos["marco"] = tk.Frame(self._vista_cuerpos[datos["vista"]].jarvis_scroll.master if pie else ancla, bg=PANEL_LIGHT,
-                                          padx=16 if caja else 0, pady=12 if caja else 0, highlightthickness=2 if caja else 0,
-                                          highlightbackground=ERROR, highlightcolor=ERROR, takefocus=1)
+        marco = datos["marco"] = tk.Frame(self._vista_cuerpos[datos["vista"]].jarvis_scroll.master, bg=PANEL_LIGHT, padx=16, pady=12,
+                                          highlightthickness=2, highlightbackground=ERROR, highlightcolor=ERROR, takefocus=1)
         decidir = lambda valor: lambda *_e: (self._decidir_pregunta_vista(datos["reply"], valor), "break")[-1]  # noqa: E731
         pregunta = tk.Label(marco, text=f"¿{datos['comando']}?", bg=PANEL_LIGHT, fg=TEXT, font=("Segoe UI", 10, "bold"), anchor="w")
         kit.ajustar_renglones(pregunta).pack(fill="x")
@@ -374,19 +398,14 @@ class VistasMixin:
         botones = tk.Frame(marco, bg=PANEL_LIGHT)
         botones.pack(fill="x")
         si = kit.boton(botones, "SÍ, AUTORIZAR", decidir(True), primario=True)
-        si.pack(side="left", fill="x", expand=not caja, padx=(0, 8))
+        si.pack(side="left", fill="x", padx=(0, 8))
         no = kit.boton(botones, "NO", decidir(False), fondo="PANEL")
-        no.pack(side="left", fill="x", expand=not caja)
+        no.pack(side="left", fill="x")
         for widget in (marco, si, no):
             widget.bind("<Escape>", decidir(False))
         si.bind("<Return>", decidir(True))
         no.bind("<Return>", decidir(False))
-        if pie:
-            marco.place(relx=0, rely=1, relwidth=1, anchor="sw")
-        else:
-            for oculto in getattr(ancla, "jarvis_se_oculta", ()):
-                oculto.pack_forget()
-            marco.pack(fill="x", pady=(10, 0))
+        marco.place(relx=0, rely=1, relwidth=1, anchor="sw")
         si.focus_set()
 
     def _decidir_pregunta_vista(self, reply, valor: bool) -> None:
@@ -395,16 +414,10 @@ class VistasMixin:
 
     def _quitar_pregunta_vista(self, aprobado: bool) -> None:
         datos, self._pregunta_vista = self._pregunta_vista, None
-        ancla = datos["ancla"]
-        if datos["marco"] is not None and datos["marco"].winfo_exists():
+        if datos["vista"] == "programas":
+            self._vista_programas.quitar_pregunta(aprobado)
+        elif datos["marco"] is not None and datos["marco"].winfo_exists():
             datos["marco"].destroy()
-        if ancla is None or not ancla.winfo_exists():
-            return
-        if aprobado:
-            tk.Label(ancla, text="En curso…", bg=ancla.cget("bg"), fg=CYAN, font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x", pady=(10, 0))
-        else:
-            for oculto, opciones in getattr(ancla, "jarvis_se_oculta", {}).items():
-                oculto.pack(**opciones)
 
     # SISTEMA ------------------------------------------------------------------------------------
     def _render_sistema(self, cuerpo: tk.Frame, datos: dict) -> None:
@@ -733,98 +746,6 @@ class VistasMixin:
 
         threading.Thread(target=trabajar, name="JarvisVistaSalud", daemon=True).start()
 
-    # PROGRAMAS ----------------------------------------------------------------------------------
-    FILTROS_INICIO = ("Todos", "Arrancan", "Desactivados")
-
-    def _render_programas(self, cuerpo: tk.Frame, datos: dict) -> None:
-        import jarvis_ui_kit as kit
-
-        actualizaciones, inicio = datos["actualizaciones"], datos["inicio"]
-        activos = sum(1 for _, a in inicio if a)
-        resumen = tk.Frame(cuerpo, bg=BG)
-        resumen.pack(fill="x", pady=(0, 14))
-        for numero, texto, token in ((str(len(actualizaciones)), "por actualizar", "CYAN"),
-                                     (f"{activos} de {len(inicio)}", "arrancan con Windows", "VIOLET")):
-            caja = kit.tarjeta(resumen, padx=16, pady=8)
-            caja.pack(side="left", padx=(0, 10))
-            tk.Label(caja, text=numero, bg=PANEL, fg=kit.color(token), font=("Segoe UI", 16, "bold"),
-                     anchor="w").pack(anchor="w")
-            tk.Label(caja, text=texto, bg=PANEL, fg=MUTED, font=("Segoe UI", 9), anchor="w").pack(anchor="w")
-
-        marco = self._seccion(cuerpo, f"ACTUALIZACIONES DISPONIBLES ({len(actualizaciones)})",
-                              "Con winget. Cada una te pide autorización acá mismo (o decí «sí»); cerrá el programa antes.")
-        if datos["error_winget"]:
-            self._texto(marco, f"No pude consultar winget: {datos['error_winget']}", ERROR)
-        elif not actualizaciones:
-            self._texto(marco, "Tus programas están al día.", CYAN)
-        else:
-            todos = kit.tarjeta(marco, fondo="PANEL_LIGHT", padx=12, pady=0)
-            todos.configure(highlightthickness=0, bg=PANEL, padx=0)
-            todos.jarvis_suelta = True
-            todos.pack(fill="x", pady=(0, 10))
-            boton = kit.boton(todos, "ACTUALIZAR TODO", lambda: self._accion_vista(
-                "update_programs", {"name": "all"}, f"Actualizar los {len(actualizaciones)} programas", todos), primario=True)
-            todos.jarvis_se_oculta = {boton: {"anchor": "e"}}
-            boton.pack(anchor="e")
-            self._cajas_programa = {}
-            fallas = self.__dict__.setdefault("_fallas_programa", {})
-            tarjetas = kit.Rejilla(marco, 260, max_columnas=3, fondo="PANEL")
-            tarjetas.pack(fill="x")
-            for nombre, identificador, version, disponible in actualizaciones:
-                caja = kit.tarjeta(tarjetas, fondo="PANEL_LIGHT", padx=12, pady=12)
-                arriba = tk.Frame(caja, bg=PANEL_LIGHT)
-                arriba.pack(fill="x")
-                tk.Label(arriba, text=(nombre[:1] or "?").upper(), width=3, bg=BORDER, fg=kit.color("ORB_BRIGHT"),
-                         font=("Segoe UI", 12, "bold"), pady=4).pack(side="left")
-                textos = tk.Frame(arriba, bg=PANEL_LIGHT)
-                textos.pack(side="left", fill="x", expand=True, padx=(10, 0))
-                tk.Label(textos, text=nombre[:34], bg=PANEL_LIGHT, fg=TEXT, font=("Segoe UI", 10, "bold"),
-                         anchor="w").pack(fill="x")
-                tk.Label(textos, text=f"{version} → {disponible}", bg=PANEL_LIGHT, fg=CYAN, font=("Consolas", 9),
-                         anchor="w").pack(fill="x")
-                if nombre in fallas:
-                    falla = tk.Label(caja, text=fallas[nombre], bg=PANEL_LIGHT, fg=ERROR, font=("Segoe UI", 9), anchor="w")
-                    kit.ajustar_renglones(falla).pack(fill="x", pady=(8, 0))
-                boton = kit.boton(caja, "PROBAR DE NUEVO" if nombre in fallas else "ACTUALIZAR",
-                                  lambda i=identificador, n=nombre, v=disponible, c=caja: self._accion_vista(
-                                      "update_programs", {"name": i}, f"Actualizar {n} a la {v}", c), fondo="PANEL")
-                caja.jarvis_se_oculta = {boton: {"fill": "x", "pady": (10, 0)}}
-                boton.pack(fill="x", pady=(10, 0))
-                self._cajas_programa[nombre] = caja
-                tarjetas.agregar(caja)
-
-        marco = self._seccion(cuerpo, f"ARRANCAN CON WINDOWS ({activos} de {len(inicio)})",
-                              "Desactivar uno no lo desinstala: solo deja de abrirse al prender la PC.")
-        filtro = self.__dict__.get("_filtro_inicio", "Todos")
-        botones = tk.Frame(marco, bg=PANEL_LIGHT, padx=3, pady=3)
-        botones.pack(anchor="w", pady=(0, 10))
-        for texto in self.FILTROS_INICIO:
-            elegido = texto == filtro
-            kit.boton(botones, texto.upper(), lambda t=texto: self._filtrar_inicio(t), primario=elegido,
-                      pady=3).pack(side="left", padx=(0, 3))
-        visibles = [p for p in inicio if filtro == "Todos" or (p[1] if filtro == "Arrancan" else not p[1])]
-        filas = kit.Rejilla(marco, 240, separacion=10, max_columnas=3, fondo="PANEL")
-        filas.pack(fill="x")
-        for nombre, activo in sorted(visibles, key=lambda p: (not p[1], p[0].casefold())):
-            fondo = "PANEL_LIGHT" if activo else "PANEL"
-            caja = kit.tarjeta(filas, fondo=fondo, padx=12, pady=10)
-            tk.Label(caja, text=nombre[:30], bg=kit.color(fondo), fg=TEXT if activo else MUTED,
-                     font=("Segoe UI", 10, "bold"), anchor="w").pack(side="left", fill="x", expand=True)
-            kit.interruptor(caja, activo, lambda n=nombre, a=activo: self._accion_vista(
-                "startup_apps", {"action": "disable" if a else "enable", "name": n}, f"Inicio de {n}"),
-                fondo=fondo).pack(side="right")
-            tk.Label(caja, text="arranca" if activo else "desactivado", bg=kit.color(fondo), fg=MUTED,
-                     font=("Segoe UI", 8)).pack(side="right", padx=(0, 8))
-            filas.agregar(caja)
-        if not visibles:
-            self._texto(marco, "Ninguno con ese filtro.", MUTED)
-
-    def _filtrar_inicio(self, filtro: str) -> None:
-        self._filtro_inicio = filtro
-        datos = self.__dict__.get("_vista_datos", {}).get("programas")
-        if datos is not None:
-            self._render_vista("programas", datos)
-
     # MENSAJES -----------------------------------------------------------------------------------
     def _render_mensajeria(self, cuerpo: tk.Frame, datos: dict) -> None:
         import jarvis_ui_kit as kit
@@ -961,63 +882,10 @@ class VistasMixin:
             filas.agregar(caja)
 
     def _progreso_winget(self, evento: dict) -> None:
-        """Hilo de Tk: una barra por programa que se descarga o instala (``jarvis_winget.al_progreso``)."""
-        marco = getattr(self, "_progreso_marco", None)
-        if marco is None:
-            return
-        import jarvis_ui_kit as kit
-
-        paquete = evento.get("paquete") or "programa"
-        if evento.get("fase") == "error":
-            self.__dict__.setdefault("_fallas_programa", {})[paquete] = evento.get("detalle") or "No se pudo actualizar."
-        else:
-            self.__dict__.get("_fallas_programa", {}).pop(paquete, None)
-        if paquete in self._progresos and not self._progresos[paquete][0].winfo_exists():
-            del self._progresos[paquete]  # la vista se volvió a dibujar en el medio
-        if paquete not in self._progresos:
-            caja = self.__dict__.get("_cajas_programa", {}).get(paquete)
-            if caja is not None and caja.winfo_exists():  # en la tarjeta del programa (2026-12-31)
-                fila = tk.Frame(caja, bg=PANEL, padx=10, pady=8)
-                for hijo in caja.winfo_children()[1:]:  # queda el nombre con sus versiones
-                    hijo.pack_forget()
-                fila.pack(fill="x", pady=(10, 0))
-            else:
-                fila = tk.Frame(marco, bg=PANEL, padx=14, pady=10, highlightthickness=1, highlightbackground=BORDER)
-                fila.pack(fill="x", pady=(0, 8))
-            texto = tk.Label(fila, text="", bg=PANEL, fg=TEXT, font=("Segoe UI", 10), anchor="w")
-            kit.ajustar_renglones(texto).pack(fill="x")
-            barra = ttk.Progressbar(fila, style="Jarvis.Horizontal.TProgressbar", mode="determinate", maximum=100)
-            barra.pack(fill="x", pady=(6, 0))
-            self._progresos[paquete] = (fila, texto, barra)
-        fila, texto, barra = self._progresos[paquete]
-        cantidad = evento.get("cantidad") or 1
-        prefijo = f"[{evento.get('indice')} de {cantidad}] " if cantidad > 1 else ""
-        fase = {"preparando": "preparando", "descargando": "descargando", "verificando": "verificando",
-                "instalando": "instalando", "terminado": "listo", "error": "no se pudo"}.get(evento.get("fase"), "")
-        # En la tarjeta del programa el nombre ya está; un error ya viene explicado.
-        nombre = f"{paquete} — " if fila.master is marco else ""
-        detalle = evento.get("detalle", "")
-        if not nombre and evento.get("fase") != "error" and fase and fase[:7] not in detalle.casefold():
-            detalle = f"{fase.capitalize()}: {detalle}"  # «Descargando: 12 MB de 45 MB»; «Instalando…» ya lo dice
-        texto.configure(text=detalle if evento.get("fase") == "error" else f"{prefijo}{nombre}{fase}: {detalle}" if nombre else f"{prefijo}{detalle}",
-                        fg=ERROR if evento.get("fase") == "error" else (CYAN if evento.get("fase") == "terminado" else TEXT))
-        fraccion = evento.get("fraccion")
-        if fraccion is None and evento.get("fase") != "error":
-            if str(barra.cget("mode")) != "indeterminate":
-                barra.configure(mode="indeterminate")
-                barra.start(12)
-        else:
-            if str(barra.cget("mode")) != "determinate":
-                barra.stop()
-                barra.configure(mode="determinate")
-            barra["value"] = round((fraccion or 0) * 100)
-        if evento.get("fase") in ("terminado", "error"):
-            self.root.after(6000, lambda p=paquete: self._quitar_progreso(p))
-
-    def _quitar_progreso(self, paquete: str) -> None:
-        fila = self._progresos.pop(paquete, (None,))[0]
-        if fila is not None and fila.winfo_exists():
-            fila.destroy()
+        """Hilo de Tk: lo que avisa ``jarvis_winget.al_progreso``, en la tarjeta de ese programa."""
+        vista = self.__dict__.get("_vista_programas")
+        if vista is not None:
+            vista.progreso(evento)
 
     def _borrar_grabacion(self, nombre: str, archivo) -> None:
         import jarvis_routines

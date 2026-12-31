@@ -815,8 +815,8 @@ class JarvisUIMixin(OrbeMixin):
             self.root.grid_columnconfigure(1, weight=1, minsize=0)
             self.root.grid_rowconfigure(0, weight=1, minsize=0)
 
-        SIN_BARRA = ("inicio", "ajustes")            # tienen su propio dock (2026-12-04; Ajustes, 2026-12-31)
-        SIN_CABECERA = ("inicio", "claude", "ajustes")  # tienen su propia cabecera (2026-12-04)
+        SIN_BARRA = ("inicio", "ajustes", "programas")  # tienen su propio dock (2026-12-04; Ajustes y Programas, 2026-12-31)
+        SIN_CABECERA = ("inicio", "claude", "ajustes", "programas")  # tienen su propia cabecera (2026-12-04)
 
         def _mostrar_marco(self, nombre: str) -> None:
             """Barra lateral y cabecera de la sección, salvo en las que tienen las suyas."""
@@ -932,6 +932,8 @@ class JarvisUIMixin(OrbeMixin):
                 self._vista_sonido.entrar()  # lee el ajuste actual (pudo cambiar en el Editor de Equalizer APO)
             if nombre in VISTAS:
                 self._cargar_vista(nombre)
+            if nombre == "programas" and self.__dict__.get("_vista_programas") is not None:
+                self._vista_programas.entrar()
 
         def _build_chat_page(self, page: tk.Frame) -> None:
             content = tk.Frame(page, bg=BG, padx=28, pady=16)

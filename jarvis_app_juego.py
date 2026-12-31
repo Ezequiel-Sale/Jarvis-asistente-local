@@ -182,6 +182,23 @@ class JuegoMixin:
                 docker_claude.guardar(core.APP_DIR, {})
                 logging.info("Fin del juego: volvieron %s.", " y ".join(n.capitalize() for n in pendientes))
 
+    def _reabrir_docker_actualizado(self, contenedores: list[str]) -> None:
+        """Hilo: su instalador lo dejó cerrado al actualizarlo. Vuelve con la voz, Frigate y lo que andaba."""
+        if docker_claude.DOCKER in docker_claude.leer(core.APP_DIR):  # lo cerró el modo juego: vuelve al terminar
+            return
+        logging.info("Docker quedó cerrado al actualizarse: lo vuelvo a abrir.")
+        self._docker_start_finished.clear()
+        try:
+            docker_claude.abrir_docker()
+            self._levantar_docker()
+            docker_claude.encender(n for n in contenedores if n != jarvis_frigate.CONTENEDOR)
+            if jarvis_frigate.CONTENEDOR in contenedores:
+                self._volver_a_iniciar_frigate()
+        except Exception:
+            logging.exception("No se pudo levantar Docker después de actualizarlo.")
+        finally:
+            self._docker_start_finished.set()
+
     def _retomar_cerrados_por_juego(self) -> bool:
         """Hilo del arranque de Docker. Si Jarvis se cerró en medio de un juego con programas cerrados: con el juego
         todavía abierto quedan así (True: no hay que levantar Docker); si ya terminó, los vuelve a abrir."""

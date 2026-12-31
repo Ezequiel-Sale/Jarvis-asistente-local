@@ -48,6 +48,11 @@ def ruta_winget() -> str:
 # Progreso de una instalación o actualización (2026-11-20: barra en la vista PROGRAMAS). La app pone
 # aquí una función que recibe {"paquete", "fase", "fraccion", "detalle", "indice", "cantidad"}.
 al_progreso: Callable[[dict], None] = lambda _evento: None
+# Una actualización que quedó instalada: (nombre, versión de antes, versión nueva). La app la anota para la vista PROGRAMAS.
+al_actualizar: Callable[[str, str, str], None] = lambda _nombre, _antes, _ahora: None
+# Docker estaba abierto y su instalador lo dejó cerrado: (contenedores que andaban). La app lo levanta con todo lo suyo.
+reabrir_docker: Callable[[list[str]], None] = lambda _contenedores: None
+TODOS = {"all", "todo", "todos", "todos los programas"}
 
 _TAMANO = re.compile(r"([\d.,]+)\s*(B|KB|MB|GB)\s*/\s*([\d.,]+)\s*(B|KB|MB|GB)", re.IGNORECASE)
 _PORCIENTO = re.compile(r"(\d{1,3})\s*%")
@@ -84,6 +89,7 @@ def _correr_con_progreso(argumentos: list[str], tiempo: int, paquete: str, indic
     proceso = subprocess.Popen([ruta_winget(), *argumentos], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     limite = time.monotonic() + tiempo
+    instala = argumentos[0] == "install"
     crudo, pendiente = bytearray(), ""
     ultimo: tuple | None = None
 
@@ -95,7 +101,7 @@ def _correr_con_progreso(argumentos: list[str], tiempo: int, paquete: str, indic
         ultimo = clave
         try:
             al_progreso({"paquete": paquete, "fase": fase, "fraccion": fraccion, "detalle": detalle,
-                         "indice": indice, "cantidad": cantidad})
+                         "indice": indice, "cantidad": cantidad, "instalar": instala})
         except Exception:
             logging.debug("No se pudo avisar el progreso de winget.", exc_info=True)
 
@@ -122,7 +128,9 @@ def _correr_con_progreso(argumentos: list[str], tiempo: int, paquete: str, indic
     if proceso.returncode == 0 and not avisar_listo:
         return proceso.returncode, texto
     avisar("terminado" if proceso.returncode == 0 else "error", 1.0 if proceso.returncode == 0 else None,
-           "Listo" if proceso.returncode == 0 else motivo_fallo(paquete, proceso.returncode, texto))
+           "Listo" if proceso.returncode == 0 else motivo_fallo(paquete, proceso.returncode, texto).replace(
+               " pude actualizar ", " pude instalar " if instala else " pude actualizar ").replace(
+               " pudo actualizar ", " pudo instalar " if instala else " pudo actualizar "))
     return proceso.returncode, texto
 
 
@@ -187,6 +195,15 @@ def _paquetes(filas: list[dict[str, str]]) -> list[Paquete]:
 def buscar(query: str) -> list[Paquete]:
     _codigo, texto = _correr(["search", "--query", query, *ORIGEN, *COMUNES], TIEMPO_BUSCAR)
     return _paquetes(tabla(texto))
+
+
+def ordenar(paquetes: list[Paquete], nombre: str) -> list[Paquete]:
+    """Para mostrar los resultados: primero el que se llama así, después los que empiezan igual y al final las versiones de prueba."""
+    clave = _normal(nombre)
+    return sorted(paquetes, key=lambda p: (
+        bool(_PRUEBA.search(f"{p.nombre} {p.id}")) and not _PRUEBA.search(nombre),
+        clave not in (_normal(p.id), _normal(p.nombre)) and _normal(p.coincidencia) != f"moniker {clave}",
+        not _normal(p.nombre).startswith(clave), clave not in _normal(p.nombre)))
 
 
 def elegir(paquetes: list[Paquete], nombre: str) -> Paquete:
@@ -273,7 +290,7 @@ def listar_actualizaciones() -> str:
 
 def actualizar(name: str = "all") -> str:
     """Handler de ``update_programs``: un programa o «all»."""
-    if _normal(name) in {"all", "todo", "todos", "todos los programas"}:
+    if _normal(name) in TODOS:
         pendientes = actualizaciones()
         if not pendientes:
             return "No había nada para actualizar."
@@ -320,6 +337,7 @@ def _actualizar_uno(paquete: Paquete, indice: int = 1, cantidad: int = 1) -> tup
     clave = paquete.id.casefold()
     reiniciada = clave == OBS and soltar_gancho_obs(avisar)
     prendido = clave == GHUB and _prender_servicio_ghub(avisar)
+    andaban = _docker_andando() if clave == DOCKER else None
     try:
         codigo, texto = _correr_con_progreso(["upgrade", "--id", paquete.id, "--exact", *ORIGEN, "--silent", "--accept-package-agreements", *COMUNES],
                                              TIEMPO_INSTALAR, paquete.nombre, indice, cantidad, False)
@@ -329,12 +347,18 @@ def _actualizar_uno(paquete: Paquete, indice: int = 1, cantidad: int = 1) -> tup
             if nueva is not None:
                 texto = nueva
                 avisar("Listo", "terminado", 1.0)
+                try:
+                    al_actualizar(paquete.nombre, paquete.version, nueva or paquete.disponible)
+                except Exception:
+                    logging.exception("No se pudo anotar la actualización de %s.", paquete.nombre)
             else:
                 codigo, texto = SIN_CAMBIO, _sin_cambio(paquete)
                 avisar(texto, "error")
     finally:
         if prendido:
             _apagar_servicio_ghub()
+        if andaban is not None:
+            _volver_a_abrir_docker(andaban)
     if reiniciada:
         import threading
 
@@ -374,6 +398,33 @@ def _sin_cambio(paquete: Paquete) -> str:
 # 2026-12-31: el usuario tenía desactivado el servicio que actualiza G HUB (con Jarvis, 2026-11-30) y su instalador le pasa
 # el trabajo a él: terminaba «bien» en 4 s sin instalar nada. Se prende solo mientras dura la actualización.
 GHUB, SERVICIO_GHUB = "logitech.ghub", "LGHUBUpdaterService"
+
+
+# 2026-12-31: su instalador cierra Docker Desktop y no lo vuelve a abrir: Frigate y la voz de Docker quedaban apagados.
+DOCKER = "docker.dockerdesktop"
+
+
+def _docker_andando() -> list[str] | None:
+    """Los contenedores que andan; ``None`` si Docker está cerrado (y entonces no hay que abrirlo después)."""
+    import jarvis_docker
+    import jarvis_docker_claude_juego
+
+    if not jarvis_docker_claude_juego.docker_abierto():
+        return None
+    try:
+        return jarvis_docker._docker("ps", "--format", "{{.Names}}", timeout=30).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+
+def _volver_a_abrir_docker(contenedores: list[str]) -> None:
+    import jarvis_docker_claude_juego
+
+    try:
+        if not jarvis_docker_claude_juego.docker_abierto():
+            reabrir_docker(contenedores)
+    except Exception:
+        logging.exception("No se pudo volver a abrir Docker después de actualizarlo.")
 
 
 CARPETA_GHUB = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "LGHUB"
@@ -500,10 +551,12 @@ def soltar_gancho_obs(avisar=lambda _texto: None) -> bool:
 
 def aviso_propio(nombre: str) -> str:
     """Lo que hay que saber antes de autorizar la actualización de ese programa (o de todos los de la última lista)."""
-    ids = {i.casefold() for i in _pendientes_vistos} if _normal(nombre) == "all" else {nombre.strip().casefold()}
+    ids = {i.casefold() for i in _pendientes_vistos} if _normal(nombre) in TODOS else {nombre.strip().casefold()}
     avisos = []
     if OBS in ids:
         avisos.append("Para OBS, reinicia unos segundos la IA (Ollama), que tiene tomado un archivo suyo.")
+    if DOCKER in ids:
+        avisos.append("Docker se cierra mientras se actualiza: unos minutos sin cámaras grabando. Después lo vuelvo a abrir.")
     if GHUB in ids:
         avisos.append("G HUB se abre solo para terminar de instalarse." + (
             " Mientras tanto prende el servicio que lo actualiza (lo tenés desactivado) y al terminar lo vuelve a desactivar." if _servicio_ghub_desactivado() else ""))

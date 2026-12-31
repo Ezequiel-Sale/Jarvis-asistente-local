@@ -118,32 +118,20 @@ def leer_pagina(app, grupo: str) -> dict:
     return {"oraculo": _texto(app, "oraculo_info")} if grupo == "memoria" else {}
 
 
-class Paginas(_Dock):
+class Piezas(_Dock):
+    """Lo que usan las vistas en tarjetas que se desplazan (las páginas de Ajustes y PROGRAMAS): la escala, dibujar en silencio para
+    medir, y los botones, títulos, renglones e interruptores. El dock va aparte (``pie``): queda quieto."""
+
     ALERTA = NARANJA
     LETRAS = {**_Dock.LETRAS, "emoji": ("Segoe UI Emoji", "Segoe UI Symbol")}
-
-    def _preparar(self) -> None:
-        self.m = Pagina()
-        self.abierta = False
-        self._mudo = False
-        self._lugares: dict[str, tuple[float, float]] = {}
-        self._imagenes: dict[tuple, object] = {}
-        self.tarjetas = None  # la vista de la entrada: la pone ``construir``
-        self.pie = None
-        self.nuevo = self._campo(self._agregar)
-        self.desde, self.hasta = self._campo(self._guardar_horario, "center"), self._campo(self._guardar_horario, "center")
-        for e in (self.desde, self.hasta):
-            e.bind("<FocusOut>", lambda _e: self._guardar_horario())
-        self.codigo = self._campo(self._confirmar_tele, "center")
-        self.nuevo.bind("<Escape>", lambda _e: self._cambiar(agregando=""))
+    _mudo = False
+    pie = None
 
     def _campo(self, al_dar_enter, justify: str = "left") -> tk.Entry:
         e = tk.Entry(self.lienzo, bg=FONDO, fg=TINTA, insertbackground=HIELO, relief="flat", bd=0, highlightthickness=0, justify=justify)
         e.__dict__["_jarvis_sin_escalar"] = True
         e.bind("<Return>", lambda _e: (al_dar_enter(), "break")[-1])
         return e
-
-    # --- Datos ------------------------------------------------------------------------------------------
 
     def _medidas(self, ancho, alto):
         """La misma escala que las tarjetas de la entrada: cuenta también el dock, que va aparte y no se desplaza."""
@@ -158,40 +146,6 @@ class Paginas(_Dock):
         if self.pie is not None and abs(round(74 * s) - pie) > 1:
             self.pie.configure(height=round(74 * s))
         return s, W, alto / s
-
-    def refrescar(self) -> None:
-        if self.retirada or not self.abierta or not self.lienzo.winfo_exists():
-            return
-        from dataclasses import replace
-
-        nuevo = replace(self.m, m=leer(self.app), datos=leer_pagina(self.app, self.m.grupo))
-        if nuevo != self.m or self._dibujado is None:
-            self.m = nuevo
-            self.dibujar_todo()
-
-    def _cambiar(self, **cambios) -> None:
-        for clave, valor in cambios.items():
-            setattr(self.m, clave, valor)
-        self._dibujado = None
-        self.refrescar()
-
-    def mostrar(self, grupo: str, tarjeta: str = "") -> None:
-        """La página ``grupo``; con ``tarjeta``, desplazada hasta ella y marcada un momento."""
-        self.abierta = True
-        self.lienzo.yview_moveto(0)
-        self._cambiar(grupo=grupo, agregando="", palabras=tarjeta == "palabras", resaltada=tarjeta)
-        if self._apagar is not None:  # el de la vez anterior apagaría esta marca antes de tiempo
-            self.lienzo.after_cancel(self._apagar)
-            self._apagar = None
-        if tarjeta:
-            self.lienzo.after(60, lambda: self._hasta(tarjeta))
-            self._apagar = self.lienzo.after(1800, self._sin_marca)
-
-    _apagar = None  # el reloj que saca la marca
-
-    def _sin_marca(self) -> None:
-        self._apagar = None
-        self._cambiar(resaltada="")
 
     def _hasta(self, tarjeta: str) -> None:
         if tarjeta not in self._lugares or self.lienzo.winfo_height() < 50:
@@ -267,14 +221,8 @@ class Paginas(_Dock):
             cx += bw + 8
         return y + 44
 
-    def _llave_en(self, clave: str, xr, cy, x0) -> None:
-        """El interruptor, terminando en ``xr``; se toca el renglón entero desde ``x0``."""
-        on, aviso = self.m.m.llaves.get(clave), self.m.m.avisos.get(clave)
-        self.zona(clave, x0 - 6, cy - 21, xr - x0 + 12, 42, lambda: (self.tarjetas._boton(clave).invoke(), self.refrescar()))
-        if aviso:
-            self.t(xr, cy, aviso, 14, NARANJA, ancla="e")
-            return
-        color = NARANJA if clave == "control" and on else HIELO
+    def _interruptor(self, xr, cy, on: bool | None, color: str = HIELO) -> None:
+        """La llave, terminando en ``xr``; ``None``: todavía no se sabe."""
         self.r(xr - 52, cy - 13, 52, 26, color if on else "", color if on else BORDE)
         if on is None:
             self.t(xr - 26, cy, "…", 15, TENUE, ancla="center")
@@ -305,6 +253,74 @@ class Paginas(_Dock):
         self.t(x + w, y + alto / 2, valor, 15, ancla="e", ancho=w - n - 10)
         return y + alto
 
+    def _poner(self, campo: tk.Entry, clave: str, x, cy, w, tam: float = 16) -> None:
+        letra = self.letra(tam)
+        campo.configure(font=letra)
+        alto = letra.metrics("linespace") + 4
+        self._colocar(clave, campo, x, cy - alto / self.s / 2, w * self.s, alto)
+
+
+class Paginas(Piezas):
+    def _preparar(self) -> None:
+        self.m = Pagina()
+        self.abierta = False
+        self._lugares: dict[str, tuple[float, float]] = {}
+        self._imagenes: dict[tuple, object] = {}
+        self.tarjetas = None  # la vista de la entrada: la pone ``construir``
+        self.nuevo = self._campo(self._agregar)
+        self.desde, self.hasta = self._campo(self._guardar_horario, "center"), self._campo(self._guardar_horario, "center")
+        for e in (self.desde, self.hasta):
+            e.bind("<FocusOut>", lambda _e: self._guardar_horario())
+        self.codigo = self._campo(self._confirmar_tele, "center")
+        self.nuevo.bind("<Escape>", lambda _e: self._cambiar(agregando=""))
+
+    # --- Datos ------------------------------------------------------------------------------------------
+
+    def refrescar(self) -> None:
+        if self.retirada or not self.abierta or not self.lienzo.winfo_exists():
+            return
+        from dataclasses import replace
+
+        nuevo = replace(self.m, m=leer(self.app), datos=leer_pagina(self.app, self.m.grupo))
+        if nuevo != self.m or self._dibujado is None:
+            self.m = nuevo
+            self.dibujar_todo()
+
+    def _cambiar(self, **cambios) -> None:
+        for clave, valor in cambios.items():
+            setattr(self.m, clave, valor)
+        self._dibujado = None
+        self.refrescar()
+
+    def mostrar(self, grupo: str, tarjeta: str = "") -> None:
+        """La página ``grupo``; con ``tarjeta``, desplazada hasta ella y marcada un momento."""
+        self.abierta = True
+        self.lienzo.yview_moveto(0)
+        self._cambiar(grupo=grupo, agregando="", palabras=tarjeta == "palabras", resaltada=tarjeta)
+        if self._apagar is not None:  # el de la vez anterior apagaría esta marca antes de tiempo
+            self.lienzo.after_cancel(self._apagar)
+            self._apagar = None
+        if tarjeta:
+            self.lienzo.after(60, lambda: self._hasta(tarjeta))
+            self._apagar = self.lienzo.after(1800, self._sin_marca)
+
+    _apagar = None  # el reloj que saca la marca
+
+    def _sin_marca(self) -> None:
+        self._apagar = None
+        self._cambiar(resaltada="")
+
+    # --- Piezas -----------------------------------------------------------------------------------------
+
+    def _llave_en(self, clave: str, xr, cy, x0) -> None:
+        """El interruptor, terminando en ``xr``; se toca el renglón entero desde ``x0``."""
+        on, aviso = self.m.m.llaves.get(clave), self.m.m.avisos.get(clave)
+        self.zona(clave, x0 - 6, cy - 21, xr - x0 + 12, 42, lambda: (self.tarjetas._boton(clave).invoke(), self.refrescar()))
+        if aviso:
+            self.t(xr, cy, aviso, 14, NARANJA, ancla="e")
+            return
+        self._interruptor(xr, cy, on, NARANJA if clave == "control" else HIELO)
+
     def _chips(self, x, y, w, lista: str, programas, guardar) -> float:
         """Los programas, cada uno con su ✕, y «Agregar»."""
         cx = x
@@ -327,12 +343,6 @@ class Paginas(_Dock):
         else:
             self._boton(f"agregar {lista}", cx, y, bw, "Agregar", lambda: self._empezar_a_agregar(lista), "mas")
         return y + 44
-
-    def _poner(self, campo: tk.Entry, clave: str, x, cy, w, tam: float = 16) -> None:
-        letra = self.letra(tam)
-        campo.configure(font=letra)
-        alto = letra.metrics("linespace") + 4
-        self._colocar(clave, campo, x, cy - alto / self.s / 2, w * self.s, alto)
 
     # --- Dibujo -----------------------------------------------------------------------------------------
 

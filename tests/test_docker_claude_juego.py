@@ -123,6 +123,16 @@ class AppTests(unittest.TestCase):
         self.assertTrue(self.app._docker_start_finished.is_set())
         self.assertEqual(d.leer(self.carpeta), {})
 
+    def test_vuelve_despues_de_actualizarse(self) -> None:
+        """2026-12-31: el instalador de Docker lo cierra y no lo abre."""
+        self.app._reabrir_docker_actualizado(["jarvis-tts", "jarvis-frigate"])
+        self.assertEqual(self.app.pasos, ["abrir docker", "levantar", ["jarvis-tts"], "frigate"])
+        self.assertTrue(self.app._docker_start_finished.is_set())
+        self.app.pasos.clear()
+        d.guardar(self.carpeta, {"docker": ["jarvis-tts"]})  # lo cerró el modo juego: vuelve al terminar
+        self.app._reabrir_docker_actualizado(["jarvis-tts"])
+        self.assertEqual(self.app.pasos, [])
+
     def test_docker_that_does_not_close_freezes_frigate(self) -> None:
         self._cerrar({"claude": []})
         self.assertFalse(self.app._docker_por_juego)

@@ -188,6 +188,7 @@ class _Dock(LienzoTema):
     FONDO, TINTA, REALCE = FONDO, TINTA, HIELO
     LETRAS = {"texto": LETRAS}
     DOCK = (("inicio", "Inicio"), *SECCIONES)
+    ACA = "ajustes"  # la sección en la que está este dock
 
     def _preparar(self) -> None:
         self.m = Estado()
@@ -207,7 +208,7 @@ class _Dock(LienzoTema):
         n = len(self.DOCK)
         w = (self.W - 2 * margen - hueco * (n - 1)) / n
         for i, (clave, texto) in enumerate(self.DOCK):
-            x, aca = margen + i * (w + hueco), clave == "ajustes"
+            x, aca = margen + i * (w + hueco), clave == self.ACA
             self.l(x, y, x + w, y, color=HIELO if aca else LINEA, g=2)
             self.icono(clave, x + w / 2, y + 21, 21, TINTA if aca else TENUE)
             self.t(x + w / 2, y + 46, texto, 13, TINTA if aca else TENUE, b=aca, ancla="center", ancho=w)
