@@ -589,9 +589,6 @@ class HerramientasMixin:
     def _set_theme(self, nombre: str) -> str:
         """Hilo de Tk: cambia los colores de todo sin reiniciar y guarda la elección."""
         nombre = jarvis_theme.nombre_valido(nombre)
-        ajustes = self.__dict__.get("_ajustes_tarjetas")
-        if ajustes is not None:  # tiene sus colores: lo que se haya pintado con los del tema que se va, antes de perderlos
-            ajustes.tenir()
         mapa = jarvis_theme.activar(nombre)
         jarvis_theme.recolorear(self.root, mapa)
         self._configure_styles()

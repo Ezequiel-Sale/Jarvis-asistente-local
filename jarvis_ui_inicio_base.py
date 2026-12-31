@@ -410,7 +410,6 @@ class LienzoTema:
         ancho, alto = c.winfo_width(), c.winfo_height()
         self.s, self.W, self.H = self._medidas(ancho, alto)
         self.ox = max(0.0, (ancho - self.W * self.s) / 2)
-        largo = round(self.H * self.s)
         c.delete("dib")
         self.zonas, self._fotos_usadas, colocadas = {}, set(), set(self._ventanas)
         self._colocadas: set[str] = set()
@@ -419,6 +418,7 @@ class LienzoTema:
             self.dibujar(replace(self.m))
         except Exception:
             logging.exception("%s no se pudo dibujar entero.", type(self).__name__)
+        largo = round(self.H * self.s)  # ``dibujar`` puede necesitar más alto que la ventana
         for clave in colocadas - self._colocadas:
             c.itemconfigure(self._ventanas[clave], state="hidden")
         for clave in [k for k in self._fotos if k not in self._fotos_usadas]:

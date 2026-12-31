@@ -1139,11 +1139,11 @@ class JarvisUIMixin(OrbeMixin):
         def _build_settings_page(self, page: tk.Frame) -> None:
             """Ajustes agrupados por tema (``jarvis_ui_ajustes``); desplazable con la rueda. Cada ajuste se
             arma dentro del marco de su grupo: ``cuerpo`` va cambiando de grupo antes de cada bloque.
-            Lo que se ve al entrar son las tarjetas (``jarvis_ui_ajustes_tarjetas``, 2026-12-31), que usan estos botones."""
+            Desde 2026-12-31 esto no se ve: lo que se muestra son las tarjetas (``jarvis_ui_ajustes_tarjetas`` y
+            ``jarvis_ui_ajustes_paginas``), que leen estos botones y los aprietan."""
             import jarvis_ui_ajustes_tarjetas
 
-            pagina, detalle = page, jarvis_ui_ajustes_tarjetas.preparar(self, page)
-            page = detalle.cuerpo
+            pagina, page = page, tk.Frame(page, bg=BG)  # nunca se muestra
             lienzo = tk.Canvas(page, bg=BG, highlightthickness=0, bd=0)
             barra = ttk.Scrollbar(page, orient="vertical", command=lienzo.yview,
                                   style="Jarvis.Vertical.TScrollbar")
@@ -1399,7 +1399,7 @@ class JarvisUIMixin(OrbeMixin):
             jarvis_ui_ajustes.ajustar_textos(self)
             jarvis_ui_ajustes.mostrar(self, jarvis_ui_ajustes.POR_DEFECTO)
             jarvis_ui_ajustes.filtrar(self, "")
-            jarvis_ui_ajustes_tarjetas.construir(self, pagina, detalle)
+            jarvis_ui_ajustes_tarjetas.construir(self, pagina)
 
 
         def _draw_monitor_map(self) -> None:
@@ -1852,19 +1852,20 @@ class JarvisUIMixin(OrbeMixin):
                               activebackground=HOVER, activeforeground=TEXT, relief="flat", bd=0, padx=8,
                               cursor="hand2").pack(side="right")
 
-            def olvidar(escuchada: str) -> None:
-                import jarvis_core as core
-                import jarvis_correcciones
-
-                try:
-                    self._correcciones_aprendidas = jarvis_correcciones.olvidar(
-                        core.obtener_preferencia, core.guardar_preferencia, escuchada)
-                except Exception:
-                    logging.exception("No se pudo olvidar la palabra corregida.")
-                dibujar()
-
+            olvidar = self._olvidar_correccion
             self._dibujar_correcciones = dibujar
             dibujar()
+
+        def _olvidar_correccion(self, escuchada: str) -> None:
+            import jarvis_core as core
+            import jarvis_correcciones
+
+            try:
+                self._correcciones_aprendidas = jarvis_correcciones.olvidar(
+                    core.obtener_preferencia, core.guardar_preferencia, escuchada)
+            except Exception:
+                logging.exception("No se pudo olvidar la palabra corregida.")
+            self._dibujar_correcciones()
 
         def _build_voice_settings(self, cuerpo: tk.Frame) -> None:
             import jarvis_voices

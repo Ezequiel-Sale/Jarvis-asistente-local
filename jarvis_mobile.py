@@ -216,6 +216,20 @@ class Vinculacion:
     def dispositivos(self) -> list[str]:
         return [f"{d.get('nombre', 'Celular')} (desde {d.get('desde', '?')})" for d in self._leer()]
 
+    def vinculados(self) -> list[tuple[str, str, str]]:
+        """[(identificador, nombre, desde)]: el identificador es el comienzo del hash, no sirve para entrar."""
+        return [(d["hash"][:12], str(d.get("nombre", "Celular")), str(d.get("desde", "?"))) for d in self._leer()]
+
+    def desvincular(self, identificador: str) -> bool:
+        """Saca un solo celular (2026-12-31); los demás siguen."""
+        with self._lock:
+            antes = self._leer()
+            quedan = [d for d in antes if d["hash"][:12] != identificador]
+            if len(quedan) == len(antes):
+                return False
+            self._guardar(PREFERENCIA_DISPOSITIVOS, json.dumps(quedan, ensure_ascii=False))
+            return True
+
     def desvincular_todos(self) -> None:
         with self._lock:
             self._codigo = None

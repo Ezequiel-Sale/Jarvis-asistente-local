@@ -44,6 +44,12 @@ class _App(jarvis_app.JarvisApp):
         raise AttributeError(nombre)
 
 
+def vista_interruptores():
+    import jarvis_ui_ajustes_tarjetas
+
+    return jarvis_ui_ajustes_tarjetas.INTERRUPTORES
+
+
 class ClicsTests(unittest.TestCase):
     maxDiff = None
 
@@ -114,10 +120,14 @@ class ClicsTests(unittest.TestCase):
         return lambda: any(f"Carpeta de {unidad[0]}" in x for x in self.textos(self.app._pages["discos"]))
 
     def tocar_ajuste(self, zona):
-        """Un clic de verdad en las tarjetas de Ajustes."""
-        vista = self.app._ajustes_tarjetas
+        """Un clic de verdad en Ajustes: en las tarjetas de la entrada o en la página del grupo que esté abierta."""
+        tarjetas = self.app._ajustes_tarjetas
+        vista = tarjetas.paginas if tarjetas.en_detalle else tarjetas
         self.assertTrue(self.hasta(lambda: zona in vista.zonas and vista.lienzo.winfo_viewable()), (zona, list(vista.zonas), self.fallas))
         z = vista.zonas[zona]
+        if z.y + z.h > vista.lienzo.canvasy(vista.lienzo.winfo_height()):  # más abajo: con la rueda, como el usuario
+            vista.lienzo.yview_moveto(max(0, z.y - 40) / max(1, vista.H * vista.s))
+            self.root.update()
         x, y = round(z.x + z.w / 2), round(z.y + z.h / 2 - vista.lienzo.canvasy(0))
         vista.lienzo.event_generate("<Button-1>", x=x, y=y)
         vista.lienzo.event_generate("<ButtonRelease-1>", x=x, y=y)
@@ -208,38 +218,47 @@ class ClicsTests(unittest.TestCase):
         probar.assert_called_once()
         self.assertEqual("\n".join(self.fallas), "")
 
-    def test_ajustes_todo_se_abre_y_se_vuelve(self):
-        """2026-12-31: cada título y cada valor con flecha abre su lugar, el buscador también, y «Volver» trae las tarjetas."""
+    def _ajustes(self):
+        """Ajustes a la vista, sin la tele ni los monitores de verdad."""
         app = self.app
         app._refresh_tv_views = app._refresh_home_now = app._refresh_monitor_map = lambda *_a: None
         app._show_page("ajustes")
-        vista = app._ajustes_tarjetas
-        casos = {f"grupo {g}": (g, None) for g in ("voz", "pantallas", "apariencia", "juego", "gestos", "conexiones", "inicio")}
-        casos |= {"voz cambiar": ("voz", None), "tema_inicio": ("apariencia", app._temas_inicio["orbita"][1]), "cerrar": ("juego", app.game_close_entry),
-                  "camaras": ("juego", app.frigate_desde_entry), "propios": ("gestos", app.custom_gesture_labels["paz"] if "paz" in app.custom_gesture_labels else None),
-                  "celular": ("conexiones", app.mobile_button), "tele": ("conexiones", app.tv_code_entry), "internet": ("conexiones", app.search_info),
-                  "documentos": ("memoria", app.oraculo_info)}
-        for zona, (grupo, widget) in casos.items():
+        return app, app._ajustes_tarjetas, app._ajustes_tarjetas.paginas
+
+    def test_ajustes_todo_se_abre_y_se_vuelve(self):
+        """2026-12-31: cada título y cada valor con flecha abre su página, el buscador también, y «‹ Ajustes» trae las tarjetas."""
+        import jarvis_ui_ajustes_paginas as paginas
+
+        app, vista, pagina = self._ajustes()
+        casos = {f"grupo {g}": (g, "") for g in ("voz", "pantallas", "apariencia", "juego", "gestos", "conexiones", "inicio")}
+        casos |= {"voz cambiar": ("voz", ""), "tema_inicio": ("apariencia", "temas"), "cerrar": ("juego", "cerrar"), "camaras": ("juego", "camaras"),
+                  "propios": ("gestos", "propios"), "celular": ("conexiones", "celular"), "tele": ("conexiones", "tele"),
+                  "internet": ("conexiones", "internet"), "documentos": ("memoria", "")}
+        for zona, (grupo, tarjeta) in casos.items():
             with self.subTest(zona=zona):
                 self.tocar_ajuste(zona)
-                marco = app._ajustes_grupos[grupo]
-                self.assertTrue(self.hasta(marco.winfo_viewable), self.fallas)
-                self.assertEqual(app._ajustes_actual, grupo)
+                self.assertTrue(self.hasta(lambda: pagina.lienzo.winfo_viewable() and pagina._lugares), self.fallas)
+                self.assertEqual((pagina.m.grupo, pagina.m.resaltada), (grupo, tarjeta))
                 self.assertFalse(vista.lienzo.winfo_viewable())
-                if widget is not None:  # a la vista, no más abajo
-                    lienzo = marco.jarvis_scroll
-                    adentro = lambda: lienzo.winfo_rooty() <= widget.winfo_rooty() < lienzo.winfo_rooty() + lienzo.winfo_height()  # noqa: E731
-                    self.assertTrue(self.hasta(adentro, 2), (widget.winfo_rooty(), lienzo.winfo_rooty(), lienzo.winfo_height()))
-                vista.detalle.cuerpo.boton_volver.invoke()
+                self.assertEqual(set(pagina._lugares), {n for fila in paginas.PAGINAS[grupo] for n in fila})
+                self.tocar_ajuste("volver")
                 self.assertTrue(self.hasta(vista.lienzo.winfo_viewable))
-                self.assertFalse(marco.winfo_viewable())
-        # El buscador: sin tilde, y Enter abre el primero.
+                self.assertFalse(pagina.lienzo.winfo_viewable())
+        # De un grupo a otro, con las pestañas; y el buscador de arriba vuelve a las tarjetas para escribir.
+        self.tocar_ajuste("grupo voz")
+        for grupo, *_resto in paginas.PESTANAS:
+            self.tocar_ajuste(f"pestana {grupo}")
+            self.assertEqual(pagina.m.grupo, grupo)
+        self.tocar_ajuste("buscar")
+        self.assertTrue(self.hasta(vista.lienzo.winfo_viewable))
+        # El buscador: sin tilde, y Enter abre el primero en su tarjeta.
         vista.busqueda.set("camaras")
         self.assertTrue(self.hasta(lambda: "resultado 0" in vista.zonas), self.fallas)
         self.assertNotIn("silencio", vista.zonas)
         self.assertIn("cámaras", vista._resultados[0][2])
         vista._primer_resultado()
-        self.assertTrue(self.hasta(app.frigate_desde_entry.winfo_viewable))
+        self.assertTrue(self.hasta(pagina.lienzo.winfo_viewable))
+        self.assertEqual((pagina.m.grupo, pagina.m.resaltada), ("juego", "camaras"))
         app._show_page("tareas")
         app._show_page("ajustes")  # viniendo de otra sección, las tarjetas
         self.assertTrue(self.hasta(vista.lienzo.winfo_viewable))
@@ -251,12 +270,182 @@ class ClicsTests(unittest.TestCase):
         self.tocar_ajuste("tareas")
         self.assertEqual(app._current_page, "tareas")
         app._show_page("ajustes")
-        self.tocar_ajuste("inicio")
-        self.assertEqual(app._current_page, "inicio")
-        app._show_page("ajustes")
         self.tocar_ajuste("grupo voz")
         vista.detalle.dock.zonas["ajustes"].accion()
         self.assertTrue(self.hasta(vista.lienzo.winfo_viewable))
+        self.assertEqual("\n".join(self.fallas), "")
+
+    def test_ajustes_cada_pagina_hace_lo_suyo(self):
+        """2026-12-31: cada control de las ocho páginas, tocado como el usuario; lo que sale de Jarvis, de mentira."""
+        import jarvis_mobile
+        import jarvis_monitor_view
+        import jarvis_theme
+        import jarvis_ui_ajustes_paginas as paginas
+
+        app, vista, pagina = self._ajustes()
+        self.addCleanup(lambda: jarvis_theme.activar("cian"))
+        hecho = []
+        anotar = lambda nombre: lambda *a, **_k: hecho.append((nombre, *a))  # noqa: E731
+        app._set_status = lambda *_a, **_k: None
+        app.floating = Mock()
+
+        def fingir(boton, *textos):
+            def orden():
+                hecho.append((str(boton),))
+                boton.configure(text=textos[(textos.index(boton.cget("text")) + 1) % len(textos)])
+            boton.configure(text=textos[0], command=orden)
+
+        def toca_boton(zona, boton):
+            hecho.clear()
+            self.tocar_ajuste(zona)
+            self.assertEqual(hecho, [(str(boton),)], zona)
+
+        # Los interruptores, en sus páginas.
+        donde = {n: g for g, filas in paginas.PAGINAS.items() for fila in filas for n in fila} | {"ver_pantalla": "conexiones", "control": "conexiones"}
+        for clave, (boton, _t) in vista_interruptores().items():
+            fingir(getattr(app, boton), "X: NO", "X: SÍ")
+        fingir(app.mobile_button, "X: SÍ", "X: NO")
+        movil = app.mobile = Mock(direccion="una:8765")
+        guardado = {jarvis_mobile.PREFERENCIA_DISPOSITIVOS: '[{"nombre":"Uno","hash":"aaaaaaaaaaaaaaaa","desde":"2026-01-05 10:20"},'
+                                                            '{"nombre":"Dos","hash":"bbbbbbbbbbbbbbbb","desde":"2026-02-06 11:30"}]'}
+        movil.vinculacion = jarvis_mobile.Vinculacion(guardado.get, guardado.__setitem__)
+        app._refresh_mobile_settings = lambda: None
+        vista.abrir("voz")
+        for clave in vista_interruptores():
+            with self.subTest(interruptor=clave):
+                self.tocar_ajuste(f"pestana {donde[clave]}")
+                toca_boton(clave, vista._boton(clave))
+                self.assertIs(pagina.m.m.llaves[clave], True)
+        # Voz: elegir, probar, exigencia, registrar, programas y palabras.
+        self.tocar_ajuste("pestana voz")
+        for clave, boton in app._voice_buttons.items():
+            boton.configure(state="normal", command=anotar(f"voz {clave}"))
+        app._test_voice = anotar("probar")
+        pagina.refrescar()
+        for clave in app._voice_buttons:
+            hecho.clear()
+            self.tocar_ajuste(f"voz {clave}")
+            self.tocar_ajuste(f"probar {clave}")
+            self.assertEqual(hecho, [(f"voz {clave}",), ("probar", clave)])
+        fingir(app.speaker_strictness_button, "EXIGENCIA: MEDIA", "EXIGENCIA: ALTA", "EXIGENCIA: BAJA")
+        pagina.refrescar()
+        for nombre in ("Baja", "Alta", "Media"):
+            self.tocar_ajuste(f"exigencia {nombre}")
+            self.assertEqual(pagina.m.m.ciclos["exigencia"], nombre)
+        fingir(app.speaker_enroll_button, "R")
+        toca_boton("registrar", app.speaker_enroll_button)
+        app._pausa_programas_texto = "WhatsApp"
+        pagina.refrescar()
+        self.tocar_ajuste("agregar pausa")
+        pagina.nuevo.insert(0, " Discord ")
+        pagina._agregar()  # Enter
+        self.assertEqual(app._pausa_programas(), ["WhatsApp", "Discord"])
+        self.tocar_ajuste("sacar pausa WhatsApp")
+        self.assertEqual((app._pausa_programas(), pagina.m.datos["programas"]), (["Discord"], ("Discord",)))
+        import jarvis_correcciones
+
+        core.guardar_preferencia(jarvis_correcciones.PREFERENCIA, '{"desmuntea": "desmutea", "carcador": "cargador"}')
+        app._correcciones_aprendidas = jarvis_correcciones.cargar(core.obtener_preferencia)
+        pagina.refrescar()
+        self.tocar_ajuste("palabras")
+        self.tocar_ajuste("olvidar carcador")
+        self.assertEqual(jarvis_correcciones.cargar(core.obtener_preferencia), {"desmuntea": "desmutea"})
+        self.assertNotIn("olvidar carcador", pagina.zonas)
+        # Gestos.
+        self.tocar_ajuste("pestana gestos")
+        fingir(app.gesture_hand_button, "✋  MANO: DERECHA", "✋  MANO: IZQUIERDA")
+        fingir(app.gesture_monitor_button, "🖱  PUNTERO: MONITOR 1", "🖱  PUNTERO: MONITOR 2")
+        fingir(app.gesture_scroll_button, "↕  SCROLL: COMO EL CELULAR", "↕  SCROLL: INVERTIDO")
+        app._open_gesture_preview, app._teach_gesture, app._assign_custom_gesture = anotar("camara"), anotar("ensenar"), anotar("asignar")
+        app._delete_learned_gesture, app._gesture_label = anotar("borrar"), lambda _g: ("✋", "Garra")
+        app.custom_gesture_labels["aprendido:g1"] = tk.Label(app._pages["ajustes"], text="sin asignar")
+        pagina._cambiar()
+        toca_boton("mano", app.gesture_hand_button)
+        toca_boton("puntero", app.gesture_monitor_button)
+        toca_boton("scroll", app.gesture_scroll_button)
+        hecho.clear()
+        for zona in ("ver camara", "ensenar", "asignar cuernos", "asignar aprendido:g1", "borrar aprendido:g1"):
+            self.tocar_ajuste(zona)
+        self.assertEqual(hecho, [("camara",), ("ensenar",), ("asignar", "cuernos"), ("asignar", "aprendido:g1"), ("borrar", "g1")])
+        # Pantallas: tocar una muestra lo que se puede hacer con ella.
+        V = jarvis_monitor_view.MonitorVista
+        app._monitor_views = [V(1, "Uno", True, (0, 0, 1920, 1080), 100, True), V(2, "Dos", True, (-1920, 0, 1920, 1080), 100, False), V(3, "Tele", False, None, None, False)]
+        app._run_monitor_action = anotar("monitor")
+        self.tocar_ajuste("pestana pantallas")
+        self.assertEqual(pagina._elegido().numero, 1)
+        for numero in (3, 2):
+            self.tocar_ajuste(f"monitor {numero}")
+            hecho.clear()
+            esperadas = jarvis_monitor_view.acciones(app._monitor_views[numero - 1])
+            for i in range(len(esperadas)):
+                self.tocar_ajuste(f"monitor accion {i}")
+            self.assertEqual(hecho, [("monitor", h, a, t) for t, h, a in esperadas])
+        app._refresh_monitor_map = anotar("mapa")
+        hecho.clear()
+        self.tocar_ajuste("actualizar monitores")
+        self.assertEqual(hecho, [("mapa",)])
+        # Apariencia (los temas de inicio, en su propio test).
+        self.tocar_ajuste("pestana apariencia")
+        for tema in ("nebula", "claro", "mark", "cian"):
+            self.tocar_ajuste(f"tema {tema}")
+            self.assertEqual((jarvis_theme.tema_actual(), pagina.m.m.tema), (tema, tema))
+        # Juegos.
+        self.tocar_ajuste("pestana juego")
+        with patch.object(vista, "_poner_placa") as placa:
+            for modo in ("nada", "curva", "undervolt"):
+                self.tocar_ajuste(f"placa {modo}")
+        self.assertEqual([c.args[0] for c in placa.call_args_list], ["nada", "curva", "undervolt"])
+        self.tocar_ajuste("sacar cerrar Claude")
+        self.assertEqual(pagina.m.datos["cerrar"], ("Docker",))
+        self.tocar_ajuste("agregar cerrar")
+        pagina.nuevo.insert(0, "discord")
+        pagina._agregar()
+        self.assertEqual(pagina.m.datos["cerrar"], ("Docker", "Discord"))
+        for campo, valor in ((pagina.desde, "1:30"), (pagina.hasta, "6:00")):
+            campo.delete(0, "end")
+            campo.insert(0, valor)
+        pagina._guardar_horario()  # Enter o salir del campo
+        self.assertEqual((app._horario_descripciones(), pagina.desde.get()), (("01:30", "06:00"), "01:30"))
+        pagina.desde.delete(0, "end")
+        pagina.desde.insert(0, "cualquiera")
+        pagina._guardar_horario()
+        self.assertEqual((app._horario_descripciones(), pagina.desde.get()), (("01:30", "06:00"), "01:30"))
+        self.tocar_ajuste("todo el dia")
+        self.assertEqual(app._horario_descripciones(), ("00:00", "00:00"))
+        # Conexiones.
+        self.tocar_ajuste("pestana conexiones")
+        app._pair_mobile, app._tv_search, app._tv_pair_start = anotar("vincular"), anotar("buscar"), anotar("vincular tele")
+        app._tv_pair_finish = lambda: hecho.append(("codigo", app.tv_code_entry.get()))
+        app._tv_forget = anotar("olvidar")
+        app.tv_settings_status.configure(text="Esperando el código que muestra la tele…")
+        app.mobile_pair_button.configure(state="normal")
+        pagina._cambiar()
+        hecho.clear()
+        for zona in ("vincular", "copiar", "buscar tele", "vincular tele"):
+            self.tocar_ajuste(zona)
+        self.assertEqual(hecho, [("vincular",), ("buscar",), ("vincular tele",)])
+        self.assertEqual(self.root.clipboard_get(), "una:8765")
+        pagina.codigo.insert(0, " a1b2c3 ")
+        self.tocar_ajuste("confirmar tele")
+        self.assertEqual(hecho[-1], ("codigo", "a1b2c3"))
+        with patch.object(paginas.messagebox, "askyesno", return_value=False):
+            self.tocar_ajuste("desvincular aaaaaaaaaaaa")
+            self.tocar_ajuste("olvidar tele")
+        self.assertEqual((len(movil.vinculacion.vinculados()), hecho[-1][0]), (2, "codigo"))
+        with patch.object(paginas.messagebox, "askyesno", return_value=True):
+            self.tocar_ajuste("desvincular aaaaaaaaaaaa")
+            self.tocar_ajuste("olvidar tele")
+        self.assertEqual(([v[1] for v in movil.vinculacion.vinculados()], hecho[-1]), (["Dos"], ("olvidar",)))
+        toca_boton("app celular", app.mobile_button)
+        self.assertNotIn("vincular", pagina.zonas)  # apagada: solo el interruptor
+        # Arranque y Memoria.
+        app._start_direct_tool_action, app._tool_knowledge_update = anotar("herramienta"), anotar("memoria")
+        hecho.clear()
+        self.tocar_ajuste("pestana inicio")
+        self.tocar_ajuste("escuchar resumen")
+        self.tocar_ajuste("pestana memoria")
+        self.tocar_ajuste("revisar documentos")
+        self.assertEqual([h[:2] for h in hecho], [("herramienta", "morning_briefing"), ("memoria",)])
         self.assertEqual("\n".join(self.fallas), "")
 
     def test_tocar_cada_disco_en_inicio(self):
@@ -307,9 +496,9 @@ class ClicsTests(unittest.TestCase):
             with self.subTest(tema=clave):
                 self.app._show_page("ajustes")
                 self.tocar_ajuste("tema_inicio")  # Ajustes → Apariencia → Tema de inicio
-                _tarjeta, titulo, _n = self.app._temas_inicio[clave]
-                self.assertTrue(self.hasta(titulo.winfo_viewable))
-                titulo.event_generate("<Button-1>", x=3, y=3)
+                self.tocar_ajuste(f"inicio {clave}")
+                titulo = self.app._temas_inicio[clave][1]
+                self.assertEqual(self.app._ajustes_tarjetas.paginas.m.m.valores["tema_inicio"], temas.TEMAS[clave][0])
                 self.assertEqual(core.obtener_preferencia(temas.PREFERENCIA), clave)
                 self.assertTrue(titulo.cget("text").startswith("✓"))
                 self.assertEqual(sum(t.cget("text").startswith("✓") for _t, t, _n in self.app._temas_inicio.values()), 1)

@@ -468,6 +468,10 @@ class PairingTests(unittest.TestCase):
     def test_unpair_revokes_tokens(self) -> None:
         servidor, *_ = _servidor()
         token = _vincular(servidor)
+        uno = servidor.vinculacion.vinculados()[0]  # de a uno (2026-12-31)
+        self.assertFalse(servidor.vinculacion.desvincular("no existe"))
+        self.assertTrue(servidor.vinculacion.desvincular(uno[0]))
+        self.assertNotIn(uno, servidor.vinculacion.vinculados())
         servidor.vinculacion.desvincular_todos()
         self.assertEqual(_pedir(servidor, "GET", "/api/events", token=token)[0], 401)
 

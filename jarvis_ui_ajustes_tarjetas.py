@@ -2,11 +2,12 @@
 diseños en el lienzo «Ajustes de Jarvis: siete diseños»).
 
 Lo que más se toca, a la vista y sin entrar a ningún grupo: siete tarjetas con interruptores y valores. Lo demás (el registro de
-la voz, los gestos propios, el código de la tele…) sigue en la página de cada grupo (``jarvis_ui_ajustes``), que se abre tocando
-el título de una tarjeta, un valor con flecha o un resultado del buscador; «Volver» trae las tarjetas.
+la voz, los gestos propios, el código de la tele…) está en la página de cada grupo (``jarvis_ui_ajustes_paginas``), que se abre tocando
+el título de una tarjeta, un valor con flecha o un resultado del buscador; «‹ Ajustes» trae las tarjetas.
 
-**Los botones de esa página son la única fuente del estado**: acá se lee su texto («…: SÍ», «… ON») y se los aprieta
-(``invoke``). Así los dos lugares hacen y dicen siempre lo mismo, también cuando el cambio llega por voz.
+**Los botones de siempre son la única fuente del estado**: ``jarvis_ui_ajustes`` los sigue armando, sin mostrarlos; acá se lee
+su texto («…: SÍ», «… ON») y se los aprieta (``invoke``). Así todos los lugares hacen y dicen lo mismo, también cuando el
+cambio llega por voz.
 """
 
 from __future__ import annotations
@@ -18,18 +19,12 @@ import unicodedata
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
-import jarvis_fuentes as fu
 import jarvis_theme
 import jarvis_ui_ajustes as grupos
-import jarvis_ui_kit as kit
 from jarvis_ui_inicio_base import ANCHO, ANCHO_MAXIMO, ESCALA_MINIMA, SECCIONES, LienzoTema, en_minusculas, medidas
 
 FONDO, PANEL, ALTO_C, HIELO, TINTA, TENUE, LINEA, BORDE, NARANJA = (
     "#0A1018", "#0E1824", "#16263A", "#8CC8F0", "#EAF3FA", "#8A9DB0", "#22344A", "#5B7186", "#FF7F4D")
-# Los colores del tema de Jarvis, llevados a los de esta vista (la página de cada grupo se arma con los del tema).
-EQUIVALENTES = {"BG": FONDO, "PANEL": PANEL, "PANEL_LIGHT": ALTO_C, "CYAN": HIELO, "CYAN_DARK": "#1D3A54", "VIOLET": HIELO,
-                "TEXT": TINTA, "MUTED": TENUE, "ERROR": NARANJA, "HOVER": "#1E3348", "BORDER": LINEA, "BORDER_STRONG": "#33506B",
-                "ACCENT_ACTIVE": "#2A4C6B", "ORB_BRIGHT": HIELO}
 LETRAS = ("Chakra Petch", "Bahnschrift", "Segoe UI")
 CADA_MS = 700  # cada cuánto se mira si algo cambió (por voz, desde el celular), solo con la vista a la vista
 
@@ -157,8 +152,10 @@ def leer(app) -> Estado:
     return e
 
 
-def buscar(app, texto: str) -> list[tuple[str, tk.Misc, str, str]]:
+def buscar(app, texto: str) -> list[tuple[str, str, str, str]]:
     """[(grupo, tarjeta, título, renglón)] de los ajustes que tienen ``texto`` en algún lado; primero, los que lo tienen en el título."""
+    from jarvis_ui_ajustes_paginas import TARJETA_DE
+
     buscado = _plano(texto)
     if not buscado:
         return []
@@ -168,12 +165,13 @@ def buscar(app, texto: str) -> list[tuple[str, tk.Misc, str, str]]:
             textos = [str(w.cget("text")) for w in _descendientes(tarjeta) if isinstance(w, (tk.Label, tk.Button)) and str(w.cget("text")).strip()]
             if not textos:
                 continue
-            titulo = textos[0]
+            titulo = re.sub(r" \(\d+\)$", "", textos[0])  # «Palabras corregidas (3)»
+            nombre = TARJETA_DE.get(titulo, "")
             detalle = next((x for x in textos[1:] if len(x) > 30), "")
             if buscado in _plano(titulo):
-                en_titulo.append((ident, tarjeta, titulo, detalle))
+                en_titulo.append((ident, nombre, titulo, detalle))
             elif any(buscado in _plano(x) for x in textos):
-                adentro.append((ident, tarjeta, titulo, detalle))
+                adentro.append((ident, nombre, titulo, detalle))
     return en_titulo + adentro
 
 
@@ -237,7 +235,7 @@ class Tarjetas(_Dock):
         self.busqueda.trace_add("write", lambda *_a: self.refrescar())
         self.m = Estado()
         self._resultados: list = []
-        self.detalle = None  # la página de los grupos, la pone ``construir``
+        self.detalle = self.paginas = None  # la página de cada grupo: las pone ``construir``
         self._reloj = None
         app._ajustes_tarjetas = self
 
@@ -273,7 +271,7 @@ class Tarjetas(_Dock):
             return
         try:
             if self.en_detalle:
-                self.tenir()
+                self.paginas.refrescar()
             else:
                 self.refrescar()
         except Exception:
@@ -356,47 +354,31 @@ class Tarjetas(_Dock):
 
         self.app._test_voice(jarvis_voices.por_clave(self.app.__dict__.get("_voice_key")).clave)
 
-    # --- La página de cada grupo --------------------------------------------------------------------------
+    # --- La página de cada grupo (jarvis_ui_ajustes_paginas) --------------------------------------------------
 
     en_detalle = False
 
-    def abrir(self, grupo: str, tarjeta: tk.Misc | None = None) -> None:
-        """La página del grupo, desplazada hasta ``tarjeta`` si se pide."""
+    def abrir(self, grupo: str, tarjeta: str = "") -> None:
+        """La página del grupo; con ``tarjeta``, hasta ella."""
         if not self.en_detalle:
             self.en_detalle = True
             self.lienzo.pack_forget()
             self._desplazar.place_forget()
             self.detalle.pack(fill="both", expand=True)
-        self.app._ajustes_busqueda.set("")
-        grupos.mostrar(self.app, grupo)
-        self.tenir()
-        if tarjeta is not None:
-            self.lienzo.after(120, lambda: self._hasta(tarjeta))
-
-    def _hasta(self, tarjeta: tk.Misc) -> None:
-        lienzo = getattr(self.app._ajustes_grupos[self.app._ajustes_actual], "jarvis_scroll", None)
-        if not self.en_detalle or lienzo is None or not tarjeta.winfo_exists():
-            return
-        lienzo.update_idletasks()
-        alto = float((str(lienzo.cget("scrollregion")).split() or ["0"] * 4)[3])
-        if alto > 0:
-            lienzo.yview_moveto(max(0, tarjeta.winfo_rooty() - lienzo.winfo_rooty() + lienzo.canvasy(0) - 14) / alto)
+        self.paginas.mostrar(grupo, tarjeta)
 
     def volver(self) -> None:
         if self.busqueda.get():
             self.busqueda.set("")
         if self.en_detalle:
-            self.en_detalle = False
+            self.en_detalle = self.paginas.abierta = False
             self.detalle.pack_forget()
             self.lienzo.pack(fill="both", expand=True)
         self.refrescar()
 
-    def tenir(self) -> None:
-        """La página del grupo, con los colores de esta vista: se arma (y se refresca) con los del tema de Jarvis."""
-        mapa = {getattr(jarvis_theme, nombre).upper(): color for nombre, color in EQUIVALENTES.items()}
-        for hijo in self.detalle.winfo_children():
-            if not getattr(hijo, "jarvis_tema_propio", False):
-                jarvis_theme.recolorear(hijo, mapa)
+    def ir_a_buscar(self) -> None:
+        self.volver()
+        self.entrada.focus_set()
 
     # --- Dibujo -----------------------------------------------------------------------------------------
 
@@ -548,18 +530,14 @@ class Tarjetas(_Dock):
             self.t(tx + lado / 2, ty + lado + 15, nombre, 13, TINTA if aca else TENUE, b=aca, ancla="center")
             self.zona(f"tema {clave}", tx - 4, ty - 4, lado + 8, lado + 28, lambda c=clave: self._hacer("tema", lambda: self.app._set_theme(c)))
         y += 2 * p
-        self._valor_fila(x, y, w, p, "Tema de inicio", m.valores["tema_inicio"], "tema_inicio", lambda: self.abrir("apariencia", self._marco_tema_inicio()))
+        self._valor_fila(x, y, w, p, "Tema de inicio", m.valores["tema_inicio"], "tema_inicio", lambda: self.abrir("apariencia", "temas"))
         for i, clave in enumerate(("aviso", "campo_barra", "animaciones")):
             self._llave(x, y + (i + 1) * p, w, p, clave, m)
-
-    def _marco_tema_inicio(self):
-        primera = next(iter((self.app.__dict__.get("_temas_inicio") or {}).values()), None)
-        return primera[0].master.master if primera else None
 
     def _juegos(self, m, x, y, w, h, p) -> None:
         x, y, w = self._tarjeta(x, y, w, h, "juegos", "Juegos", "juego")
         self._llave(x, y, w, p, "silencio", m)
-        self._valor_fila(x, y + p, w, p, "Al jugar, cerrar", m.valores["cerrar"], "cerrar", lambda: self._ajuste("game_close_entry"))
+        self._valor_fila(x, y + p, w, p, "Al jugar, cerrar", m.valores["cerrar"], "cerrar", lambda: self.abrir("juego", "cerrar"))
         self.t(x, y + 2.6 * p, "Mantener en la placa", 16, ancho=w)
         bx, by, alto = x, y + 3 * p + 2, min(42, p - 4)
         sobra = (w - 8 - sum(self.medir(t, 15) for _c, t in PLACA)) / 3
@@ -569,16 +547,7 @@ class Tarjetas(_Dock):
             self.t(bx + bw / 2, by + alto / 2, texto, 15, FONDO if aca else TINTA, b=aca, ancla="center", ancho=bw - 6)
             self.zona(f"placa {clave}", bx, by, bw, alto, lambda c=clave: self._hacer("placa", lambda: self._poner_placa(c)))
             bx += bw + 4
-        self._valor_fila(x, y + 4 * p + 4, w, p, "Describir cámaras", m.valores["camaras"], "camaras", lambda: self._ajuste("frigate_desde_entry"))
-
-    def _ajuste(self, atributo: str) -> None:
-        """Abre el grupo en la tarjeta donde vive ese widget."""
-        widget = getattr(self.app, atributo)
-        for ident, marco in self.app._ajustes_grupos.items():
-            for tarjeta in marco.winfo_children():
-                if str(widget).startswith(str(tarjeta) + "."):
-                    self.abrir(ident, tarjeta)
-                    return
+        self._valor_fila(x, y + 4 * p + 4, w, p, "Describir cámaras", m.valores["camaras"], "camaras", lambda: self.abrir("juego", "camaras"))
 
     def _gestos(self, m, x, y, w, h, p) -> None:
         x, y, w = self._tarjeta(x, y, w, h, "mano", "Gestos", "gestos")
@@ -593,17 +562,17 @@ class Tarjetas(_Dock):
         self.zona("sensibilidad", x, by - 16, w, 32, arrastre=self._poner_sensibilidad,
                   rueda=lambda paso: self._poner_sensibilidad((max(1, min(10, self.m.sensibilidad + paso)) - 1) / 9, True))
         self._valor_fila(x, y + 5 * p, w, p, "Gestos propios", m.valores["propios"], "propios",
-                         lambda: self.abrir("gestos", self.app._ajustes_grupos["gestos"].winfo_children()[-1]))
+                         lambda: self.abrir("gestos", "propios"))
 
     def _conexiones(self, m, x, y, w, h, p, columnas: int) -> None:
         x, y, w = self._tarjeta(x, y, w, h, "vinculo", "Conexiones", "conexiones")
         medio = (w - 28) / 2 if columnas == 2 else w
         v = m.valores
-        filas = (lambda *a: self._valor_fila(*a, "Celular", v["celular"], "celular", lambda: self._ajuste("mobile_button")),
-                 lambda *a: self._valor_fila(*a, "Tele", v["tele"], "tele", lambda: self._ajuste("tv_code_entry")),
+        filas = (lambda *a: self._valor_fila(*a, "Celular", v["celular"], "celular", lambda: self.abrir("conexiones", "celular")),
+                 lambda *a: self._valor_fila(*a, "Tele", v["tele"], "tele", lambda: self.abrir("conexiones", "tele")),
                  lambda *a: self._llave(*a, "ver_pantalla", m),
                  lambda *a: self._llave(*a, "control", m),
-                 lambda *a: self._valor_fila(*a, "Buscar en internet", v["internet"], "internet", lambda: self._ajuste("search_info")))
+                 lambda *a: self._valor_fila(*a, "Buscar en internet", v["internet"], "internet", lambda: self.abrir("conexiones", "internet")))
         for i, fila in enumerate(filas):
             fila(x + (i % columnas) * (medio + 28), y + (i // columnas) * p, medio, p)
 
@@ -679,37 +648,19 @@ class Tarjetas(_Dock):
         return "break"
 
 
-def preparar(app, page: tk.Frame) -> tk.Frame:
-    """El marco donde se arma la página de los grupos: con su cabecera («Volver») y el dock abajo."""
-    e = kit.escala(page)
-    detalle = tk.Frame(page, bg=FONDO)
-    detalle.jarvis_tema_propio = True  # al cambiar el tema de Jarvis no se le tocan los colores: los lleva ``tenir``
-    familia = fu.familia(LETRAS)
-    letra = lambda tam, *estilo: (familia, -round(tam * e), *estilo)  # noqa: E731
-    cabecera = tk.Frame(detalle, bg=FONDO)
-    cabecera.pack(fill="x", padx=round(28 * e), pady=(round(20 * e), round(4 * e)))
-    volver = tk.Button(cabecera, text="‹  Volver", command=lambda: app._ajustes_tarjetas.volver(), bg=ALTO_C, fg=TINTA, relief="flat", bd=0,
-                       activebackground="#1E3348", activeforeground=TINTA, font=letra(15, "bold"), padx=round(16 * e), pady=round(9 * e), cursor="hand2")
-    volver.pack(side="left")
-    tk.Label(cabecera, text="J.A.R.V.I.S.", bg=FONDO, fg=TINTA, font=letra(21, "bold")).pack(side="left", padx=(round(18 * e), round(12 * e)))
-    tk.Label(cabecera, text="Ajustes", bg=FONDO, fg=HIELO, font=letra(21)).pack(side="left")
-    pie = tk.Frame(detalle, bg=FONDO, height=round(74 * e))
+def construir(app, page: tk.Frame) -> Tarjetas:
+    """Las tarjetas de la entrada y, atrás, las páginas de cada grupo (con el dock aparte: queda quieto si la página se desplaza)."""
+    from jarvis_ui_ajustes_paginas import Paginas
+
+    vista = Tarjetas(app, page)
+    detalle = vista.detalle = tk.Frame(page, bg=FONDO)
+    detalle.jarvis_tema_propio = True  # al cambiar el tema de Jarvis no se le tocan los colores
+    pie = tk.Frame(detalle, bg=FONDO, height=round(74 * vista.e))
     pie.pack(side="bottom", fill="x")
     pie.pack_propagate(False)
+    detalle.dock = _Dock(app, pie)
     cuerpo = tk.Frame(detalle, bg=FONDO)
     cuerpo.pack(fill="both", expand=True)
-    cuerpo.boton_volver = volver
-    detalle.cuerpo, detalle.pie = cuerpo, pie
-    return detalle
-
-
-def construir(app, page: tk.Frame, detalle: tk.Frame) -> Tarjetas:
-    """Las tarjetas, con la página de los grupos (ya armada) escondida atrás."""
-    detalle.dock = _Dock(app, detalle.pie)
-    vista = Tarjetas(app, page)
-    vista.detalle = detalle
-    vista.tenir()
-    # Lo que se toca en la página de un grupo se vuelve a pintar con los colores del tema de Jarvis: se lleva a los de acá enseguida.
-    for evento in ("<ButtonRelease-1>", "<KeyRelease>"):
-        app.root.bind(evento, lambda _e: vista.en_detalle and vista.lienzo.after(40, lambda: vista.en_detalle and vista.tenir()), add="+")
+    vista.paginas = Paginas(app, cuerpo)
+    vista.paginas.tarjetas, vista.paginas.pie = vista, pie
     return vista
