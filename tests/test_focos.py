@@ -771,24 +771,30 @@ class JuegoTests(Base):
 
     # --- El diseño de diciembre de 2026 (medido en la grabación del usuario del 2026-12-21) ---
     @staticmethod
-    def _rosa(vida, *, antes=None, fondo=(70, 80, 100), critica=False, claro=True, aparece=False, segunda=None):
-        """La barra nueva: ``antes`` es la vida de antes del golpe (lo recién perdido va en rojo vivo)."""
-        imagen = np.zeros((160, 480, 3), dtype=np.uint8)
+    def _rosa(vida, *, antes=None, fondo=(70, 80, 100), critica=False, claro=True, aparece=False, segunda=None,
+              ancho=242, icono=False, zona=480):
+        """La barra nueva: ``antes`` es la vida de antes del golpe (lo recién perdido va en rojo vivo). ``ancho``: el largo total."""
+        imagen = np.zeros((160, zona, 3), dtype=np.uint8)
         imagen[:] = fondo
-        marco, ancho = (39, 38, 56), 242
+        marco = (39, 38, 56)
         if vida is not None:
+            if icono:
+                y, x = np.mgrid[0:160, 0:zona]
+                distancia = np.hypot(y - 48, x - 60)
+                imagen[distancia <= 17.5], imagen[distancia <= 15.5], imagen[distancia <= 7] = marco, (76, 76, 76), (255, 231, 255)
             queda = (255, 48, 64) if critica and claro else (156, 18, 18) if critica else (
                 217, 159, 179) if aparece else (254, 223, 255)
             falta = (156, 18, 18) if critica else (178, 145, 156)
-            imagen[37:59, 82:328], fin = marco, 84 + round(ancho * vida)
-            imagen[39:57, 84:326], imagen[39:57, 84:fin] = falta, queda
+            imagen[37:59, 82:86 + ancho], fin = marco, 84 + round(ancho * vida)
+            imagen[39:57, 84:84 + ancho], imagen[39:57, 84:fin] = falta, queda
             if antes is not None:
                 hasta = 84 + round(ancho * antes)
                 imagen[39:57, fin + 1:hasta] = (255, 79, 89)
                 imagen[39:57, hasta:hasta + 1] = marco
             if vida < 0.99:
                 imagen[39:57, fin:fin + 2] = marco
-            imagen[39:57, 202:208], imagen[39:57, 204:206] = marco, (251, 244, 248)
+            medio = 84 + ancho // 2
+            imagen[39:57, medio - 3:medio + 3], imagen[39:57, medio - 1:medio + 1] = marco, (251, 244, 248)
         if segunda:
             imagen[77:99, 82:256], imagen[79:97, 84:254] = marco, segunda
         return imagen
@@ -986,11 +992,104 @@ class JuegoTests(Base):
         self.assertFalse(ver(pantalla, calle, 0.5)[-1])
         self.assertFalse(any(ver(pantalla, roja, 5)))  # ni empieza otra apenas reaparece
         self.assertTrue(pantalla.barra(reloj[0]))  # con la barra a la vista, sí se puede volver a morir
-        self.assertTrue(ver(pantalla, roja, 0.5, sin_barra=90)[-1])  # el rojo pleno vale siempre
+        self.assertTrue(ver(pantalla, roja, 2, sin_barra=90)[-1])  # el rojo pleno que dura vale siempre
         self.assertFalse(pantalla.barra(reloj[0]))
         self.assertTrue(pantalla.barra(reloj[0] + 1))  # la barra que sigue ahí: reapareció
         ver(pantalla, destenida, 0.5)
         self.assertFalse(ver(pantalla, calle, 6)[-1])  # nunca llegó el rojo: no era una muerte
+
+    def test_un_destello_rojo_no_es_una_muerte(self):
+        """2026-12-30, 22:19: algo rojo llenó la pantalla menos de 1 s y los ventiladores se apagaron con el personaje vivo."""
+        gris = np.random.default_rng(3).integers(20, 220, (72, 2560, 1)).astype(np.float32)
+        roja = (gris * (1.0, 0.12, 0.16) + (30, 0, 0)).clip(0, 255).astype(np.uint8)
+        calle = np.random.default_rng(4).integers(0, 255, (72, 2560, 3)).astype(np.uint8)
+        for cada in (0.1, 0.2):  # se mira más seguido apenas se va la barra
+            for sin_barra in (1.0, 60.0):
+                pantalla, ahora = juego.PantallaMuerte(), 0.0
+                for franja, segundos in ((calle, 1), (roja, 1.2), (calle, 3), (roja, 1.2), (calle, 3)):
+                    for _ in range(round(segundos / cada)):
+                        ahora += cada
+                        self.assertFalse(pantalla.anotar([franja] * 2, sin_barra, ahora), (cada, sin_barra, ahora))
+                visto = [pantalla.anotar([roja] * 2, sin_barra, ahora + i * cada) for i in range(1, round(3.3 / cada))]
+                self.assertTrue(visto[-1])  # las de verdad: rojo más de 3 s
+
+    def test_la_barra_mide_distinto_segun_la_partida(self):
+        """2026-12-30: con una barra de 184 px se leía 37 % con la mitad de la vida (naranja) y de día no se veía nunca."""
+        for ancho in (150, 184, 242, 270, 340, 420, 560, 680):
+            for fondo in ((4, 2, 1), (70, 80, 100), (225, 228, 235)):
+                lector = juego.LectorRosa()
+                for vida in (1.0, 0.8, 0.6, 0.3):
+                    with self.subTest(ancho=ancho, fondo=fondo, vida=vida):
+                        self.assertAlmostEqual(lector.leer(self._rosa(vida, ancho=ancho, fondo=fondo, zona=800)), vida, delta=0.02)
+                self.assertAlmostEqual(lector.leer(self._rosa(0.1, ancho=ancho, critica=True, fondo=fondo, zona=800)), 0.1, delta=0.02)
+        self.assertEqual(juego.color_vida(1.0)[0], juego.VERDE)
+
+    def test_cambiar_de_personaje_cambia_el_largo_de_la_barra(self):
+        ojo, marcador, ahora = juego.Ojo(juego.GTA6), juego.Marcador(), 0.0
+        for ancho in (242, 184, 270, 184):
+            for _ in range(10):
+                vista = ojo.leer(self._rosa(1.0, ancho=ancho, icono=True), 1440)
+                self.assertEqual(marcador.anotar(vista.vida, ahora, vista.combate, vista.rojo, hay_barra=vista.hay_barra), 0)
+                self.assertFalse(marcador.muerto)
+                ahora += 0.05
+            self.assertEqual((vista.vida, marcador.vida), (1.0, 1.0))
+
+    def test_cambiar_de_protagonista_no_es_un_golpe(self):
+        """2026-12-30: el juego tiene dos protagonistas, cada uno con su barra, que además se extiende."""
+        nada = self._rosa(None)
+        for escondida in (0, 60):
+            ojo, marcador, reloj = juego.Ojo(juego.GTA6), juego.Marcador(), [0.0]
+
+            def ver(imagen, veces):
+                golpes = 0
+                for _ in range(veces):
+                    v = ojo.leer(imagen, 1440)
+                    golpes += marcador.anotar(v.vida, reloj[0], v.combate, v.rojo, hay_barra=v.hay_barra, otra_barra=v.otra_barra) > 0
+                    self.assertFalse(marcador.muerto)
+                    reloj[0] += 0.05
+                return golpes
+
+            for ancho, vida in ((242, 1.0), (184, 0.6), (242, 0.9), (184, 0.3), (270, 0.3), (270, 0.3)):
+                with self.subTest(escondida=escondida, ancho=ancho, vida=vida):
+                    self.assertEqual(ver(nada, escondida) + ver(self._rosa(vida, ancho=ancho, icono=True), 20), 0)
+                    self.assertAlmostEqual(marcador.vida, vida, delta=0.02)
+            self.assertEqual(ver(self._rosa(0.2, ancho=270, icono=True), 20), 1)  # y un golpe de verdad se sigue contando
+        ojo = juego.Ojo(juego.GTA6)  # la barra del corazón: tampoco es combate
+        ojo.lectores[1]._reloj = lambda: 0.0
+        with patch.object(juego, "_guardar_imagen"):
+            for largo, vida in ((269, 1.0), (200, 0.6)):
+                for _ in range(20):
+                    vista = ojo.leer(self._corazon(vida, largo=largo), 1440)
+                    self.assertFalse(vista.combate)
+                self.assertAlmostEqual(vista.vida, vida, delta=0.02)
+
+    def test_la_barra_a_la_vista_no_es_una_muerte_aunque_no_se_entienda(self):
+        """2026-12-30: con poca vida y una barra que dejaba de leerse, se suponía una muerte: 6 apagados en una hora."""
+        rara = self._rosa(0.5, icono=True)
+        rara[39:57, 84:326] = (90, 200, 40)
+        ojo, marcador, ahora = juego.Ojo(juego.GTA6), juego.Marcador(), 0.0
+        for imagen, veces in ((self._rosa(0.08, critica=True, icono=True), 20), (rara, 200)):
+            for _ in range(veces):
+                with patch.object(juego, "_guardar_imagen"):
+                    vista = ojo.leer(imagen, 1440)
+                self.assertTrue(vista.hay_barra)
+                marcador.anotar(vista.vida, ahora, vista.combate, vista.rojo, hay_barra=vista.hay_barra)
+                self.assertFalse(marcador.muerto, ahora)
+                ahora += 0.05
+        self.assertIsNone(vista.vida)
+        self.assertFalse(ojo.leer(self._rosa(None), 1440).hay_barra)
+
+    def test_la_barra_que_se_va_a_negro_no_es_una_muerte(self):
+        """Un menú o una carga con poca vida: pantalla negra sin pasar por el rojo."""
+        for negra in (True, False):
+            m = juego.Marcador()
+            for i in range(20):
+                m.anotar(0.09, i * 0.05)
+            for i in range(20, 60):
+                m.anotar(None, i * 0.05, negra=negra and 24 <= i < 40)
+            self.assertEqual(m.muerto, not negra)
+            m.anotar(None, 3.1, muerte=True)
+            self.assertTrue(m.muerto)  # la pantalla de «MORISTE» vale igual
 
     def test_la_barra_de_concentracion_sola_se_conoce(self):
         imagen = self._rosa(None)
@@ -1029,7 +1128,8 @@ class JuegoTests(Base):
                 imagen[fila + 1:fila + 19, fin:fin + round(total * recien)] = (255, 60, 70)
                 if critica:
                     imagen[fila + 1:fila + 19, fin:fin + 2] = marco
-                imagen[fila + 1:fila + 19, 217:222], imagen[fila + 1:fila + 19, 218:220] = marco, (246, 243, 244)
+                medio = 84 + (total + 1) // 2
+                imagen[fila + 1:fila + 19, medio - 2:medio + 3], imagen[fila + 1:fila + 19, medio - 1:medio + 1] = marco, (246, 243, 244)
         return imagen
 
     def test_la_barra_del_corazon(self):
