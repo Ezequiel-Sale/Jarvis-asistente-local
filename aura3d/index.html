@@ -13,6 +13,15 @@
   #vistas button, #demo button, #demo select { background: #0D1B2AE6; border: 1px solid #24445A; color: #A9CBFF; border-radius: 10px;
     font: 600 12px 'Segoe UI', system-ui, sans-serif; padding: 8px 12px; min-height: 36px; cursor: pointer; }
   #vistas button:hover, #demo button:hover { border-color: #42E8D8; color: #8EFFF2; }
+  #ambientes { position: absolute; top: 56px; right: 14px; z-index: 3; display: flex; flex-direction: column; min-width: 190px; padding: 6px;
+    background: #0D1B2AF7; border: 1px solid #24445A; border-radius: 12px; }
+  #ambientes[hidden] { display: none; }
+  #ambientes button { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; border: 0; border-radius: 8px; background: none;
+    color: #E8F0FA; font: 600 13px 'Segoe UI', system-ui, sans-serif; text-align: left; cursor: pointer; }
+  #ambientes button:hover, #ambientes button:focus-visible { background: #16304A; }
+  #ambientes button[aria-checked="true"] { color: #8EFFF2; }
+  #ambientes button[aria-checked="true"]::after { content: '✓'; margin-left: auto; }
+  #ambientes i { flex: none; width: 22px; height: 22px; border-radius: 6px; border: 1px solid #FFFFFF33; }
   button:focus-visible { outline: 2px solid #42E8D8; outline-offset: 2px; }
   #ayuda { position: absolute; left: 16px; bottom: 12px; font-size: 12px; color: #8293A8; pointer-events: none; }
   #globo { position: absolute; box-sizing: border-box; width: max-content; max-width: calc(100% - 16px); background: #0D1B2AF2; border: 1px solid #42E8D8;
@@ -30,6 +39,7 @@
   #afuera[hidden] { display: none; }
   #cargando { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #8293A8; font-size: 14px; }
   body.lista #cargando { display: none; }
+  @media (max-width: 600px) { #vistas { left: 14px; } #vistas button { padding: 8px 10px; } #afuera { top: 104px; } }
   #demo { position: absolute; left: 14px; top: 56px; display: none; flex-direction: column; gap: 6px; }
   #aviso { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); background: #0D1B2AF2; border: 1px solid #24445A;
     border-radius: 10px; padding: 8px 14px; font-size: 13px; display: none; }
@@ -40,10 +50,12 @@
 <div id="cargando" role="status">Cargando tu habitación…</div>
 <canvas id="escena" aria-label="Tu habitación en 3D: la cama, la mesa de luz con el enchufe, el escritorio con dos monitores y la tele, el foco del techo y las dos cámaras de afuera"></canvas>
 <div id="vistas" role="group" aria-label="Vistas rápidas">
+  <button id="ambiente" aria-haspopup="menu" aria-expanded="false" aria-controls="ambientes">Ambiente</button>
   <button data-vista="general">General</button>
   <button data-vista="cama">Desde la cama</button>
   <button data-vista="arriba">Arriba</button>
 </div>
+<div id="ambientes" role="menu" aria-label="Ambiente de la habitación" hidden></div>
 <div id="afuera" role="status" hidden></div>
 <div id="globo" hidden><span class="lugar"></span><span class="nombre"></span><span class="estado"></span><span class="accion"></span></div>
 <div id="ayuda">Arrastrá para girar · rueda para acercar · clic en un aparato para abrirlo · rueda en el foco o el enchufe: prender o apagar · clic derecho: moverlo</div>
@@ -62,6 +74,37 @@
 <div id="modo" role="status" hidden></div>
 <div id="aviso" role="status"></div>
 <script type="module" src="./escena.js"></script>
+<script type="module">
+  // El menú de ambientes (elegido.js): se abre con el botón y se cierra al elegir, con Escape o tocando afuera.
+  import { ELEGIDO, LISTA, elegir } from './elegido.js';
+  const boton = document.getElementById('ambiente'), menu = document.getElementById('ambientes'), aviso = document.getElementById('aviso');
+  boton.textContent = `Ambiente: ${LISTA[ELEGIDO].nombre} ▾`;
+  for (const [id, { nombre, colores }] of Object.entries(LISTA)) {
+    const b = document.createElement('button'), muestra = document.createElement('i');
+    b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', id === ELEGIDO); b.dataset.ambiente = id;
+    muestra.style.background = `linear-gradient(135deg, ${colores[0]} 55%, ${colores[1]} 55%)`; b.append(muestra, nombre); menu.append(b);
+  }
+  const abrir = (si) => {
+    menu.hidden = !si; boton.setAttribute('aria-expanded', si);
+    if (si) { menu.style.top = `${boton.getBoundingClientRect().bottom + 6}px`; menu.querySelector('[aria-checked="true"]').focus(); }
+  };
+  boton.addEventListener('click', () => abrir(menu.hidden));
+  addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && e.target !== boton) abrir(false); }, true);
+  menu.addEventListener('keydown', (e) => {
+    const todos = [...menu.children], paso = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (paso) { e.preventDefault(); todos[(todos.indexOf(document.activeElement) + paso + todos.length) % todos.length].focus(); }
+    if (e.key === 'Escape') { abrir(false); boton.focus(); }
+  });
+  menu.addEventListener('click', async (e) => {
+    const id = e.target.closest('button')?.dataset.ambiente; if (!id) return;
+    abrir(false); if (id === ELEGIDO) return;
+    boton.textContent = `Cambiando a ${LISTA[id].nombre}…`;
+    try { await elegir(id); } catch {
+      boton.textContent = `Ambiente: ${LISTA[ELEGIDO].nombre} ▾`; aviso.textContent = 'No pude cambiar el ambiente. Probá de nuevo.'; aviso.style.display = 'block';
+      setTimeout(() => { aviso.style.display = 'none'; }, 4000);
+    }
+  });
+</script>
 <script type="module">
   if (window.AuraApp) document.getElementById('ayuda').textContent = 'Arrastrá para girar · pellizcá para acercar · tocá un aparato para abrirlo · mantené apretado el foco o el enchufe para prenderlo o apagarlo';
   document.getElementById('vistas').addEventListener('click', (e) => { const v = e.target.dataset.vista; if (v) window.aura.irA(v); });

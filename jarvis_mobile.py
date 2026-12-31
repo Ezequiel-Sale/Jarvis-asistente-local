@@ -1183,6 +1183,8 @@ class ServidorMovil:
 
             if ruta.endswith("/vivo.json"):  # las luces que siguen la música, varias veces por segundo
                 return self._json(jarvis_aura3d.en_vivo())
+            if ruta.endswith("/ambiente.json"):  # la ambientación de la PC; el celular puede elegir la suya
+                return self._json(jarvis_aura3d.ambiente_para_pagina())
             raiz = jarvis_aura3d.carpeta().resolve()
             archivo = (raiz / ruta[len("/api/aura3d/archivos/"):]).resolve()
             if raiz not in archivo.parents or archivo.suffix not in jarvis_aura3d.ARCHIVOS or not archivo.is_file():

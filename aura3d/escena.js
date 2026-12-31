@@ -11,6 +11,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoundedBoxGeometry } from './vendor/RoundedBoxGeometry.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
 import { crearCielo } from './cielo.js';
+import { ELEGIDO, HOMENAJES, volver } from './elegido.js';
+import { crearAmbiente } from './ambientes.js';
 
 const CIAN = new THREE.Color('#42E8D8');
 const lienzo = document.getElementById('escena');
@@ -147,6 +149,9 @@ const METAL = mat({ color: '#1c1f24', roughness: 0.4, metalness: 0.6 });
 const GIRO_PARED = { este: 180, oeste: 0, norte: 90, sur: -90 };
 const BLANCO = mat({ color: '#f2f0ec', roughness: 0.6 });
 
+// La ambientación elegida (ambientes.js); null: la habitación original.
+const AMB = crearAmbiente(ELEGIDO, { THREE, RoundedBoxGeometry, scene, mat, caja, cilindro, grupo, textura, ruido, METAL, PANTALLA_JARVIS }, HOMENAJES);
+
 // --- Muebles (cada uno en su propio sistema: el frente mira a +x) -------------------------------------------
 const MUEBLES = {
   cama(g) { // 2 plazas (1,40 × 1,90); la cabecera en -x
@@ -272,7 +277,18 @@ function ambiente() {
   // De día entra algo de la luz de afuera, con el color del cielo (cielo.js).
   cielo.color.copy(CIELO_BASE).lerp(luzDeAfuera.color, luzDeAfuera.cantidad * 0.6);
   cielo.intensity = (prendido ? 0.35 : 0.06) + 0.2 * luzDeAfuera.cantidad;
-  scene.environmentIntensity = (prendido ? 0.28 : 0.03) + 0.08 * luzDeAfuera.cantidad;
+  if (AMB) {
+    const deco = luzDeLaDecoracion(); AMB.encender(deco);
+    if (!prendido) { cielo.color.lerp(new THREE.Color(AMB.relleno[0]), deco); cielo.intensity += AMB.relleno[1] * deco; }
+    scene.environmentIntensity = 0.05 * deco;
+  } else scene.environmentIntensity = 0;
+  scene.environmentIntensity += (prendido ? 0.28 : 0.03) + 0.08 * luzDeAfuera.cantidad;
+}
+// Cuánto brilla la decoración (0 a 1): lo que la luz ambiental real; sin ella en Jarvis, la que esté prendida.
+function luzDeLaDecoracion() {
+  const luces = Object.values(APARATOS).filter(ap => ap.fuente === 'luz' && !ap.sinVincular && ap.ultimo), ambiental = luces.filter(ap => ap.id === 'foco-ambiental');
+  const e = (ambiental.length ? ambiental : luces).map(ap => ap.ultimo).find(u => u.encendida);
+  return e ? 0.35 + 0.65 * Math.min(100, e.brillo ?? 100) / 100 : 0;
 }
 const CIELO_BASE = new THREE.Color('#9fb7d6');
 const luzDeAfuera = { color: CIELO_BASE.clone(), cantidad: 0 };
@@ -371,7 +387,7 @@ const ARMAR = {
     const g = grupo(a.x, a.y, a.z, a.rot);
     const marco = new THREE.Mesh(new RoundedBoxGeometry(0.045, 0.72, 1.24, 3, 0.01), mat({ color: '#0d0f12', roughness: 0.3 }));
     marco.castShadow = true; g.add(marco);
-    const pan = new THREE.Mesh(new THREE.PlaneGeometry(1.21, 0.69), mat({ map: PANTALLA_TELE, emissive: '#ffffff', emissiveMap: PANTALLA_TELE, emissiveIntensity: 0.85, roughness: 0.15 }));
+    const pan = new THREE.Mesh(new THREE.PlaneGeometry(1.21, 0.69), mat({ map: AMB?.tele || PANTALLA_TELE, emissive: '#ffffff', emissiveMap: AMB?.tele || PANTALLA_TELE, emissiveIntensity: 0.85, roughness: 0.15 }));
     pan.rotation.y = Math.PI / 2; pan.position.x = 0.023; g.add(pan);
     return { objeto: marcar(g, a.id), mostrar(e) {
       const on = !!e.encendida;
@@ -404,15 +420,15 @@ const paredes = {};
 function armar(config) {
   CONFIG = config; HAB = config.habitacion;
   const { ancho, fondo, alto } = HAB;
-  const pared = mat({ map: PARED, roughness: 0.95 });
-  caja(scene, ancho, 0.04, fondo, mat({ map: PISO, roughness: 0.62 }), ancho / 2, -0.02, fondo / 2);
+  const pared = AMB?.pared || mat({ map: PARED, roughness: 0.95 }), zocalo = AMB ? mat({ color: AMB.zocalo, roughness: 0.6 }) : BLANCO;
+  caja(scene, ancho, 0.04, fondo, AMB?.piso || mat({ map: PISO, roughness: 0.62 }), ancho / 2, -0.02, fondo / 2);
   paredes.norte = caja(scene, ancho + 0.2, alto, 0.1, pared, ancho / 2, alto / 2, -0.05);
   paredes.sur = caja(scene, ancho + 0.2, alto, 0.1, pared, ancho / 2, alto / 2, fondo + 0.05);
   paredes.oeste = caja(scene, 0.1, alto, fondo + 0.2, pared, -0.05, alto / 2, fondo / 2);
   paredes.este = caja(scene, 0.1, alto, fondo + 0.2, pared, ancho + 0.05, alto / 2, fondo / 2);
   paredes.techo = caja(scene, ancho + 0.2, 0.06, fondo + 0.2, pared, ancho / 2, alto + 0.03, fondo / 2);
-  caja(scene, ancho, 0.08, 0.015, BLANCO, ancho / 2, 0.04, 0.008);
-  caja(scene, 0.015, 0.08, fondo, BLANCO, ancho - 0.008, 0.04, fondo / 2);
+  caja(scene, ancho, 0.08, 0.015, zocalo, ancho / 2, 0.04, 0.008);
+  caja(scene, 0.015, 0.08, fondo, zocalo, ancho - 0.008, 0.04, fondo / 2);
   // El terreno de afuera: un círculo que se desvanece en el cielo.
   const desvanecer = textura(256, 256, (g) => {
     const r = g.createRadialGradient(128, 128, 40, 128, 128, 128); r.addColorStop(0, '#fff'); r.addColorStop(1, '#000');
@@ -430,13 +446,15 @@ function armar(config) {
                                evitar: { x0: -0.6, x1: ancho + 0.6, z0: -0.6, z1: fondo + 0.6 },
                                luz: (color, cantidad) => { luzDeAfuera.color.copy(color); luzDeAfuera.cantidad = cantidad; ambiente(); } });
   afuera.estado(datosCielo);
-  for (const m of config.muebles) { const f = MUEBLES[m.tipo]; if (f) f(grupo(m.x, m.y, m.z, m.rot)); }
+  for (const m of config.muebles) { const f = AMB?.muebles[m.tipo] || MUEBLES[m.tipo]; if (f) f(grupo(m.x, m.y, m.z, m.rot)); }
   for (const a of config.aparatos) {
     const f = ARMAR[a.tipo]; if (!f) continue;
     const hecho = f(a); APARATOS[a.id] = { ...a, ...hecho, dePared: !!hecho.dePared, texto: '' };
   }
   for (const ap of Object.values(APARATOS)) ap.texto = ap.mostrar({ encendida: true, encendido: true, vivo: true, brillo: 70 });
-  const v = config.vistas.general; camara.position.set(...v.posicion); controles.target.set(...v.mira); controles.update();
+  AMB?.armar(); acomodarAdornos();
+  const antes = volver(), v = antes?.posicion ? antes : config.vistas.general; camara.position.set(...v.posicion); controles.target.set(...v.mira); controles.update();
+  if (antes?.datos) estado(antes.datos);
   sombrasYDibujar();
 }
 
@@ -447,6 +465,7 @@ function paredesSegunCamara() {
   paredes.oeste.visible = p.x > 0; paredes.este.visible = p.x < HAB.ancho;
   paredes.norte.visible = p.z > 0; paredes.sur.visible = p.z < HAB.fondo;
   paredes.techo.visible = p.y < HAB.alto;
+  AMB?.paredes(paredes);
 }
 
 // --- Vistas rápidas (con un viaje corto, salvo con «reducir movimiento») -----------------------------------
@@ -602,6 +621,7 @@ function rearmar(ap, x, y, z, pared) {
   ap.texto = ap.mostrar(ap.ultimo || { encendida: false, encendido: false });
   if (resaltado === ap.id) brillar(ap.id, true);
 }
+const acomodarAdornos = () => AMB?.acomodar(Object.values(APARATOS).find(ap => ap.tipo === 'torre' && !ap.sinVincular));
 function ubicar(lista) {
   const atadas = new Set(lista.map(a => a.plantilla).filter(Boolean));
   for (const a of lista) {
@@ -621,6 +641,7 @@ function ubicar(lista) {
     ap.sinVincular = true; ap.ultimo = null; ap.mostrar({ encendida: false, encendido: false }); ap.texto = 'Todavía no está en Jarvis';
     if (ap.tipo === 'torre') ap.objeto.traverse(h => { h.visible = false; }); // sin luces que manejar, no se dibuja
   }
+  acomodarAdornos();
 }
 function dejarEn(px, py) {
   const ap = APARATOS[moviendo]; moviendo = ''; modo.hidden = true;
@@ -642,7 +663,7 @@ function dejarEn(px, py) {
   else if (torre) y = pared || y > 1.6 ? 0 : y; // sobre el piso o la mesa
   else if (ap.fuente === 'luz') y = 0; // en el techo, colgando
   if ((ap.pared || '') !== enPared) rearmar(ap, x, y, z, enPared); else moverAparato(ap, x, y, z);
-  ap.provisorio = false;
+  ap.provisorio = false; acomodarAdornos();
   mostrarGlobo(); sombrasYDibujar();
   if (window.aura.alUbicar) { window.aura.alUbicar(ap); return; }
   const permiso = new URLSearchParams(location.search).get('clave') || '';
@@ -671,8 +692,10 @@ async function seguirVivo() {
   } catch { /* sin conexión: se prueba de nuevo con el próximo estado */ }
   siguiendo = false;
 }
+let ultimosDatos = null;
+const comoEsta = () => ({ datos: ultimosDatos, posicion: camara.position.toArray(), mira: controles.target.toArray() });
 function estado(datos) {
-  ultimoEstado = performance.now();
+  ultimoEstado = performance.now(); ultimosDatos = datos;
   if (datos.aparatos) ubicar(datos.aparatos);
   if (datos.cielo !== undefined && JSON.stringify(datos.cielo) !== JSON.stringify(datosCielo)) {
     datosCielo = datos.cielo; afuera?.estado(datosCielo); mostrarAfuera();
@@ -711,7 +734,7 @@ function latido(t) {
 }
 requestAnimationFrame(latido);
 
-window.aura = { estado, irA, abrir, alternar, en: aparatoEn, alAbrir: null, alAlternar: null, aparatos: APARATOS, dibujar: sombrasYDibujar, lista: false };
+window.aura = { estado, comoEsta, irA, abrir, alternar, en: aparatoEn, alAbrir: null, alAlternar: null, aparatos: APARATOS, dibujar: sombrasYDibujar, lista: false };
 fetch('habitacion.json', { cache: 'no-store' }).then(r => r.json()).then(armar).then(() => {
   window.dispatchEvent(new Event('aura-lista'));
 });

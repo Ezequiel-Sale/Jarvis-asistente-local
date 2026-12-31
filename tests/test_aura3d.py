@@ -61,6 +61,25 @@ class HabitacionTests(unittest.TestCase):
         for lado in ("left", "top"):
             self.assertRegex(mover, rf"globo\.style\.{lado} = `\$\{{entra\(")
 
+    def test_cada_ambiente_arma_los_mismos_muebles(self):
+        """2026-12-31: los ambientes cambian el aspecto, no lo que hay en el cuarto ni dónde está."""
+        ambientes = (CARPETA / "ambientes.js").read_text(encoding="utf-8")
+        nombres = re.findall(r"^  (\w+): \{ nombre: '", ambientes, re.M)
+        self.assertEqual(nombres, ["arcade", "hangar", "refugio"])
+        tipos = {m["tipo"] for m in self.config["muebles"]}
+        for nombre in nombres:
+            cuerpo = ambientes.split(f"  const {nombre} = () => {{")[1].split("\n  };\n")[0]
+            for tipo in tipos:
+                self.assertRegex(cuerpo, rf"(?m)^        {tipo}[:(]", f"{nombre}: {tipo}")
+        self.assertIn("encender", ambientes)  # la decoración se apaga con la luz real
+
+    def test_los_homenajes_no_son_obligatorios_ni_van_a_github(self):
+        raiz = CARPETA.parent
+        self.assertIn("aura3d/homenajes.js", (raiz / ".gitignore").read_text(encoding="utf-8").splitlines())
+        for archivo in ("escena.js", "ambientes.js", "elegido.js", "index.html"):
+            codigo = (CARPETA / archivo).read_text(encoding="utf-8")
+            self.assertNotRegex(codigo, r"(?m)^import .*homenajes\.js", archivo)  # sin el archivo, la página tiene que abrir igual
+
     def test_three_guardado_en_jarvis(self):
         html = (CARPETA / "index.html").read_text(encoding="utf-8")
         self.assertNotRegex(html + self.escena, r"https?://")  # nada de internet
@@ -109,6 +128,27 @@ class ServidorTests(unittest.TestCase):
         with patch.object(jarvis_focos_musica.SINCRO, "en_vivo", return_value=vivo):
             estado, cuerpo = self.pedir("GET", "/vivo.json")
         self.assertEqual((estado, json.loads(cuerpo)), (200, {"luces": vivo}))
+
+    def test_el_ambiente_elegido_se_recuerda(self):
+        """2026-12-31: el botón «Ambiente» de la habitación."""
+        import tempfile
+        from unittest.mock import patch
+
+        import jarvis_aura3d
+
+        with tempfile.TemporaryDirectory() as carpeta, \
+                patch.object(jarvis_aura3d, "ruta_ambiente", return_value=Path(carpeta) / "ambiente.json"):
+            leer = lambda: json.loads(self.pedir("GET", "/ambiente.json")[1])
+            self.assertEqual(leer()["ambiente"], "original")
+            self.assertEqual(self.pedir("POST", "/ambiente", {"clave": "hangar"})[0], 403)
+            self.assertEqual(self.pedir("POST", "/ambiente", {"clave": "hangar"}, clave=self.servidor.clave)[0], 204)
+            self.assertEqual(leer(), {"ambiente": "hangar", "homenajes": (CARPETA / "homenajes.js").is_file()})
+            for malo in ("", "../x", "Hangar 2", "a" * 30):
+                self.assertEqual(self.pedir("POST", "/ambiente", {"clave": malo}, clave=self.servidor.clave)[0], 400, malo)
+            self.assertEqual(leer()["ambiente"], "hangar")
+            for roto in ("no es json", "[]", '{"ambiente": 3}'):
+                jarvis_aura3d.ruta_ambiente().write_text(roto, encoding="utf-8")
+                self.assertEqual(leer()["ambiente"], "original", roto)
 
     def test_toques_solo_con_la_clave_y_vistas_conocidas(self):
         self.assertEqual(self.pedir("POST", "/abrir", {"vista": "tele"})[0], 403)
@@ -245,6 +285,10 @@ class MovilTests(unittest.TestCase):
         self.pedir = lambda metodo, ruta, token=self.token: _pedir(self.servidor, metodo, ruta, None, token=token)
 
     def test_estado_y_archivos_con_token(self):
+        from unittest.mock import patch
+
+        import jarvis_aura3d
+
         self.assertEqual(self.pedir("GET", "/api/aura3d/estado"),
                          (200, {"luces": [], "enchufes": [], "camaras": {"frente": {"vivo": True}}}))
         self.assertEqual(self.pedir("GET", "/api/aura3d/estado", token=None)[0], 401)
@@ -255,6 +299,8 @@ class MovilTests(unittest.TestCase):
         self.assertIn(b"escena.js", cuerpo)
         self.assertIn(b'rel="icon" href="data:,"', cuerpo)  # sin esto algunos WebView piden favicon.ico, que no existe
         self.assertEqual(self.pedir("GET", "/api/aura3d/archivos/vendor/three.module.min.js")[0], 200)
+        with patch.object(jarvis_aura3d, "ambiente_para_pagina", return_value={"ambiente": "hangar", "homenajes": False}):
+            self.assertEqual(self.pedir("GET", "/api/aura3d/archivos/ambiente.json"), (200, {"ambiente": "hangar", "homenajes": False}))
 
 
 class UbicacionesTests(unittest.TestCase):

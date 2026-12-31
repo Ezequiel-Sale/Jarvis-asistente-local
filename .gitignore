@@ -95,6 +95,8 @@ ventiladores.tmp
 enchufes.json
 energia.json
 aura3d_ubicaciones.json
+aura3d_ambiente.json
+aura3d/homenajes.js
 devices.json
 tinytuya.json
 tuya-raw.json

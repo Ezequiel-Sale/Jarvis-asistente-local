@@ -13,6 +13,7 @@ import http.server
 import json
 import logging
 import math
+import re
 import secrets
 import sys
 import threading
@@ -145,6 +146,39 @@ def mover(aparato_id: str, x: float, y: float, z: float, archivo: Path | None = 
         nuevo["plantilla"] = actual["plantilla"]
     ubicaciones[aparato_id] = nuevo
     guardar_ubicaciones(ubicaciones, archivo)
+
+
+# --- La ambientación (2026-12-31, pedido del usuario): aura3d/ambientes.js y, solo en esta PC, homenajes.js ----------
+_NOMBRE_AMBIENTE = re.compile(r"[a-z]{1,20}")
+
+
+def ruta_ambiente() -> Path:
+    return Path(jarvis_core.APP_DIR) / "aura3d_ambiente.json"
+
+
+def ambiente_para_pagina() -> dict:
+    """``ambiente.json``: la elegida en la PC (la página usa la original si no la conoce) y si están los homenajes."""
+    try:
+        elegida = json.loads(ruta_ambiente().read_text(encoding="utf-8"))["ambiente"]
+    except FileNotFoundError:
+        elegida = "original"
+    except (OSError, ValueError, KeyError, TypeError):
+        logging.warning("AURA 3D: no se pudo leer aura3d_ambiente.json; uso la habitación original.", exc_info=True)
+        elegida = "original"
+    return {"ambiente": elegida if isinstance(elegida, str) else "original", "homenajes": (carpeta() / "homenajes.js").is_file()}
+
+
+def guardar_ambiente(nombre: str) -> None:
+    if not _NOMBRE_AMBIENTE.fullmatch(nombre):
+        raise ValueError("Ese ambiente no existe.")
+    archivo = ruta_ambiente()
+    with _lock_ubicaciones:
+        temporal = archivo.with_suffix(".tmp")
+        temporal.write_text(json.dumps({"ambiente": nombre}), encoding="utf-8")
+        temporal.replace(archivo)
+    logging.info("AURA 3D: ambiente «%s».", nombre)
+
+
 ARCHIVOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
             ".json": "application/json; charset=utf-8", ".txt": "text/plain; charset=utf-8"}
 
@@ -184,6 +218,9 @@ class Servidor:
                 if ruta == "vivo.json":
                     self._responder(200, json.dumps(en_vivo()).encode(), ARCHIVOS[".json"])
                     return
+                if ruta == "ambiente.json":
+                    self._responder(200, json.dumps(ambiente_para_pagina()).encode(), ARCHIVOS[".json"])
+                    return
                 archivo = (servidor.raiz / ruta).resolve()
                 if servidor.raiz not in archivo.parents or archivo.suffix not in ARCHIVOS or not archivo.is_file():
                     self._responder(404)
@@ -196,7 +233,7 @@ class Servidor:
                     cuerpo = self.rfile.read(min(int(self.headers.get("Content-Length", "0")), 4096))
                 except ValueError:
                     cuerpo = b""
-                if ruta not in ("/abrir", "/alternar", "/ubicar") or self.headers.get("X-Aura-Clave") != servidor.clave:
+                if ruta not in ("/abrir", "/alternar", "/ubicar", "/ambiente") or self.headers.get("X-Aura-Clave") != servidor.clave:
                     self._responder(403)
                     return
                 try:
@@ -217,6 +254,16 @@ class Servidor:
                         return
                     mover(clave, x, y, z, pared=pared)
                     logging.info("AURA 3D: moví un aparato a (%.2f, %.2f, %.2f).", x, y, z)
+                elif ruta == "/ambiente":
+                    try:
+                        guardar_ambiente(clave)
+                    except ValueError:
+                        self._responder(400)
+                        return
+                    except OSError:
+                        logging.warning("AURA 3D: no se pudo guardar el ambiente.", exc_info=True)
+                        self._responder(500)
+                        return
                 elif ruta == "/abrir":
                     vista = str(datos.get("vista", ""))
                     if vista not in VISTAS:

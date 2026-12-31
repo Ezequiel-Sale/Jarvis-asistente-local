@@ -221,6 +221,12 @@ class Habitacion3D:
         ajustes.AreDefaultContextMenusEnabled = False
         ajustes.IsZoomControlEnabled = False
         ajustes.IsStatusBarEnabled = False
+        try:  # al cambiar de ambiente la página se vuelve a cargar: sin esto parpadeaba en blanco
+            from System.Drawing import Color
+
+            c.DefaultBackgroundColor = Color.FromArgb(255, 7, 17, 28)
+        except Exception:
+            logging.debug("WebView2 no aceptó el color de fondo.", exc_info=True)
         c.IsVisible = False  # hasta que la escena esté dibujada (si no, se ve un rectángulo vacío)
         c.CoreWebView2.Navigate(self.app._aura3d_servidor().url)
         self._ajustar()
