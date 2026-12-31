@@ -15,7 +15,7 @@
   #vistas button:hover, #demo button:hover { border-color: #42E8D8; color: #8EFFF2; }
   button:focus-visible { outline: 2px solid #42E8D8; outline-offset: 2px; }
   #ayuda { position: absolute; left: 16px; bottom: 12px; font-size: 12px; color: #8293A8; pointer-events: none; }
-  #globo { position: absolute; transform: translate(-50%, -100%); background: #0D1B2AF2; border: 1px solid #42E8D8;
+  #globo { position: absolute; box-sizing: border-box; width: max-content; max-width: calc(100% - 16px); background: #0D1B2AF2; border: 1px solid #42E8D8;
     border-radius: 12px; padding: 10px 14px; pointer-events: none; display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
   #globo[hidden] { display: none; }
   #globo .lugar { font: 700 10px Consolas, monospace; color: #A98BFF; letter-spacing: 1px; }

@@ -51,6 +51,16 @@ class HabitacionTests(unittest.TestCase):
         for v in self.config["vistas"].values():
             self.assertEqual((len(v["posicion"]), len(v["mira"])), (3, 3))
 
+    def test_el_cartelito_queda_dentro_de_la_vista(self):
+        """2026-12-31: desde arriba, el del foco de la cama se cortaba contra el borde izquierdo."""
+        html = (CARPETA / "index.html").read_text(encoding="utf-8")
+        estilo = re.search(r"#globo \{(.*?)\}", html, re.S).group(1)
+        self.assertNotIn("transform", estilo)  # lo ubica moverGlobo con su tamaño real
+        self.assertIn("max-width: calc(100% - 16px)", estilo)
+        mover = self.escena.split("function moverGlobo() {")[1].split("\n}\n")[0]
+        for lado in ("left", "top"):
+            self.assertRegex(mover, rf"globo\.style\.{lado} = `\$\{{entra\(")
+
     def test_three_guardado_en_jarvis(self):
         html = (CARPETA / "index.html").read_text(encoding="utf-8")
         self.assertNotRegex(html + self.escena, r"https?://")  # nada de internet

@@ -508,11 +508,15 @@ function mostrarGlobo() {
   if (ap.sinVincular) globo.querySelector('.accion').textContent = 'Lugar reservado: sumalo en Smart Life y buscalo desde Jarvis';
   moverGlobo();
 }
+const BORDE_GLOBO = 8;
 function moverGlobo() {
   const ap = APARATOS[resaltado]; if (!ap || globo.hidden) return;
   const c = new THREE.Box3().setFromObject(ap.objeto).getCenter(new THREE.Vector3()).project(camara);
-  globo.style.left = `${(c.x + 1) / 2 * lienzo.clientWidth}px`;
-  globo.style.top = `${(1 - c.y) / 2 * lienzo.clientHeight - 16}px`;
+  // Centrado arriba del aparato y siempre entero (2026-12-31: contra la pared del oeste se cortaba); si arriba no entra, abajo.
+  const x = (c.x + 1) / 2 * lienzo.clientWidth, y = (1 - c.y) / 2 * lienzo.clientHeight, w = globo.offsetWidth, h = globo.offsetHeight;
+  const entra = (desde, largo, total) => Math.max(BORDE_GLOBO, Math.min(desde, total - largo - BORDE_GLOBO));
+  globo.style.left = `${entra(x - w / 2, w, lienzo.clientWidth)}px`;
+  globo.style.top = `${entra(y - 16 - h >= BORDE_GLOBO ? y - 16 - h : y + 16, h, lienzo.clientHeight)}px`;
 }
 let inicio = null, apretado = null, moviendo = '';
 const modo = document.getElementById('modo');
