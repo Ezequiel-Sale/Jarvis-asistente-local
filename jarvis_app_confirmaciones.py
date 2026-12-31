@@ -412,6 +412,11 @@ class ConfirmacionesMixin:
             al_frente=not en_vista, foco=not en_vista,
         )
         self._plan_dialog = tarjeta
+        aviso = jarvis_cards.aviso(name, risk)
+        if name == "update_programs":
+            import jarvis_winget
+
+            aviso = f"{aviso} {jarvis_winget.aviso_propio(str(arguments.get('name', '')))}".strip()
         # En lenguaje llano: qué se va a hacer y qué implica (sin la descripción
         # pensada para el modelo ni los parámetros en JSON).
         try:
@@ -423,11 +428,11 @@ class ConfirmacionesMixin:
         else:
             tk.Label(cuerpo, text=jarvis_cards.describir_paso(name, dict(arguments)) or name, bg=PANEL,
                      fg=TEXT, font=("Segoe UI", 10), wraplength=620, justify="left").pack(fill="x")
-        tk.Label(cuerpo, text=jarvis_cards.aviso(name, risk), bg=PANEL_LIGHT, fg=MUTED,
+        tk.Label(cuerpo, text=aviso, bg=PANEL_LIGHT, fg=MUTED,
                  font=("Segoe UI", 9), wraplength=620, justify="left").pack(anchor="w", pady=(6, 0))
         self._set_plan_voice_controls(recording=False)
         if en_vista:
-            self._mostrar_pregunta_vista(jarvis_cards.aviso(name, risk), reply)
+            self._mostrar_pregunta_vista(aviso, reply)
         self._set_status(self._approval_hint("tool"), CYAN)
 
     def _show_power_confirmation(self, action: str, reply: queue.Queue[bool]) -> None:

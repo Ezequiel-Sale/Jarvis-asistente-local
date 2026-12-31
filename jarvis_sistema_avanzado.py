@@ -181,7 +181,7 @@ CANDIDATOS: dict[str, str] = {
     "zerotieroneservice": "red ZeroTier; si no la usás",
     "logmein hamachi tunneling engine": "red Hamachi; si no la usás",
     "remotemouseservice": "el celular como mouse; si no lo usás",
-    "lghubupdaterservice": "solo actualiza G HUB (dejaría de actualizarse solo)",
+    "lghubupdaterservice": "solo actualiza G HUB (dejaría de actualizarse solo; desde Programas, Jarvis lo prende un rato)",
     "gigabyteupdateservice": "solo actualiza los programas de Gigabyte",
     "diagtrack": "telemetría de Windows",
     "spooler": "cola de impresión; si no imprimís (se pierde «Imprimir a PDF»)",

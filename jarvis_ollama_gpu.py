@@ -10,10 +10,12 @@ Para no entrar en bucle se reintenta pocas veces y con espera: justo después
 de encender el equipo el driver puede tardar en estar disponible.
 """
 
+import contextlib
 import logging
 import os
 import re
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -72,13 +74,33 @@ def ollama_responde(timeout: float = 3.0) -> bool:
         return False
 
 
+@contextlib.contextmanager
+def _sin_las_dll_de_jarvis():
+    """Jarvis.exe (PyInstaller) busca sus DLL en ``_internal`` y lo que abre lo hereda: Ollama usaba ``msvcp140.dll`` de Jarvis
+    y, al quedar abierto, no se podían reemplazar esos archivos al instalar otra versión (2026-12-31)."""
+    propia = getattr(sys, "_MEIPASS", None)
+    if propia is None:
+        yield
+        return
+    import ctypes
+
+    ctypes.windll.kernel32.SetDllDirectoryW(None)
+    try:
+        yield
+    finally:
+        ctypes.windll.kernel32.SetDllDirectoryW(ctypes.c_wchar_p(propia))
+
+
 def reiniciar_ollama(
     *,
     app: Path = APP_OLLAMA,
     espera: float = ESPERA_ARRANQUE,
     responde: Callable[[], bool] = ollama_responde,
 ) -> bool:
-    """Cierra la app y el servidor de Ollama y vuelve a abrir la app."""
+    """Cierra la app y el servidor de Ollama y vuelve a abrir la app.
+
+    2026-12-31: sin el gancho de OBS. OBS mete ``graphics-hook64.dll`` en todo lo que usa Vulkan (para capturar juegos) y
+    Ollama lo tenía cargado desde el arranque: OBS no se podía actualizar. Esa variable es de OBS y solo vale para Ollama."""
     import psutil
 
     for proceso in psutil.process_iter(["name"]):
@@ -88,13 +110,15 @@ def reiniciar_ollama(
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
     time.sleep(3)
-    subprocess.Popen(
-        [str(app)],
-        cwd=str(app.parent),
-        creationflags=getattr(subprocess, "DETACHED_PROCESS", 0)
-        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
-        close_fds=True,
-    )
+    with _sin_las_dll_de_jarvis():
+        subprocess.Popen(
+            [str(app)],
+            cwd=str(app.parent),
+            env={**os.environ, "DISABLE_VULKAN_OBS_CAPTURE": "1"},
+            creationflags=getattr(subprocess, "DETACHED_PROCESS", 0)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            close_fds=True,
+        )
     limite = time.monotonic() + espera
     while time.monotonic() < limite:
         if responde():

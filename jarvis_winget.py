@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -77,13 +78,12 @@ def interpretar_progreso(linea: str) -> tuple[str, float | None, str] | None:
 
 
 def _correr_con_progreso(argumentos: list[str], tiempo: int, paquete: str, indice: int = 1,
-                         cantidad: int = 1) -> tuple[int, str]:
-    """Como ``_correr``, pero leyendo la salida a medida que llega para avisar el progreso."""
-    import time as _time
-
+                         cantidad: int = 1, avisar_listo: bool = True) -> tuple[int, str]:
+    """Como ``_correr``, pero leyendo la salida a medida que llega para avisar el progreso. ``avisar_listo=False``: el
+    «Listo» lo da quien llama, después de comprobar que se instaló."""
     proceso = subprocess.Popen([ruta_winget(), *argumentos], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    limite = _time.monotonic() + tiempo
+    limite = time.monotonic() + tiempo
     crudo, pendiente = bytearray(), ""
     ultimo: tuple | None = None
 
@@ -102,7 +102,7 @@ def _correr_con_progreso(argumentos: list[str], tiempo: int, paquete: str, indic
     avisar("preparando", None, "Preparando…")
     try:
         while True:
-            if _time.monotonic() > limite:
+            if time.monotonic() > limite:
                 proceso.kill()
                 raise subprocess.TimeoutExpired(argumentos, tiempo)
             bloque = proceso.stdout.read1(4096) if hasattr(proceso.stdout, "read1") else proceso.stdout.read(4096)
@@ -114,11 +114,13 @@ def _correr_con_progreso(argumentos: list[str], tiempo: int, paquete: str, indic
             for trozo in trozos:
                 if (progreso := interpretar_progreso(trozo)) is not None:
                     avisar(*progreso)
-        proceso.wait(timeout=max(1.0, limite - _time.monotonic()))
+        proceso.wait(timeout=max(1.0, limite - time.monotonic()))
     finally:
         if proceso.poll() is None:
             proceso.kill()
     texto = limpiar(crudo.decode("utf-8", "replace"))
+    if proceso.returncode == 0 and not avisar_listo:
+        return proceso.returncode, texto
     avisar("terminado" if proceso.returncode == 0 else "error", 1.0 if proceso.returncode == 0 else None,
            "Listo" if proceso.returncode == 0 else motivo_fallo(paquete, proceso.returncode, texto))
     return proceso.returncode, texto
@@ -244,9 +246,20 @@ def desinstalar(name: str) -> str:
     raise RuntimeError(f"winget no pudo desinstalar {paquete.nombre} (código {codigo}). {_ultima_linea(texto)}")
 
 
+_pendientes_vistos: list[str] = []  # los Id de la última lista, para avisar antes de «actualizar todo»
+
+
 def actualizaciones() -> list[Paquete]:
     _codigo, texto = _correr(["upgrade", *ORIGEN, *COMUNES], TIEMPO_BUSCAR)
-    return [p for p in _paquetes(tabla(texto)) if p.disponible]
+    pendientes = [p for p in _paquetes(tabla(texto)) if p.disponible]
+    _pendientes_vistos[:] = [p.id for p in pendientes]
+    return pendientes
+
+
+def version_instalada(identificador: str) -> str:
+    """La que Windows tiene anotada ahora («» si no se pudo leer)."""
+    _codigo, texto = _correr(["list", "--id", identificador, "--exact", *COMUNES], TIEMPO_BUSCAR)
+    return next((p.version for p in _paquetes(tabla(texto)) if p.id.casefold() == identificador.casefold()), "")
 
 
 def listar_actualizaciones() -> str:
@@ -266,13 +279,11 @@ def actualizar(name: str = "all") -> str:
             return "No había nada para actualizar."
         hechos, fallidos = [], []
         for indice, paquete in enumerate(pendientes, 1):
-            codigo, _texto = _correr_con_progreso(["upgrade", "--id", paquete.id, "--exact", *ORIGEN, "--silent",
-                                                   "--accept-package-agreements", *COMUNES], TIEMPO_INSTALAR,
-                                                  paquete.nombre, indice, len(pendientes))
+            codigo, _texto = _actualizar_uno(paquete, indice, len(pendientes))
             (hechos if codigo == 0 else fallidos).append(paquete.nombre)
         texto = f"Actualicé {len(hechos)}: {', '.join(hechos)}." if hechos else "No pude actualizar ninguno."
         if fallidos:
-            texto += f" Fallaron: {', '.join(fallidos)} (puede que estén abiertos)."
+            texto += f" Fallaron: {', '.join(fallidos)} (el motivo está en la tarjeta de cada uno, en Programas)."
         return texto
     # 2026-12-10: «actualiza Claude» elegía entre TODOS los pendientes (Git, G HUB…) y respondía «hay varios
     # parecidos a claude» con programas que no tenían nada que ver. Ahora solo los que se llaman así; si no
@@ -290,13 +301,213 @@ def actualizar(name: str = "all") -> str:
         if not paquete.disponible:
             return f"{paquete.nombre} ya está en la última versión ({paquete.version})." if paquete.version else \
                 f"{paquete.nombre} ya está en la última versión."
-    codigo, texto = _correr_con_progreso(["upgrade", "--id", paquete.id, "--exact", *ORIGEN, "--silent",
-                                          "--accept-package-agreements", *COMUNES], TIEMPO_INSTALAR, paquete.nombre)
+    codigo, texto = _actualizar_uno(paquete)
     if codigo == 0:
-        return f"Actualicé {paquete.nombre}" + (f" a la {paquete.disponible}." if paquete.disponible else ".")
+        version = texto or paquete.disponible
+        return (f"Actualicé {paquete.nombre}" + (f" a la {version}." if version else ".")
+                + (" Quedó abierto: si no lo usás, cerralo desde la bandeja." if paquete.id.casefold() == GHUB else ""))
     if "no se encontr" in texto.lower() or "no applicable" in texto.lower() or "no hay" in texto.lower():
         return f"{paquete.nombre} ya está en la última versión."
     raise RuntimeError(motivo_fallo(paquete.nombre, codigo, texto))
+
+
+def _actualizar_uno(paquete: Paquete, indice: int = 1, cantidad: int = 1) -> tuple[int, str]:
+    """Corre la actualización y comprueba que haya cambiado la versión: (0, la versión nueva), (código, lo que dijo) o
+    (``SIN_CAMBIO``, el motivo)."""
+    def avisar(texto: str, fase: str = "preparando", fraccion: float | None = None) -> None:
+        al_progreso({"paquete": paquete.nombre, "fase": fase, "fraccion": fraccion, "detalle": texto, "indice": indice, "cantidad": cantidad})
+
+    clave = paquete.id.casefold()
+    reiniciada = clave == OBS and soltar_gancho_obs(avisar)
+    prendido = clave == GHUB and _prender_servicio_ghub(avisar)
+    try:
+        codigo, texto = _correr_con_progreso(["upgrade", "--id", paquete.id, "--exact", *ORIGEN, "--silent", "--accept-package-agreements", *COMUNES],
+                                             TIEMPO_INSTALAR, paquete.nombre, indice, cantidad, False)
+        if codigo == 0:
+            # 2026-12-31: G HUB decía «Listo» y seguía en la lista: su instalador termina bien aunque no instale nada.
+            nueva = _terminar_ghub(paquete, avisar) if clave == GHUB else _version_nueva(paquete, ESPERA_VERSION, avisar)
+            if nueva is not None:
+                texto = nueva
+                avisar("Listo", "terminado", 1.0)
+            else:
+                codigo, texto = SIN_CAMBIO, _sin_cambio(paquete)
+                avisar(texto, "error")
+    finally:
+        if prendido:
+            _apagar_servicio_ghub()
+    if reiniciada:
+        import threading
+
+        import jarvis_agent
+
+        # El modelo vuelve a la placa solo: la próxima pregunta no espera la carga.
+        threading.Thread(target=jarvis_agent.precargar_modelo, name="JarvisPrecargaTrasOBS", daemon=True).start()
+    return codigo, texto
+
+
+SIN_CAMBIO = -1  # el instalador terminó bien, pero la versión es la misma
+ESPERA_VERSION, ESPERA_GHUB = 20, 600  # s: G HUB la baja y la instala su servicio, cuando el instalador ya terminó
+
+
+def _version_nueva(paquete: Paquete, espera: float, avisar) -> str | None:
+    """La versión que quedó («» si no se puede saber) o ``None`` si pasó ``espera`` y sigue la de antes."""
+    if not paquete.version:
+        return ""  # sin saber la de antes no se puede comparar
+    limite, aviso = time.monotonic() + espera, time.monotonic() + 3
+    while True:
+        ahora = version_instalada(paquete.id)
+        if ahora and ahora != paquete.version:
+            return ahora
+        if time.monotonic() >= limite:
+            return None if ahora else ""  # no se pudo leer: no se acusa una falla sin verla
+        if time.monotonic() >= aviso:
+            avisar("Terminando de instalar…", "instalando")
+        time.sleep(3)
+
+
+def _sin_cambio(paquete: Paquete) -> str:
+    texto = f"El instalador de {paquete.nombre} terminó sin errores, pero sigue la versión {paquete.version}."
+    return texto + (" Probá desde G HUB: Configuración → Buscar actualizaciones." if paquete.id.casefold() == GHUB else
+                    " Puede faltar reiniciar la PC, o que haya que actualizarlo desde el propio programa.")
+
+
+# 2026-12-31: el usuario tenía desactivado el servicio que actualiza G HUB (con Jarvis, 2026-11-30) y su instalador le pasa
+# el trabajo a él: terminaba «bien» en 4 s sin instalar nada. Se prende solo mientras dura la actualización.
+GHUB, SERVICIO_GHUB = "logitech.ghub", "LGHUBUpdaterService"
+
+
+CARPETA_GHUB = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "LGHUB"
+PROXIMA_GHUB = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "LGHUB" / "next.json"
+
+
+def _terminar_ghub(paquete: Paquete, avisar) -> str | None:
+    """Lo que falta cuando su instalador ya «terminó»: el servicio baja la versión nueva (~350 MB) y G HUB la instala **al
+    abrirse**. 2026-12-31: con G HUB cerrado quedaba bajada, esperando, y Jarvis decía «Terminando de instalar» por diez minutos."""
+    limite, avisado = time.monotonic() + ESPERA_GHUB, ""
+    while time.monotonic() < limite:
+        ahora = version_instalada(paquete.id)
+        if ahora and ahora != paquete.version:
+            time.sleep(ASENTAR_GHUB)  # recién ahí termina de anotar su servicio: apagarlo antes no servía
+            return ahora
+        if not avisado:
+            avisar(avisado := "Descargando la versión nueva…", "instalando")
+        elif avisado.startswith("Descargando") and _ghub_descargado():
+            avisar(avisado := "Instalando: G HUB se abre solo para terminar…", "instalando")
+            _abrir_ghub()
+        time.sleep(3)
+    return None
+
+
+ASENTAR_GHUB = 20  # s
+
+
+def _ghub_descargado() -> bool:
+    """La versión que sigue está bajada entera."""
+    import json
+
+    try:
+        proxima = json.loads(PROXIMA_GHUB.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False  # todavía la está escribiendo
+    partes = proxima.get("depots") or []
+    return bool(proxima.get("version") and partes) and all(p.get("state") == "PRESENT" for p in partes)
+
+
+def _abrir_ghub() -> None:
+    """Lo abre (si estaba abierto, lo reinicia: la versión nueva se instala al arrancar), sin permisos de administrador."""
+    import psutil
+
+    for proceso in psutil.process_iter(["name"]):
+        if (proceso.info.get("name") or "").casefold() in ("lghub.exe", "lghub_agent.exe", "lghub_system_tray.exe"):
+            try:
+                proceso.kill()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+    logging.info("winget: abro G HUB para que instale la versión que ya bajó.")
+    subprocess.Popen(["explorer.exe", str(CARPETA_GHUB / "lghub.exe")], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def _servicio_ghub_desactivado() -> bool:
+    try:
+        import psutil
+
+        return psutil.win_service_get(SERVICIO_GHUB).start_type() == "disabled"
+    except Exception:  # no está instalado, o Windows no lo deja leer
+        return False
+
+
+def _prender_servicio_ghub(avisar) -> bool:
+    """True si estaba desactivado y quedó andando (después hay que volver a desactivarlo)."""
+    if not _servicio_ghub_desactivado():
+        return False
+    import jarvis_sistema_avanzado as sistema
+
+    avisar("Prendiendo el servicio que actualiza G HUB…")
+    try:
+        sistema._powershell(f"Set-Service -Name '{SERVICIO_GHUB}' -StartupType Manual -ErrorAction Stop; Start-Service -Name '{SERVICIO_GHUB}' -ErrorAction Stop", 60)
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        logging.warning("winget: no pude prender el servicio de G HUB.", exc_info=True)
+    logging.info("winget: servicio de G HUB prendido para actualizarlo.")
+    return True
+
+
+def _apagar_servicio_ghub() -> None:
+    """Como lo tenía el usuario: desactivado. (El instalador lo puede haber dejado en automático.)"""
+    import jarvis_sistema_avanzado as sistema
+
+    for orden in (f"Set-Service -Name '{SERVICIO_GHUB}' -StartupType Disabled -ErrorAction Stop", f"Stop-Service -Name '{SERVICIO_GHUB}' -Force -ErrorAction Stop"):
+        try:
+            sistema._powershell(orden, 60)
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            logging.warning("winget: no pude volver a desactivar el servicio de G HUB.", exc_info=True)
+    logging.info("winget: servicio de G HUB desactivado de nuevo.")
+
+
+# 2026-12-31: OBS no se actualizaba (código de salida 6: en uso) con OBS cerrado. Su gancho para capturar juegos se mete en
+# todo lo que usa la placa con Vulkan, y Ollama lo tenía cargado desde que arrancó la PC.
+OBS = "obsproject.obsstudio"
+GANCHOS_OBS = ("graphics-hook64.dll", "graphics-hook32.dll", "obs-virtualcam-module64.dll", "obs-virtualcam-module32.dll")
+
+
+def programas_con(bibliotecas) -> list[str]:
+    """Los programas que tienen cargada alguna de esas DLL (``tasklist /m``)."""
+    import csv
+
+    nombres: list[str] = []
+    for dll in bibliotecas:
+        try:
+            salida = subprocess.run(["tasklist", "/m", dll, "/fo", "csv", "/nh"], capture_output=True, text=True, encoding="oem", errors="replace",
+                                    timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=False).stdout
+        except (OSError, subprocess.SubprocessError):
+            logging.warning("winget: no pude ver quién usa %s.", dll)
+            continue
+        nombres += [fila[0] for fila in csv.reader(salida.splitlines()) if len(fila) >= 3]
+    return list(dict.fromkeys(nombres))
+
+
+def soltar_gancho_obs(avisar=lambda _texto: None) -> bool:
+    """Si Ollama tiene tomado el gancho de OBS, lo reinicia sin él. True si lo reinició."""
+    if not any(n.casefold().startswith("ollama") for n in programas_con(GANCHOS_OBS)):
+        return False
+    import jarvis_ollama_gpu
+
+    logging.info("winget: Ollama tiene cargado el gancho de OBS; lo reinicio sin él para poder actualizar OBS.")
+    avisar("Reiniciando la IA: tenía tomado un archivo de OBS…")
+    if not jarvis_ollama_gpu.reiniciar_ollama():
+        logging.error("winget: Ollama no volvió a responder tras reiniciarlo.")
+    return True
+
+
+def aviso_propio(nombre: str) -> str:
+    """Lo que hay que saber antes de autorizar la actualización de ese programa (o de todos los de la última lista)."""
+    ids = {i.casefold() for i in _pendientes_vistos} if _normal(nombre) == "all" else {nombre.strip().casefold()}
+    avisos = []
+    if OBS in ids:
+        avisos.append("Para OBS, reinicia unos segundos la IA (Ollama), que tiene tomado un archivo suyo.")
+    if GHUB in ids:
+        avisos.append("G HUB se abre solo para terminar de instalarse." + (
+            " Mientras tanto prende el servicio que lo actualiza (lo tenés desactivado) y al terminar lo vuelve a desactivar." if _servicio_ghub_desactivado() else ""))
+    return " ".join(avisos)
 
 
 def _se_llama(paquete: Paquete, nombre: str) -> bool:
@@ -306,6 +517,8 @@ def _se_llama(paquete: Paquete, nombre: str) -> bool:
 
 def motivo_fallo(nombre: str, codigo: int, texto: str) -> str:
     """El error de winget en palabras de cualquiera (y qué hacer)."""
+    if codigo == SIN_CAMBIO:
+        return texto  # ya está explicado
     minuscula = texto.lower()
     if "tecnología de instalación" in minuscula or "install technology" in minuscula or codigo == 2316632206:
         # 2026-11-20: Epic Online Services: la versión nueva usa otro tipo de instalador.
@@ -315,12 +528,18 @@ def motivo_fallo(nombre: str, codigo: int, texto: str) -> str:
         return f"No pude actualizar {nombre}: lo está{'n' if len(abiertos) > 1 else ''} usando {_y(abiertos)}. Cerralo{'s' if len(abiertos) > 1 else ''} y probá de nuevo."
     if "en uso" in minuscula or "in use" in minuscula or "cerr" in minuscula and "aplicaci" in minuscula:
         return f"No pude actualizar {nombre}: está abierto. Cerralo y probá de nuevo."
+    if codigo in EN_USO:
+        abiertos = programas_con(GANCHOS_OBS) if nombre.casefold().startswith("obs") else []
+        return f"No pude actualizar {nombre}: " + (f"lo está{'n' if len(abiertos) > 1 else ''} usando {_y(abiertos)}. Cerralo{'s' if len(abiertos) > 1 else ''}"
+                                                   if abiertos else "está abierto, u otro programa usa sus archivos. Cerralo") + " y probá de nuevo."
     if _REGISTRO.search(texto):  # la ruta del registro no le dice nada a nadie: queda en el log
         logging.warning("winget: falló el instalador de %s (código %s). %s", nombre, codigo, _ultima_linea(texto))
         return f"No pude actualizar {nombre}: su instalador falló (código {codigo}). Puede que esté abierto: cerralo y probá de nuevo."
     return f"winget no pudo actualizar {nombre} (código {codigo}). {_ultima_linea(texto)}"
 
 
+# De winget: el paquete está en uso, un archivo está en uso, lo usa otra aplicación.
+EN_USO = (0x8A150101, 0x8A150103, 0x8A150111)
 _REGISTRO = re.compile(r"(?:registro del instalador[^:]*|installer log[^:]*):\s*(?P<ruta>[A-Za-z]:\\.+?\.log)", re.IGNORECASE)
 
 

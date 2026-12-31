@@ -78,7 +78,7 @@ class AccionesTests(SinWingetReal):
                 w.instalar("vlc")
 
     def test_update_all_reports_failures(self):
-        with patch.object(w, "_correr", return_value=(0, ACTUALIZACIONES)), \
+        with patch.object(w, "_correr", return_value=(0, ACTUALIZACIONES)), patch.object(w, "version_instalada", return_value="nueva"), \
                 patch.object(w, "_correr_con_progreso", side_effect=[(0, ""), (1, "")]):
             texto = w.actualizar("all")
         self.assertIn("Actualicé 1: Git", texto)
@@ -98,7 +98,7 @@ Claude Anthropic.Claude 18.57950.2.0  winget
         with patch.object(w, "_correr", side_effect=[(0, ACTUALIZACIONES), (0, "")]):
             with self.assertRaisesRegex(LookupError, "No encontré «nada» entre los programas instalados"):
                 w.actualizar("nada")
-        with patch.object(w, "_correr", return_value=(0, ACTUALIZACIONES)), \
+        with patch.object(w, "_correr", return_value=(0, ACTUALIZACIONES)), patch.object(w, "version_instalada", return_value="2.1.4952"), \
                 patch.object(w, "_correr_con_progreso", return_value=(0, "")) as actualizar:
             self.assertEqual(w.actualizar("radmin"), "Actualicé Radmin VPN a la 2.1.4952.")
         self.assertEqual(actualizar.call_args.args[0][:3], ["upgrade", "--id", "Famatech.Radmin"])
@@ -172,10 +172,117 @@ class MotivosTests(unittest.TestCase):
         self.assertIn("desde su propio programa", texto)
         self.assertIn("código 5", w.motivo_fallo("X", 5, "algo raro"))
 
+    def test_obs_se_actualiza_aunque_ollama_tenga_su_gancho(self):
+        """2026-12-31: «código de salida 6» con OBS cerrado: Ollama tenía cargado graphics-hook64.dll desde el arranque."""
+        import jarvis_agent
+        import jarvis_ollama_gpu
+
+        obs = w.Paquete("OBS Studio", "OBSProject.OBSStudio", "33.0.3", "33.1.0")
+        for usan, reinicia in ((["ollama.exe"], True), ([], False), (["juego.exe"], False)):
+            orden = []
+            with self.subTest(usan=usan), patch.object(w, "programas_con", return_value=usan), patch.object(w, "actualizaciones", return_value=[obs]), \
+                    patch.object(jarvis_ollama_gpu, "reiniciar_ollama", side_effect=lambda: orden.append("ollama") or True), \
+                    patch.object(jarvis_agent, "precargar_modelo"), \
+                    patch.object(w, "version_instalada", return_value="33.1.0"), \
+                    patch.object(w, "_correr_con_progreso", side_effect=lambda *_a: orden.append("winget") or (0, "")):
+                self.assertEqual(w.actualizar("OBSProject.OBSStudio"), "Actualicé OBS Studio a la 33.1.0.")
+                self.assertEqual(orden, ["ollama", "winget"] if reinicia else ["winget"])
+        otro = w.Paquete("Git", "Git.Git", "1", "2")
+        with patch.object(w, "programas_con", side_effect=AssertionError("solo OBS")), patch.object(w, "actualizaciones", return_value=[otro]), \
+                patch.object(w, "version_instalada", return_value="2"), patch.object(w, "_correr_con_progreso", return_value=(0, "")):
+            w.actualizar("all")
+        with patch.object(w, "programas_con", return_value=["juego.exe"]):
+            self.assertEqual(w.motivo_fallo("OBS Studio", 2316632337, "Error del instalador con el código de salida: 6"),
+                             "No pude actualizar OBS Studio: lo está usando juego.exe. Cerralo y probá de nuevo.")
+        self.assertIn("otro programa usa sus archivos", w.motivo_fallo("Otra cosa", 2316632337, ""))
+        self.assertIn("Ollama", w.aviso_propio("OBSProject.OBSStudio"))
+        self.assertEqual(w.aviso_propio("Git.Git"), "")
+
+    def _actualizar(self, paquete, versiones, nombre=None):
+        """Con winget que siempre termina «bien»; ``versiones``: lo que Windows dice en cada lectura."""
+        eventos, reloj = [], iter(range(0, 100_000, 5))
+        with patch.object(w, "actualizaciones", return_value=[paquete]), patch.object(w, "_correr_con_progreso", return_value=(0, "")), \
+                patch.object(w, "version_instalada", side_effect=versiones), patch.object(w, "al_progreso", eventos.append), \
+                patch.object(w.time, "sleep"), patch.object(w.time, "monotonic", side_effect=lambda: next(reloj)):
+            try:
+                return w.actualizar(nombre or paquete.id), eventos
+            except RuntimeError as error:
+                return str(error), eventos
+
+    def test_listo_solo_si_cambio_la_version(self):
+        """2026-12-31: G HUB se descargaba, decía «Listo» y volvía a aparecer en la lista."""
+        import itertools
+
+        algo = w.Paquete("Algo", "Casa.Algo", "1.0", "2.0")
+        texto, eventos = self._actualizar(algo, ["1.0", "2.0"])  # tarda un poco en anotarse
+        self.assertEqual((texto, eventos[-1]["fase"]), ("Actualicé Algo a la 2.0.", "terminado"))
+        texto, eventos = self._actualizar(algo, itertools.repeat("1.0"))
+        self.assertIn("terminó sin errores, pero sigue la versión 1.0", texto)
+        self.assertEqual((eventos[-1]["fase"], eventos[-1]["detalle"]), ("error", texto))
+        self.assertNotIn("terminado", [e["fase"] for e in eventos])
+        self.assertIn("Fallaron: Algo", self._actualizar(algo, itertools.repeat("1.0"), "all")[0])
+        self.assertIn("Actualicé Algo", self._actualizar(algo, itertools.repeat(""))[0])  # no se pudo leer: no se inventa una falla
+
+    def test_ghub_se_abre_para_terminar_y_su_servicio_queda_como_estaba(self):
+        """2026-12-31: con el servicio prendido bajaba en 30 s, pero la versión nueva se instala recién al abrir G HUB."""
+        import itertools
+
+        import jarvis_sistema_avanzado as sistema
+
+        ghub = w.Paquete("Logitech G HUB", "Logitech.GHUB", "2026.7", "2026.8")
+        # Sin bajar, sin bajar, bajada (se abre), desinstalada un momento, nueva.
+        for bajado, versiones, espera in (([False, False, True], ["2026.7"] * 4 + ["", "2026.8.105"], "Actualicé Logitech G HUB a la 2026.8.105. Quedó abierto"),
+                                          (itertools.repeat(False), itertools.repeat("2026.7"), "terminó sin errores, pero sigue la versión 2026.7")):
+            orden = []
+            with self.subTest(espera=espera), patch.object(w, "_servicio_ghub_desactivado", return_value=True), \
+                    patch.object(sistema, "_powershell", side_effect=lambda o, _t: orden.append(o.split(" ")[0])), \
+                    patch.object(w, "_ghub_descargado", side_effect=bajado), patch.object(w, "_abrir_ghub", side_effect=lambda: orden.append("abrir")):
+                texto, eventos = self._actualizar(ghub, versiones)
+            self.assertIn(espera, texto)
+            self.assertEqual(orden, ["Set-Service", *(["abrir"] if "105" in texto else []), "Set-Service", "Stop-Service"])  # prende, abre una vez, apaga
+            self.assertEqual(eventos[-1]["fase"], "terminado" if "105" in texto else "error")
+        with patch.object(w, "_servicio_ghub_desactivado", return_value=False), patch.object(sistema, "_powershell") as ps:
+            self._actualizar(ghub, ["2026.8"])
+            ps.assert_not_called()  # no lo tenía desactivado: no se toca
+            self.assertNotIn("desactivado", w.aviso_propio("Logitech.GHUB"))
+        with patch.object(w, "_servicio_ghub_desactivado", return_value=True), patch.object(w, "_pendientes_vistos", ["Logitech.GHUB", "OBSProject.OBSStudio"]):
+            self.assertIn("lo vuelve a desactivar", w.aviso_propio("Logitech.GHUB"))
+            self.assertTrue(all(x in w.aviso_propio("all") for x in ("Ollama", "G HUB")))
+
+    def test_ghub_bajado_entero(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as carpeta, patch.object(w, "PROXIMA_GHUB", Path(carpeta) / "next.json"):
+            self.assertFalse(w._ghub_descargado())
+            for datos, espera in (({"version": "", "depots": []}, False), ({"version": "2", "depots": [{"state": "PRESENT"}, {"state": "MISSING"}]}, False),
+                                  ({"version": "2", "depots": [{"state": "PRESENT"}] * 2}, True)):
+                w.PROXIMA_GHUB.write_text(json.dumps(datos), encoding="utf-8")
+                self.assertIs(w._ghub_descargado(), espera, datos)
+            w.PROXIMA_GHUB.write_text('{"version": "2", ', encoding="utf-8")  # a medio escribir
+            self.assertFalse(w._ghub_descargado())
+
+    def test_ollama_reiniciado_no_carga_el_gancho_de_obs(self):
+        import jarvis_ollama_gpu
+
+        with patch("psutil.process_iter", return_value=[]), patch.object(jarvis_ollama_gpu.time, "sleep"), \
+                patch.object(jarvis_ollama_gpu.subprocess, "Popen") as abrir:
+            self.assertTrue(jarvis_ollama_gpu.reiniciar_ollama(responde=lambda: True))
+        self.assertEqual(abrir.call_args.kwargs["env"]["DISABLE_VULKAN_OBS_CAPTURE"], "1")
+        # Instalado (PyInstaller): sin la carpeta de DLL de Jarvis mientras se abre, y de vuelta después.
+        import ctypes
+
+        carpetas = []
+        with patch.object(jarvis_ollama_gpu.sys, "_MEIPASS", r"C:\Jarvis\_internal", create=True), \
+                patch.object(ctypes.windll.kernel32, "SetDllDirectoryW", side_effect=lambda c: carpetas.append(getattr(c, "value", c)), create=True):
+            with jarvis_ollama_gpu._sin_las_dll_de_jarvis():
+                self.assertEqual(carpetas, [None])
+        self.assertEqual(carpetas, [None, r"C:\Jarvis\_internal"])
+
     def test_quien_lo_esta_usando(self):
         """2026-12-31: Git no se actualizó y el aviso era la ruta de un archivo; adentro decía qué había que cerrar."""
         import tempfile
-        from pathlib import Path
 
         with tempfile.TemporaryDirectory() as carpeta:
             registro = Path(carpeta) / "Git.Git.log"
