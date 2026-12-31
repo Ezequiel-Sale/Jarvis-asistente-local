@@ -6,7 +6,7 @@ unas 20 veces por segundo y solo con el juego a la vista. No se tocan los archiv
 no sirve como fuente: DSX deja mandarle colores y vibración, pero no leer lo que le manda el juego.
 
 La barra de GTA VI tiene tres diseños conocidos, y ``Ojo`` los prueba todos. El del 2026-12-30 (``LectorCorazon``) dibuja
-juntas la vida (rosa, con un corazón), la energía y la concentración. El de diciembre de 2026 (``LectorRosa``, medido
+la vida en rosa, con un corazón al lado, y debajo la energía y la concentración. El de diciembre de 2026 (``LectorRosa``, medido
 el 2026-12-21 en 2560×1440): 242 px, lo que queda en rosa claro y lo perdido en malva; con cada golpe el pedazo perdido
 queda un momento en rojo vivo, y con poca vida **toda** la barra se pone roja y late: ahí la vida termina en la rayita
 oscura. El anterior (``LectorVida``, medido el 2026-12-18, ventana de 2560×1409): marco oscuro, lo que queda de vida en
@@ -247,10 +247,10 @@ class LectorRosa:
 
 
 class LectorCorazon:
-    """La barra del 2026-12-30: la vida, la energía y la concentración juntas, cada una con su ícono en un círculo. Medida en
-    2560×1440 con la vida llena; de cómo se ve lo perdido no hay medida, así que no se lo supone: la vida es hasta donde
-    llega el rosa desde la izquierda, y que la barra está ahí lo dice el círculo del ícono, que no cambia con la vida. Con poca
-    vida, como en ``LectorRosa``: toda roja, y lo que queda termina en la rayita oscura."""
+    """La barra del 2026-12-30, medida en 2560×1440 con las imágenes de las partidas del usuario: la vida, la energía y la
+    concentración, cada una con su ícono en un círculo; solo se ven las que hacen falta. La vida es hasta donde llega el rosa
+    desde la izquierda, sin mirar de qué color es lo perdido, y que la barra está ahí lo dice el círculo del ícono, que no
+    cambia con la vida. Con poca vida, como en ``LectorRosa``: toda roja, y lo que queda termina en la rayita oscura."""
 
     alto, zona = 1440, (480, 160)
     IZQUIERDA, LARGO = 85, 269
@@ -258,9 +258,8 @@ class LectorCorazon:
     CIRCULO, ANILLO = ((45, 50), (70, 74)), (43, 76)  # columnas: el fondo del ícono a los lados del dibujo, y su borde
     VIDA, FONDO_ICONO = (238, 167, 192), (58, 58, 58)
     DIVISION = (130, 139)  # columnas de adentro: la marca blanca de la mitad
-    CONCENTRACION, FILA_CONCENTRACION = (144, 120, 220), (123, 133)
+    RENGLONES = (55, 65), (83, 93), (123, 133)  # las otras dos barras: sola (al apuntar), segunda o tercera
     LARGOS = (200, 340)  # el total crece con el personaje: se mide en el marco
-    COMBATE_S = COMBATE_S
     MOVIDA = 3  # columnas: menos que esto es ruido
 
     def __init__(self, reloj=time.monotonic) -> None:
@@ -336,26 +335,49 @@ class LectorCorazon:
         resto = columnas[max(fin + 4, 4):self.largo - 3]
         colores = {tuple(int(c) // 40 for c in color) for color in resto[::6]} if vida != 1.0 else set()
         self.firma = (vida is None, self.critica, self.rojo, tuple(sorted(colores))[:3])
-        self._anotar_combate(imagen, vida)
+        self._anotar_golpe(imagen, vida)
         return vida
 
-    def _anotar_combate(self, imagen: np.ndarray, vida: float | None) -> None:
-        """Las tres barras se ven juntas, también corriendo: que estén no dice nada. Es combate si la vida baja o si se usa la
-        concentración."""
-        lila = np.median(imagen[slice(*self.FILA_CONCENTRACION), self.IZQUIERDA:self.IZQUIERDA + self.LARGO].astype(np.int16), axis=0)
-        es_lila = self._cerca(lila, self.CONCENTRACION)
-        usada = int(np.argmin(es_lila[2:])) if es_lila[2:6].all() and not es_lila.all() else None
+    def _otra_barra(self, imagen: np.ndarray, cual: str) -> np.ndarray | None:
+        """Las columnas de la energía (celeste) o la concentración (lila), en el renglón donde esté; None: no se ve. El color
+        exacto cambia con el brillo del juego: se mira cuál es, no cuánto."""
+        for desde, hasta in self.RENGLONES:
+            filas = imagen[desde:hasta].astype(np.int16)
+            if not self._icono(filas):
+                continue
+            columnas = np.median(filas[:, self.IZQUIERDA:self.IZQUIERDA + self.LARGO], axis=0)
+            if self._es(columnas[3:15], cual).all():
+                return columnas
+        return None
+
+    @staticmethod
+    def _es(columnas: np.ndarray, cual: str) -> np.ndarray:
+        r, g, b = columnas[:, 0], columnas[:, 1], columnas[:, 2]
+        if cual == "energia":
+            return (g >= 170) & (g - r >= 70) & (b >= 140)
+        return (b >= 190) & (b - r >= 55) & (b - g >= 75)
+
+    def _anotar_golpe(self, imagen: np.ndarray, vida: float | None) -> None:
+        """Perder vida, tenerla en rojo o gastar concentración es combate aunque se esté corriendo."""
+        lila = self._otra_barra(imagen, "concentracion")
+        usada = int(np.argmin(self._es(lila, "concentracion")[3:])) if lila is not None else None
         bajo = vida is not None and self._ultima is not None and self._ultima - vida >= self.MOVIDA / self.largo
-        apunta = usada is not None and self._concentracion is not None and self._concentracion - usada >= self.MOVIDA
-        if bajo or apunta or self.rojo or self.critica:
-            self._combate_hasta = self._reloj() + self.COMBATE_S
+        gasta = usada is not None and self._concentracion is not None and self._concentracion - usada >= self.MOVIDA
+        if bajo or gasta or self.rojo or self.critica:
+            self._combate_hasta = self._reloj() + COMBATE_S
         if vida is not None:
             self._ultima = vida
         if usada is not None:
             self._concentracion = usada
 
-    def en_combate(self, _imagen: np.ndarray, _vida: float | None) -> bool:
-        return self._reloj() < self._combate_hasta
+    def en_combate(self, imagen: np.ndarray, vida: float | None) -> bool:
+        """La vida o la concentración a la vista: el juego las muestra al apuntar, pelear o recibir daño. Con la de energía
+        no, como en ``LectorRosa``: se está corriendo o recién entrando."""
+        if self._reloj() < self._combate_hasta:
+            return True
+        if self._otra_barra(imagen, "energia") is not None:
+            return False
+        return vida is not None or self._otra_barra(imagen, "concentracion") is not None
 
 
 def barra_desconocida(imagen: np.ndarray) -> bool:
@@ -367,9 +389,11 @@ def barra_desconocida(imagen: np.ndarray) -> bool:
             if y + grosor < len(oscuras) and oscuras[y + grosor]:
                 relleno = tramo[y + 5:y + grosor - 4]
                 if len(relleno) and relleno.std(axis=(0, 1)).max() < 8 and np.median(relleno, axis=(0, 1)).max() >= 170:
-                    r, g, b = np.median(relleno, axis=(0, 1))
+                    color = np.median(relleno, axis=(0, 1))
+                    r, g, b = color
                     # La lila (concentración) y la celeste (energía) se conocen: aparecen solas al apuntar o correr.
-                    return not (b >= 235 and 125 <= r <= 232 and g >= 155)
+                    return not (b >= 235 and 125 <= r <= 232 and g >= 155 or any(
+                        LectorCorazon._es(color[None], cual)[0] for cual in ("energia", "concentracion")))
     return False
 
 
