@@ -815,8 +815,8 @@ class JarvisUIMixin(OrbeMixin):
             self.root.grid_columnconfigure(1, weight=1, minsize=0)
             self.root.grid_rowconfigure(0, weight=1, minsize=0)
 
-        SIN_BARRA = ("inicio",)            # tiene su propio dock (2026-12-04)
-        SIN_CABECERA = ("inicio", "claude")  # tienen su propia cabecera (2026-12-04)
+        SIN_BARRA = ("inicio", "ajustes")            # tienen su propio dock (2026-12-04; Ajustes, 2026-12-31)
+        SIN_CABECERA = ("inicio", "claude", "ajustes")  # tienen su propia cabecera (2026-12-04)
 
         def _mostrar_marco(self, nombre: str) -> None:
             """Barra lateral y cabecera de la sección, salvo en las que tienen las suyas."""
@@ -906,6 +906,7 @@ class JarvisUIMixin(OrbeMixin):
                 self._refresh_monitor_map()
                 self._refresh_search_settings()
                 self._refresh_morning_brief_button()  # pudo cambiar por voz
+                self._ajustes_tarjetas.entrar(anterior != "ajustes")
             if nombre == "inicio":
                 self._refresh_home_now()
             if nombre in ("tele", "ajustes"):
@@ -1137,7 +1138,12 @@ class JarvisUIMixin(OrbeMixin):
 
         def _build_settings_page(self, page: tk.Frame) -> None:
             """Ajustes agrupados por tema (``jarvis_ui_ajustes``); desplazable con la rueda. Cada ajuste se
-            arma dentro del marco de su grupo: ``cuerpo`` va cambiando de grupo antes de cada bloque."""
+            arma dentro del marco de su grupo: ``cuerpo`` va cambiando de grupo antes de cada bloque.
+            Lo que se ve al entrar son las tarjetas (``jarvis_ui_ajustes_tarjetas``, 2026-12-31), que usan estos botones."""
+            import jarvis_ui_ajustes_tarjetas
+
+            pagina, detalle = page, jarvis_ui_ajustes_tarjetas.preparar(self, page)
+            page = detalle.cuerpo
             lienzo = tk.Canvas(page, bg=BG, highlightthickness=0, bd=0)
             barra = ttk.Scrollbar(page, orient="vertical", command=lienzo.yview,
                                   style="Jarvis.Vertical.TScrollbar")
@@ -1393,6 +1399,7 @@ class JarvisUIMixin(OrbeMixin):
             jarvis_ui_ajustes.ajustar_textos(self)
             jarvis_ui_ajustes.mostrar(self, jarvis_ui_ajustes.POR_DEFECTO)
             jarvis_ui_ajustes.filtrar(self, "")
+            jarvis_ui_ajustes_tarjetas.construir(self, pagina, detalle)
 
 
         def _draw_monitor_map(self) -> None:

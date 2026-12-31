@@ -355,8 +355,9 @@ class Zona:
 
 # --- La vista ---------------------------------------------------------------------------------------------
 
-class InicioTema:
-    """Un tema dibuja en ``dibujar(m)`` con ``self.W`` y ``self.H``; los colores y las letras son suyos."""
+class LienzoTema:
+    """Una vista entera en un ``tk.Canvas``: se dibuja en ``dibujar(m)`` con ``self.W`` y ``self.H``; los colores y las letras son
+    suyos. La usan los temas del Inicio (``InicioTema``) y las tarjetas de Ajustes (``jarvis_ui_ajustes_tarjetas``)."""
 
     FONDO, TINTA, ALERTA, REALCE = "#000000", "#F0F0F0", "#FF7050", "#F0F0F0"
     ESTADO_NORMAL = ""  # color del estado cuando no es un error; vacío: TINTA
@@ -368,8 +369,7 @@ class InicioTema:
         self.app = app
         self.e = kit.escala(page)
         self.retirada = False
-        self._datos = None
-        self.m = Modelo()
+        self.m = None
         self.zonas: dict[str, Zona] = {}
         self.s, self.W, self.H, self.ox = 1.0, float(ANCHO), float(ALTO), 0.0
         self._letras: dict[tuple, tkfont.Font] = {}
@@ -378,10 +378,6 @@ class InicioTema:
         self._ventanas: dict[str, int] = {}
         self._encima = self._apretada = ""
         self._foco = ""
-        self._hueco_estado = None
-        self._volumen: int | None = None
-        self._volumen_previo: int | None = None
-        self._volumen_tocado = 0.0
         self._dibujado: tuple | None = None
         self.dibujos = 0  # cuántas veces se dibujó (tests)
 
@@ -391,59 +387,19 @@ class InicioTema:
         self.cuerpo = c
         self._desplazar = ttk.Scrollbar(page, orient="vertical", command=c.yview, style="Jarvis.Vertical.TScrollbar")
         c.configure(yscrollcommand=self._desplazar.set)
-        self.orbe = tk.Canvas(c, bg=self.FONDO, highlightthickness=0, bd=0, cursor="hand2", width=1, height=1)
-        self.orbe.bind("<Button-1>", app._on_orb_click)
-        app.home_orb_canvas = self.orbe
-        self.estado = app.home_status = _Estado(self)
-        previo = getattr(app, "__dict__", {}).get("status")
-        if previo is not None:
-            try:
-                self.estado.configure(text=previo.cget("text"), fg=str(previo.cget("fg")))
-            except tk.TclError:
-                pass
-        self.titulo = _Deslizante(self, "titulo")
-        self.campana = _CampanaTema(self)
-        self.activa = False
-        self.datos = self.m.luces
-        app.__dict__.setdefault("_aura_insignias", []).append(self)
         self._teclas(c)
+        self._preparar()
         c.bind("<Configure>", lambda _e: kit.postergar(c, self.dibujar_todo, 40, clave="tamano"), add="+")
         c.bind("<Map>", lambda _e: kit.postergar(c, self.refrescar, 60, clave="volver"), add="+")
-        self.reloj()
 
-    # --- Lo que usa el resto de Jarvis -----------------------------------------------------------------
+    def _preparar(self) -> None:
+        """Los datos y los widgets propios, con el lienzo ya armado."""
 
-    def pintar(self, *argumentos) -> None:
-        """``pintar(datos)``: los datos del panel. ``pintar(prendidas, total, color)``: las luces, como insignia de AURA."""
-        if self.retirada or not self.lienzo.winfo_exists():
-            raise tk.TclError("el Inicio se rehízo")
-        if len(argumentos) == 3:
-            self.datos = argumentos
-        else:
-            self._datos = argumentos[0]
-            leido = getattr(self._datos, "volumen", None)
-            if leido is not None and time.monotonic() - self._volumen_tocado > 3:
-                self._volumen = leido
-        self.refrescar()
-
-    def marcar(self, activa: bool) -> None:
-        self.activa = activa  # la sección AURA no está a la vista a la vez que Inicio: no hay nada que marcar
-
-    def reloj(self) -> None:
-        if self.retirada or not self.lienzo.winfo_exists():
-            return
-        if datetime.now().strftime("%H:%M") != self.m.hora:
-            self.refrescar()
-        self.lienzo.after(1000, self.reloj)
+    def _medidas(self, ancho: int, alto: int) -> tuple[float, float, float]:
+        return medidas(ancho, alto, self.e)
 
     def refrescar(self) -> None:
-        """Vuelve a dibujar solo si cambió algo de lo que se ve."""
-        if self.retirada or not self.lienzo.winfo_exists():
-            return
-        nuevo = modelo(self.app, self._datos, datetime.now(), volumen=self._volumen)
-        if nuevo != self.m or self._dibujado is None:
-            self.m = nuevo
-            self.dibujar_todo()
+        raise NotImplementedError
 
     # --- Dibujo ----------------------------------------------------------------------------------------
 
@@ -452,17 +408,17 @@ class InicioTema:
         if self.retirada or not c.winfo_exists() or c.winfo_width() < 50:
             return
         ancho, alto = c.winfo_width(), c.winfo_height()
-        self.s, self.W, self.H = medidas(ancho, alto, self.e)
+        self.s, self.W, self.H = self._medidas(ancho, alto)
         self.ox = max(0.0, (ancho - self.W * self.s) / 2)
         largo = round(self.H * self.s)
         c.delete("dib")
         self.zonas, self._fotos_usadas, colocadas = {}, set(), set(self._ventanas)
         self._colocadas: set[str] = set()
-        self._hueco_estado = None
+        self._al_dibujar()
         try:
             self.dibujar(replace(self.m))
         except Exception:
-            logging.exception("El tema de inicio no se pudo dibujar entero.")
+            logging.exception("%s no se pudo dibujar entero.", type(self).__name__)
         for clave in colocadas - self._colocadas:
             c.itemconfigure(self._ventanas[clave], state="hidden")
         for clave in [k for k in self._fotos if k not in self._fotos_usadas]:
@@ -649,104 +605,17 @@ class InicioTema:
         c.itemconfigure(self._ventanas[clave], width=max(1, round(w)), height=max(1, round(h)), state="normal")
         self._colocadas.add(clave)
 
-    def poner_orbe(self, cx: float, cy: float, fondo: str | None = None) -> None:
-        lado = max(18, round(self.ORBE * self.s))
-        self.orbe.configure(bg=fondo or self.FONDO, width=lado, height=lado)
-        self._colocar("orbe", self.orbe, cx - lado / self.s / 2, cy - lado / self.s / 2, lado, lado)
+    def _al_dibujar(self) -> None:
+        """Antes de cada dibujo."""
 
-    def poner_estado(self, x: float, y: float, ancho: float, tam: float, *, fondo: str | None = None, color: str | None = None,
-                     alerta: str | None = None, fam: str = "texto", b: bool = False, ancla: str = "w") -> None:
-        """El estado de Jarvis, centrado en ``y``, en el lugar que va de ``x`` a ``x + ancho``."""
-        self._hueco_estado = (x, y, ancho, ancla)
-        tinta = (alerta or self.ALERTA) if self.estado._error else (color or self.ESTADO_NORMAL or self.TINTA)
-        self._colores_estado = (color or self.ESTADO_NORMAL or self.TINTA, alerta or self.ALERTA)
-        letra = self.letra(tam, fam, b)
-        kit.TextoDeslizante.configure(self.estado, bg=fondo or self.FONDO, fg=tinta, font=letra)
-        self.acomodar_estado()
-
-    def acomodar_estado(self) -> None:
-        if self._hueco_estado is None or self.retirada:
-            return
-        x, y, ancho, ancla = self._hueco_estado
-        self.estado._fg = self._colores_estado[1 if self.estado._error else 0]
-        medidor = self.estado._medir()
-        w = min(ancho * self.s, medidor.measure(self.estado._texto) + 2)
-        h = medidor.metrics("linespace") + 2
-        libre = ancho - w / self.s
-        self._colocar("estado", self.estado, x + (libre / 2 if ancla == "center" else libre if ancla == "e" else 0), y - h / self.s / 2, w, h)
-        self.estado._reiniciar()
-
-    def poner_titulo(self, x: float, y: float, ancho: float, tam: float, texto: str, *, fondo: str | None = None, color: str | None = None,
-                     fam: str = "texto", b: bool = False) -> None:
-        """El título de lo que suena: si no entra, se desliza."""
-        letra = self.letra(tam, fam, b)
-        self.titulo.configure(text=texto, bg=fondo or self.FONDO, fg=color or self.TINTA, font=letra)
-        h = letra.metrics("linespace") + 2
-        self._colocar("titulo", self.titulo, x, y - h / self.s / 2, ancho * self.s, h)
+    def _accion(self, nombre: str):
+        """Lo que hace una zona que no trae su acción."""
+        return None
 
     # --- Zonas -------------------------------------------------------------------------------------------
 
     def zona(self, nombre: str, x: float, y: float, w: float, h: float, accion=None, *, redonda: bool = False, arrastre=None, rueda=None) -> None:
         self.zonas[nombre] = Zona(nombre, self.px(x), y * self.s, w * self.s, h * self.s, accion or self._accion(nombre), redonda, arrastre, rueda)
-
-    def _accion(self, nombre: str):
-        app = self.app
-        fijas = {"comandos": app._show_commands_help, "compacto": app._enter_compact_mode, "campana": self._tocar_campana,
-                 "aura": lambda: app._show_page("aura"),
-                 "resumen": lambda: app._start_direct_tool_action("morning_briefing", {}, "Inicio: escuchar el resumen de la mañana"),
-                 "anterior": lambda: self._multimedia("previous"), "pausa": lambda: self._multimedia("toggle"),
-                 "siguiente": lambda: self._multimedia("next")}
-        if nombre in fijas:
-            return fijas[nombre]
-        if nombre.startswith("disco "):
-            return lambda: app._discos_abrir(nombre[6:])
-        if nombre in dict(SECCIONES):
-            return lambda: app._show_page(nombre)
-        return None
-
-    def _multimedia(self, accion: str) -> None:
-        self.app._start_direct_tool_action("media_control", {"action": accion}, f"Inicio: multimedia ({accion})")
-        self.lienzo.after(1200, self.app._refresh_home_now)
-
-    def _tocar_campana(self) -> None:
-        # El clic que la cierra (está afuera de la caja) no la tiene que volver a abrir.
-        if not self._caja_abierta:
-            self.campana.alternar()
-
-    def zona_volumen(self, x: float, y: float, w: float, h: float) -> None:
-        self.zona("volumen", x, y, w, h, arrastre=self._volumen_arrastre,
-                  rueda=lambda paso: self._volumen_aplicar(max(0, min(100, (self._volumen or 0) + 2 * paso))))
-
-    def zona_silencio(self, x: float, y: float, w: float, h: float) -> None:
-        self.zona("silencio", x, y, w, h, lambda: self._volumen_aplicar(0 if (self._volumen or 0) > 0 else (self._volumen_previo or 30)),
-                  rueda=lambda paso: self._volumen_aplicar(max(0, min(100, (self._volumen or 0) + 2 * paso))))
-
-    def _volumen_arrastre(self, fraccion: float, solto: bool) -> None:
-        valor = round(max(0.0, min(1.0, fraccion)) * 100)
-        self._volumen_tocado = time.monotonic()
-        if solto:
-            self._volumen_aplicar(valor)
-        elif valor != self._volumen:
-            self._volumen = valor
-            self.refrescar()
-
-    def _volumen_aplicar(self, valor: int) -> None:
-        import threading
-
-        import jarvis_audio_devices
-
-        if valor == 0 and (self._volumen or 0) > 0:
-            self._volumen_previo = self._volumen
-        self._volumen, self._volumen_tocado = int(valor), time.monotonic()
-        self.refrescar()
-
-        def aplicar() -> None:
-            try:
-                jarvis_audio_devices.cambiar_volumen_sistema(int(valor))
-            except Exception:
-                logging.exception("No se pudo cambiar el volumen desde el inicio.")
-
-        threading.Thread(target=aplicar, name="JarvisVolumenInicio", daemon=True).start()
 
     def _teclas(self, c: tk.Canvas) -> None:
         self._caja_abierta = False
@@ -831,3 +700,166 @@ class InicioTema:
         elif self.lienzo.winfo_height() + 2 < self.H * self.s:
             self.lienzo.yview_scroll(-paso, "units")
         return "break"
+
+
+class InicioTema(LienzoTema):
+    """Un tema del Inicio: los datos del panel, el orbe, el estado, el título de lo que suena y la campana."""
+
+    def _preparar(self) -> None:
+        app, c = self.app, self.lienzo
+        self._datos = None
+        self.m = Modelo()
+        self._hueco_estado = None
+        self._volumen: int | None = None
+        self._volumen_previo: int | None = None
+        self._volumen_tocado = 0.0
+        self.orbe = tk.Canvas(c, bg=self.FONDO, highlightthickness=0, bd=0, cursor="hand2", width=1, height=1)
+        self.orbe.bind("<Button-1>", app._on_orb_click)
+        app.home_orb_canvas = self.orbe
+        self.estado = app.home_status = _Estado(self)
+        previo = getattr(app, "__dict__", {}).get("status")
+        if previo is not None:
+            try:
+                self.estado.configure(text=previo.cget("text"), fg=str(previo.cget("fg")))
+            except tk.TclError:
+                pass
+        self.titulo = _Deslizante(self, "titulo")
+        self.campana = _CampanaTema(self)
+        self.activa = False
+        self.datos = self.m.luces
+        app.__dict__.setdefault("_aura_insignias", []).append(self)
+
+    def __init__(self, app, page: tk.Frame) -> None:
+        super().__init__(app, page)
+        self.reloj()
+
+    # --- Lo que usa el resto de Jarvis -----------------------------------------------------------------
+
+    def pintar(self, *argumentos) -> None:
+        """``pintar(datos)``: los datos del panel. ``pintar(prendidas, total, color)``: las luces, como insignia de AURA."""
+        if self.retirada or not self.lienzo.winfo_exists():
+            raise tk.TclError("el Inicio se rehízo")
+        if len(argumentos) == 3:
+            self.datos = argumentos
+        else:
+            self._datos = argumentos[0]
+            leido = getattr(self._datos, "volumen", None)
+            if leido is not None and time.monotonic() - self._volumen_tocado > 3:
+                self._volumen = leido
+        self.refrescar()
+
+    def marcar(self, activa: bool) -> None:
+        self.activa = activa  # la sección AURA no está a la vista a la vez que Inicio: no hay nada que marcar
+
+    def _al_dibujar(self) -> None:
+        self._hueco_estado = None
+
+    def reloj(self) -> None:
+        if self.retirada or not self.lienzo.winfo_exists():
+            return
+        if datetime.now().strftime("%H:%M") != self.m.hora:
+            self.refrescar()
+        self.lienzo.after(1000, self.reloj)
+
+    def refrescar(self) -> None:
+        """Vuelve a dibujar solo si cambió algo de lo que se ve."""
+        if self.retirada or not self.lienzo.winfo_exists():
+            return
+        nuevo = modelo(self.app, self._datos, datetime.now(), volumen=self._volumen)
+        if nuevo != self.m or self._dibujado is None:
+            self.m = nuevo
+            self.dibujar_todo()
+
+    def poner_orbe(self, cx: float, cy: float, fondo: str | None = None) -> None:
+        lado = max(18, round(self.ORBE * self.s))
+        self.orbe.configure(bg=fondo or self.FONDO, width=lado, height=lado)
+        self._colocar("orbe", self.orbe, cx - lado / self.s / 2, cy - lado / self.s / 2, lado, lado)
+
+    def poner_estado(self, x: float, y: float, ancho: float, tam: float, *, fondo: str | None = None, color: str | None = None,
+                     alerta: str | None = None, fam: str = "texto", b: bool = False, ancla: str = "w") -> None:
+        """El estado de Jarvis, centrado en ``y``, en el lugar que va de ``x`` a ``x + ancho``."""
+        self._hueco_estado = (x, y, ancho, ancla)
+        tinta = (alerta or self.ALERTA) if self.estado._error else (color or self.ESTADO_NORMAL or self.TINTA)
+        self._colores_estado = (color or self.ESTADO_NORMAL or self.TINTA, alerta or self.ALERTA)
+        letra = self.letra(tam, fam, b)
+        kit.TextoDeslizante.configure(self.estado, bg=fondo or self.FONDO, fg=tinta, font=letra)
+        self.acomodar_estado()
+
+    def acomodar_estado(self) -> None:
+        if self._hueco_estado is None or self.retirada:
+            return
+        x, y, ancho, ancla = self._hueco_estado
+        self.estado._fg = self._colores_estado[1 if self.estado._error else 0]
+        medidor = self.estado._medir()
+        w = min(ancho * self.s, medidor.measure(self.estado._texto) + 2)
+        h = medidor.metrics("linespace") + 2
+        libre = ancho - w / self.s
+        self._colocar("estado", self.estado, x + (libre / 2 if ancla == "center" else libre if ancla == "e" else 0), y - h / self.s / 2, w, h)
+        self.estado._reiniciar()
+
+    def poner_titulo(self, x: float, y: float, ancho: float, tam: float, texto: str, *, fondo: str | None = None, color: str | None = None,
+                     fam: str = "texto", b: bool = False) -> None:
+        """El título de lo que suena: si no entra, se desliza."""
+        letra = self.letra(tam, fam, b)
+        self.titulo.configure(text=texto, bg=fondo or self.FONDO, fg=color or self.TINTA, font=letra)
+        h = letra.metrics("linespace") + 2
+        self._colocar("titulo", self.titulo, x, y - h / self.s / 2, ancho * self.s, h)
+
+    def _accion(self, nombre: str):
+        app = self.app
+        fijas = {"comandos": app._show_commands_help, "compacto": app._enter_compact_mode, "campana": self._tocar_campana,
+                 "aura": lambda: app._show_page("aura"),
+                 "resumen": lambda: app._start_direct_tool_action("morning_briefing", {}, "Inicio: escuchar el resumen de la mañana"),
+                 "anterior": lambda: self._multimedia("previous"), "pausa": lambda: self._multimedia("toggle"),
+                 "siguiente": lambda: self._multimedia("next")}
+        if nombre in fijas:
+            return fijas[nombre]
+        if nombre.startswith("disco "):
+            return lambda: app._discos_abrir(nombre[6:])
+        if nombre in dict(SECCIONES):
+            return lambda: app._show_page(nombre)
+        return None
+
+    def _multimedia(self, accion: str) -> None:
+        self.app._start_direct_tool_action("media_control", {"action": accion}, f"Inicio: multimedia ({accion})")
+        self.lienzo.after(1200, self.app._refresh_home_now)
+
+    def _tocar_campana(self) -> None:
+        # El clic que la cierra (está afuera de la caja) no la tiene que volver a abrir.
+        if not self._caja_abierta:
+            self.campana.alternar()
+
+    def zona_volumen(self, x: float, y: float, w: float, h: float) -> None:
+        self.zona("volumen", x, y, w, h, arrastre=self._volumen_arrastre,
+                  rueda=lambda paso: self._volumen_aplicar(max(0, min(100, (self._volumen or 0) + 2 * paso))))
+
+    def zona_silencio(self, x: float, y: float, w: float, h: float) -> None:
+        self.zona("silencio", x, y, w, h, lambda: self._volumen_aplicar(0 if (self._volumen or 0) > 0 else (self._volumen_previo or 30)),
+                  rueda=lambda paso: self._volumen_aplicar(max(0, min(100, (self._volumen or 0) + 2 * paso))))
+
+    def _volumen_arrastre(self, fraccion: float, solto: bool) -> None:
+        valor = round(max(0.0, min(1.0, fraccion)) * 100)
+        self._volumen_tocado = time.monotonic()
+        if solto:
+            self._volumen_aplicar(valor)
+        elif valor != self._volumen:
+            self._volumen = valor
+            self.refrescar()
+
+    def _volumen_aplicar(self, valor: int) -> None:
+        import threading
+
+        import jarvis_audio_devices
+
+        if valor == 0 and (self._volumen or 0) > 0:
+            self._volumen_previo = self._volumen
+        self._volumen, self._volumen_tocado = int(valor), time.monotonic()
+        self.refrescar()
+
+        def aplicar() -> None:
+            try:
+                jarvis_audio_devices.cambiar_volumen_sistema(int(valor))
+            except Exception:
+                logging.exception("No se pudo cambiar el volumen desde el inicio.")
+
+        threading.Thread(target=aplicar, name="JarvisVolumenInicio", daemon=True).start()

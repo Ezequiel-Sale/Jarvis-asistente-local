@@ -17,6 +17,8 @@ def _colores(raiz: tk.Misc) -> set[str]:
     pendientes = [raiz]
     while pendientes:
         w = pendientes.pop()
+        if getattr(w, "jarvis_tema_propio", False):  # los temas del Inicio y Ajustes (2026-12-31): sus colores no son los del tema
+            continue
         pendientes.extend(w.winfo_children())
         for opcion in ("background", "foreground", "activebackground", "highlightbackground"):
             try:

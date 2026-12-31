@@ -113,6 +113,152 @@ class ClicsTests(unittest.TestCase):
     def muestra(self, unidad):
         return lambda: any(f"Carpeta de {unidad[0]}" in x for x in self.textos(self.app._pages["discos"]))
 
+    def tocar_ajuste(self, zona):
+        """Un clic de verdad en las tarjetas de Ajustes."""
+        vista = self.app._ajustes_tarjetas
+        self.assertTrue(self.hasta(lambda: zona in vista.zonas and vista.lienzo.winfo_viewable()), (zona, list(vista.zonas), self.fallas))
+        z = vista.zonas[zona]
+        x, y = round(z.x + z.w / 2), round(z.y + z.h / 2 - vista.lienzo.canvasy(0))
+        vista.lienzo.event_generate("<Button-1>", x=x, y=y)
+        vista.lienzo.event_generate("<ButtonRelease-1>", x=x, y=y)
+        self.root.update()
+
+    def test_ajustes_en_tarjetas(self):
+        """2026-12-31: cada tarjeta hace lo mismo que el botón de siempre, «Deshacer» lo vuelve atrás y todo lo demás se abre."""
+        import jarvis_theme
+        import jarvis_ui_ajustes_tarjetas as tarjetas
+
+        app = self.app
+        app._refresh_tv_views = app._refresh_home_now = app._refresh_monitor_map = lambda *_a: None  # ni la tele ni los monitores de verdad
+        app.floating = Mock()
+        self.addCleanup(lambda: jarvis_theme.activar("cian"))
+        app._floating_enabled, app._interrupt_enabled, app._pausa_auto = True, True, True
+        app._refresh_floating_button()
+        app._refresh_interrupt_button()
+        app._refresh_animations_button()
+        app._show_page("ajustes")
+        vista = app._ajustes_tarjetas
+        # Con la acción de verdad (guardan en la base de la prueba).
+        for clave, preferencia in (("aviso", app._PREFERENCIA_AVISO), ("interrumpir", app._PREFERENCIA_INTERRUMPIR), ("animaciones", None),
+                                   ("silencio", None), ("pausa", None), ("resumen_dia", None)):
+            with self.subTest(interruptor=clave):
+                antes = vista.m.llaves[clave]
+                self.assertIsNotNone(antes)
+                self.tocar_ajuste(clave)
+                self.assertIs(vista.m.llaves[clave], not antes)
+                self.assertIs(tarjetas.encendido(vista._boton(clave).cget("text")), not antes)
+                if preferencia:
+                    self.assertEqual(core.obtener_preferencia(preferencia), "0" if antes else "1")
+                self.tocar_ajuste("deshacer")
+                self.assertIs(vista.m.llaves[clave], antes)
+                self.assertNotIn("deshacer", vista.zonas)  # no queda nada por deshacer
+        # Los que tocan Windows, la cámara, la placa o el celular: que aprieten su botón.
+        apretados = []
+
+        def fingir(boton, textos):
+            def orden():
+                apretados.append(str(boton))
+                boton.configure(text=textos[(textos.index(boton.cget("text")) + 1) % len(textos)])
+            boton.configure(text=textos[0], command=orden)
+        for clave in ("respuestas", "activacion", "continua", "mi_voz", "barra_sola", "campo_barra", "gestos", "ver_pantalla", "control", "windows"):
+            fingir(vista._boton(clave), ["X: NO", "X: SÍ"])
+        fingir(vista._boton("exigencia"), ["EXIGENCIA: MEDIA", "EXIGENCIA: ALTA", "EXIGENCIA: BAJA"])
+        fingir(vista._boton("mano"), ["✋  MANO: DERECHA", "✋  MANO: IZQUIERDA"])
+        fingir(vista._boton("puntero"), ["🖱  PUNTERO: MONITOR 1", "🖱  PUNTERO: MONITOR 2", "🖱  PUNTERO: MONITOR 3"])
+        vista.refrescar()
+        for clave in ("respuestas", "activacion", "continua", "mi_voz", "barra_sola", "campo_barra", "gestos", "ver_pantalla", "control", "windows",
+                      "exigencia", "mano", "puntero"):
+            with self.subTest(boton=clave):
+                antes = vista._valor(clave, vista.m)
+                apretados.clear()
+                self.tocar_ajuste(clave)
+                self.assertEqual(apretados, [str(vista._boton(clave))])
+                self.assertNotEqual(vista._valor(clave, vista.m), antes)
+                self.tocar_ajuste("deshacer")
+                self.assertEqual(vista._valor(clave, vista.m), antes)
+        # Placa: una u otra; «Nada» apaga la que esté.
+        pedidos = []
+        ventiladores, undervolt = app.gpu_fans_button, app.gpu_profile_button
+
+        def placa(modo):
+            pedidos.append(modo)
+            ventiladores.configure(text="V: SÍ" if modo == "curva" else "V: NO")
+            undervolt.configure(text="U: SÍ" if modo == "undervolt" else "U: NO")
+        ventiladores.configure(command=lambda: placa("nada" if tarjetas.encendido(ventiladores.cget("text")) else "curva"))
+        undervolt.configure(command=lambda: placa("nada" if tarjetas.encendido(undervolt.cget("text")) else "undervolt"))
+        placa("nada")
+        for modo in ("curva", "nada", "undervolt", "nada"):
+            self.tocar_ajuste(f"placa {modo}")
+            self.assertEqual((vista.m.placa, pedidos[-1]), (modo, modo))
+        cuantos = len(pedidos)
+        self.tocar_ajuste("placa nada")
+        self.assertEqual(len(pedidos), cuantos)  # ya estaba así
+        # Tema, sensibilidad, voz de prueba.
+        self.tocar_ajuste("tema mark")
+        self.assertEqual((jarvis_theme.tema_actual(), vista.m.tema), ("mark", "mark"))
+        self.assertEqual(str(vista.lienzo.cget("bg")), tarjetas.FONDO)  # Ajustes sigue con los suyos
+        self.tocar_ajuste("deshacer")
+        self.assertEqual(jarvis_theme.tema_actual(), "cian")
+        z = vista.zonas["sensibilidad"]
+        vista.lienzo.event_generate("<Button-1>", x=round(z.x + z.w * 0.98), y=round(z.y + z.h / 2))
+        vista.lienzo.event_generate("<ButtonRelease-1>", x=round(z.x + z.w * 0.98), y=round(z.y + z.h / 2))
+        self.assertTrue(self.hasta(lambda: vista.m.sensibilidad == 10), vista.m.sensibilidad)
+        with patch.object(app, "_test_voice", create=True) as probar:
+            self.tocar_ajuste("voz probar")
+        probar.assert_called_once()
+        self.assertEqual("\n".join(self.fallas), "")
+
+    def test_ajustes_todo_se_abre_y_se_vuelve(self):
+        """2026-12-31: cada título y cada valor con flecha abre su lugar, el buscador también, y «Volver» trae las tarjetas."""
+        app = self.app
+        app._refresh_tv_views = app._refresh_home_now = app._refresh_monitor_map = lambda *_a: None
+        app._show_page("ajustes")
+        vista = app._ajustes_tarjetas
+        casos = {f"grupo {g}": (g, None) for g in ("voz", "pantallas", "apariencia", "juego", "gestos", "conexiones", "inicio")}
+        casos |= {"voz cambiar": ("voz", None), "tema_inicio": ("apariencia", app._temas_inicio["orbita"][1]), "cerrar": ("juego", app.game_close_entry),
+                  "camaras": ("juego", app.frigate_desde_entry), "propios": ("gestos", app.custom_gesture_labels["paz"] if "paz" in app.custom_gesture_labels else None),
+                  "celular": ("conexiones", app.mobile_button), "tele": ("conexiones", app.tv_code_entry), "internet": ("conexiones", app.search_info),
+                  "documentos": ("memoria", app.oraculo_info)}
+        for zona, (grupo, widget) in casos.items():
+            with self.subTest(zona=zona):
+                self.tocar_ajuste(zona)
+                marco = app._ajustes_grupos[grupo]
+                self.assertTrue(self.hasta(marco.winfo_viewable), self.fallas)
+                self.assertEqual(app._ajustes_actual, grupo)
+                self.assertFalse(vista.lienzo.winfo_viewable())
+                if widget is not None:  # a la vista, no más abajo
+                    lienzo = marco.jarvis_scroll
+                    adentro = lambda: lienzo.winfo_rooty() <= widget.winfo_rooty() < lienzo.winfo_rooty() + lienzo.winfo_height()  # noqa: E731
+                    self.assertTrue(self.hasta(adentro, 2), (widget.winfo_rooty(), lienzo.winfo_rooty(), lienzo.winfo_height()))
+                vista.detalle.cuerpo.boton_volver.invoke()
+                self.assertTrue(self.hasta(vista.lienzo.winfo_viewable))
+                self.assertFalse(marco.winfo_viewable())
+        # El buscador: sin tilde, y Enter abre el primero.
+        vista.busqueda.set("camaras")
+        self.assertTrue(self.hasta(lambda: "resultado 0" in vista.zonas), self.fallas)
+        self.assertNotIn("silencio", vista.zonas)
+        self.assertIn("cámaras", vista._resultados[0][2])
+        vista._primer_resultado()
+        self.assertTrue(self.hasta(app.frigate_desde_entry.winfo_viewable))
+        app._show_page("tareas")
+        app._show_page("ajustes")  # viniendo de otra sección, las tarjetas
+        self.assertTrue(self.hasta(vista.lienzo.winfo_viewable))
+        self.assertEqual(vista.busqueda.get(), "")
+        vista.busqueda.set("palabra que no está")
+        self.assertTrue(self.hasta(lambda: not any(z.startswith("resultado") for z in vista.zonas)))
+        vista.busqueda.set("")
+        # Las secciones, desde las tarjetas y desde la página de un grupo.
+        self.tocar_ajuste("tareas")
+        self.assertEqual(app._current_page, "tareas")
+        app._show_page("ajustes")
+        self.tocar_ajuste("inicio")
+        self.assertEqual(app._current_page, "inicio")
+        app._show_page("ajustes")
+        self.tocar_ajuste("grupo voz")
+        vista.detalle.dock.zonas["ajustes"].accion()
+        self.assertTrue(self.hasta(vista.lienzo.winfo_viewable))
+        self.assertEqual("\n".join(self.fallas), "")
+
     def test_tocar_cada_disco_en_inicio(self):
         self.app._elegir_tema_inicio("puente")
         inicio = self.app._vista_inicio
@@ -157,14 +303,10 @@ class ClicsTests(unittest.TestCase):
 
         self.app._refresh_tv_views = lambda *_a: None  # la tele no está en la prueba
         self.app._refresh_home_now = lambda *_a: None
-        self.app._show_page("ajustes")
-        grupo = self.app._ajustes_nav["apariencia"][0]  # Ajustes → Apariencia
-        self.assertTrue(self.hasta(grupo.winfo_viewable))
-        grupo.event_generate("<Button-1>", x=3, y=3)
-        self.assertTrue(self.hasta(self.app._temas_inicio["orbita"][1].winfo_viewable))
         for clave, (_nombre, _resumen, clase) in temas.TEMAS.items():
             with self.subTest(tema=clave):
                 self.app._show_page("ajustes")
+                self.tocar_ajuste("tema_inicio")  # Ajustes → Apariencia → Tema de inicio
                 _tarjeta, titulo, _n = self.app._temas_inicio[clave]
                 self.assertTrue(self.hasta(titulo.winfo_viewable))
                 titulo.event_generate("<Button-1>", x=3, y=3)
