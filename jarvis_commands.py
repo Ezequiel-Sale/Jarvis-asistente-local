@@ -728,6 +728,9 @@ _CORRECCIONES_VOZ = (
     (r"\bcable\s+de\s+tu\s+men[uú](?!\w)", "cable de Internet"),
     # «Abre 7DS» → «Ávren si te deseo» (2026-12-27, la IA consultó la guía y no abrió nada).
     (r"^(?:[aá]vren?|abr(?:e[ns]?|[ií]r?|a|o))\s+(?:si\s*te|siete)\s+(?:deseos?|d\.?\s*s\b\.?)(?=[\s.!]*$)", "Abre 7DS"),
+    # «Qué está ocupando más memoria RAM» → «Ya está ocupando…» (2026-12-30, 48 s en la IA).
+    (r"^ya\s+(?=est[aá]\s+(?:ocupando|consumiendo|usando|gastando)\s+m[aá]s\s+(?:memoria|ram|cpu|procesador)\b(?:\s+ram)?[\s.!?]*$)",
+     "Qué "),
     (r"\branuda\b", "reanuda"),
     (r"\bsupendele\s+tipo\b", "suspende el equipo"),
     (r"\bsupende\b", "suspende"),

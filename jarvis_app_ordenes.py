@@ -598,6 +598,9 @@ class OrdenesMixin:
                 # «apagá la luz, la tele y la pc»: el verbo vale para todas; la PC, al final.
                 sorted(r, key=lambda p: (OrdenesMixin._enrutar(self, p, rutinas=False) or ("", ""))[1] == "power_control")
                 for r in (jarvis_frases.heredar_verbo(partes[0]), jarvis_frases.heredar_verbo_sin_comas(partes[0]))]
+            if any(repartidas) and RutinasMixin._rutina_de_plazo(self, partes[0]) is not None:
+                # «apagá la tele y la luz en 15 minutos»: el plazo es de todas (la tele se apagaba en el momento).
+                repartidas = []
             for divididas in (por_luego, mixta, *repartidas, por_y,
                               jarvis_frases.partir_en_verbos(partes[0]) if entera is None or entera[0] == "game_action" else []):
                 if len(divididas) < 2:

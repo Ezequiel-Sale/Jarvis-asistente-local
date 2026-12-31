@@ -507,7 +507,12 @@ class RutinasMixin:
         if len(orden) < 4:
             return None
         pasos = OrdenesMixin._pasos_de(self, " ".join(orden.split()))
-        permitidas = jarvis_routines._ROUTINE_ALLOWED_TOOLS - {"set_reminder", "power_control"}
+        permitidas = jarvis_routines._ROUTINE_ALLOWED_TOOLS - {"set_reminder"}
+        energia = bool(pasos) and any(h == "power_control" for h, _a in pasos)
+        if energia and (len(pasos) < 2 or pasos[-1][0] != "power_control" or not jarvis_frases.heredar_verbo(orden)):
+            # Solo el equipo: lo arma el atajo de energía. Con dos verbos («cerrá Discord y apagá la pc en 30 minutos»)
+            # no se sabe si el plazo es de las dos cosas.
+            return None
         if not pasos or len(pasos) > jarvis_routines.MAX_PASOS or any(h not in permitidas for h, _a in pasos):
             return None
         if relativo is not None:
@@ -515,6 +520,13 @@ class RutinasMixin:
             if segundos <= 0:
                 return None
             momento = (ahora + timedelta(seconds=segundos)).replace(microsecond=0)
+            if energia:
+                # «apaga todas las luces, la tele y la pc dentro de 15 minutos» (2026-12-29, 27 s en la IA): igual que el
+                # atajo de energía, la cuenta atrás arranca antes para terminar justo a tiempo.
+                import jarvis_power
+
+                momento = max(momento - timedelta(seconds=jarvis_power.CUENTA_ATRAS_RUTINA),
+                              ahora.replace(microsecond=0) + timedelta(seconds=2))
             hora = f"{momento:%H:%M:%S}"
         else:
             # «todos los días a las 8» son las 8, aunque ahora falte menos para las 20.

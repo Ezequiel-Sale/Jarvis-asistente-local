@@ -76,6 +76,22 @@ class OrdenesNuevasTests(ConBanco):
         for frase in ("Bon Jovi en YouTube", "¡Luz les quiero un poco de marzo!"):  # no son órdenes claras
             self.assertIsNone(banco.ruta_de(frase).tipo, frase)
 
+    def test_all_the_lights_is_one_thing(self) -> None:
+        """Por voz, sin comas, «todas» quedaba suelto y apagaba también los enchufes."""
+        ruta = banco.ruta_de("apagá todas las luces, la tele y la pc")
+        self.assertEqual([p.herramienta for p in ruta.partes], ["lights_control", "tv_control", "power_control"])
+
+    def test_the_pc_first(self) -> None:
+        for frase, esperadas in (("apagá la pc, la tele y la luz", ["tv_control", "lights_control", "power_control"]),
+                                 ("apagá la pc y la tele", ["tv_control", "power_control"])):
+            self.assertEqual([p.herramienta for p in banco.ruta_de(frase).partes], esperadas, frase)
+
+    def test_what_is_using_the_memory_misheard(self) -> None:
+        for frase in ("Ya está ocupando más memoria RAM", "¿Qué está ocupando más memoria RAM?"):
+            self.directa(frase, "list_top_processes", {"sort_by": "memory"})
+        for frase in ("Ya está ocupando más memoria RAM que ayer", "Ya está listo el almuerzo"):
+            self.assertIsNone(banco.ruta_de(frase).tipo, frase)
+
     def test_common_orders(self) -> None:
         casos = {
             "subí el volumen": ("set_system_volume", {"change": 10}),
@@ -257,6 +273,41 @@ class ParaDespuesTests(ConBanco):
                 pedido = self.rutina(frase)
                 self.assertTrue(pedido.once)
                 self.assertIn(herramienta, pedido.steps_json)
+
+    def test_one_verb_with_the_pc_for_later(self) -> None:
+        """2026-12-29: «apaga todas las luces, la tele y la pc dentro de 15 minutos» fue a la IA (27 s)."""
+        import json
+
+        apagar = {"tool": "power_control", "arguments": {"action": "shutdown"}}
+        tele = {"tool": "tv_control", "arguments": {"action": "power_off"}}
+        luces = {"tool": "lights_control", "arguments": {"light": "todas", "action": "off"}}
+        luz = {"tool": "lights_control", "arguments": {"action": "off"}}
+        for frase, pasos in (("apaga todas las luces, la tele y la pc dentro de 15 minutos", [luces, tele, apagar]),
+                             ("apagá la luz, la tele y la compu a las 23", [luz, tele, apagar]),
+                             ("apagá la pc, la tele y la luz en 15 minutos", [tele, luz, apagar])):
+            for voz in (True, False):
+                with self.subTest(frase=frase, voz=voz):
+                    ruta = banco.ruta_de(frase, voz=voz)
+                    self.assertEqual(ruta.tipo, "rutina", banco.en_una_linea(ruta))
+                    self.assertEqual(json.loads(ruta.argumentos.steps_json), pasos)
+                    self.assertTrue(ruta.argumentos.once)
+                    self.assertFalse(ruta.argumentos.automatic)  # con la PC siempre se muestra antes de guardar
+
+    def test_the_countdown_ends_on_time(self) -> None:
+        antes = datetime.now()
+        hora = self.rutina("apaga la luz, la tele y la pc dentro de 15 minutos").time
+        inicio = datetime.strptime(hora, "%H:%M:%S")
+        minutos = ((inicio - datetime(1900, 1, 1, antes.hour, antes.minute, antes.second)).total_seconds() % 86400) / 60
+        self.assertAlmostEqual(minutos, 14, delta=0.5)  # avisa 60 s antes
+
+    def test_the_delay_is_for_everything(self) -> None:
+        """La tele se apagaba en el momento y solo la luz esperaba."""
+        pedido = self.rutina("apagá la tele y la luz en 15 minutos")
+        self.assertIn("tv_control", pedido.steps_json)
+        self.assertIn("lights_control", pedido.steps_json)
+
+    def test_two_verbs_with_the_pc_are_not_guessed(self) -> None:
+        self.assertIsNone(banco.ruta_de("cerrá Discord y apagá la pc en 30 minutos").tipo)
 
     def test_every_day_at_eight_is_eight(self) -> None:
         """A las 08:36, «todos los días a las 8» quedaba a las 20:00."""

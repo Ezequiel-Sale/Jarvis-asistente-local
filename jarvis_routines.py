@@ -1083,12 +1083,16 @@ _INICIO_DE_RUTINA = re.compile(
     r"|todos\s+los|todas\s+las|de\s+lunes\s+a)\b", re.IGNORECASE)
 
 
+_HAY_PLAZO = re.compile(r"\b(?:en|dentro|a\s+las?|todos|cada|ma[ñn]ana|hoy|esta|medianoche|mediod[ií]a)\b", re.IGNORECASE)
+
+
 def es_creacion(text: str) -> bool:
     """¿La frase arma una rutina o un apagado para más tarde? Entonces va entera: sus pasos no son órdenes para
     ahora («apagar la pc y apagar la luz dentro de 15 minutos» no es «apagar la pc» ya)."""
     return bool(_CREATE_ROUTINE_INTENT.search(text) or _INICIO_DE_RUTINA.search(text)
                 or detectar_disparador(text) is not None or _luz_y_equipo(text) is not None
-                or _coincidir_atajo_energia(text) is not None)
+                # Sin una hora («apagá la pc, la tele y la luz») son órdenes para ahora (2026-12-31: iban a la IA).
+                or (_HAY_PLAZO.search(text) is not None and _coincidir_atajo_energia(text) is not None))
 
 
 def solicitud_de_evento(trigger: str, programa: str, pasos: list[dict[str, object]],

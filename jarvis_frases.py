@@ -252,7 +252,8 @@ def pregunta_de_estado(texto: str) -> str | None:
 # --- Varias cosas con un solo verbo, y pronombres ------------------------------------------------------------------
 
 _NO_ES_COSA = frozenset("no que hay me se te si ya despues luego cuando porque pero como a en".split())
-_DETERMINANTE = re.compile(r"\s+(?=(?:la|el|las|los|todas|todos)\s)", re.IGNORECASE)
+# «todas las luces» es una sola cosa (2026-12-31: por voz, sin comas, quedaba «apagá todas» y apagaba los enchufes).
+_DETERMINANTE = re.compile(r"(?<!\btodas)(?<!\btodos)\s+(?=(?:la|el|las|los|todas|todos)\s)", re.IGNORECASE)
 
 
 def heredar_verbo(texto: str) -> list[str]:
