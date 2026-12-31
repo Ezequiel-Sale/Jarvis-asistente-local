@@ -34,6 +34,8 @@ a = Analysis(
     # Extensión «Jarvis para Brave» (se carga desde _internal/brave_extension; config.js lo escribe Jarvis).
     + [('brave_extension/manifest.json', 'brave_extension'), ('brave_extension/background.js', 'brave_extension'),
        ('brave_extension/saltar.js', 'brave_extension')]
+    # Las muestras de «Tema de inicio» en Ajustes (jarvis_ui_ajustes).
+    + [(str(f), 'temas_inicio') for f in Path('temas_inicio').glob('*.png')]
     # AURA 3D (jarvis_aura3d): la página three.js de la habitación (three.js local, MIT) y los DLL de WebView2
     # que trae pywebview (solo esos: el resto de pywebview no se usa).
     + [(str(f), 'aura3d') for f in Path('aura3d').glob('*') if f.suffix in ('.html', '.js', '.json')]

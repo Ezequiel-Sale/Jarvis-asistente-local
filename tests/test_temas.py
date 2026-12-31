@@ -84,7 +84,8 @@ class LiveSwitchTests(unittest.TestCase):
         self.root.withdraw()
         self.addCleanup(self.root.destroy)
         self.addCleanup(jarvis_theme.activar, "cian")
-        with patch("jarvis_core.obtener_preferencia", return_value=None):
+        with patch("jarvis_core.obtener_preferencia", return_value=None), \
+                patch("jarvis_ui_inicio_temas.elegido", return_value="puente"):  # los otros tienen colores propios (test_inicio_temas)
             self.vista = _Vista(self.root, crear_registro_herramientas(Mock()))
         self.vista._add_message("assistant", "Hola")
         self.vista._add_message("user", "Qué tal")
@@ -119,7 +120,8 @@ class EstiloNebulaTests(unittest.TestCase):
         self.root.withdraw()
         self.addCleanup(self.root.destroy)
         self.addCleanup(jarvis_theme.activar, "cian")
-        with patch("jarvis_core.obtener_preferencia", return_value=None):
+        with patch("jarvis_core.obtener_preferencia", return_value=None), \
+                patch("jarvis_ui_inicio_temas.elegido", return_value="puente"):  # los otros tienen colores propios (test_inicio_temas)
             self.vista = _Vista(self.root, crear_registro_herramientas(Mock()))
         self.vista._add_message("assistant", "Hola")
         self.vista._show_page("chat")

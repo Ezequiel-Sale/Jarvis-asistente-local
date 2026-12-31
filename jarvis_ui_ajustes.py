@@ -11,7 +11,10 @@ Con la ventana angosta, los grupos pasan arriba en dos o tres columnas.
 
 from __future__ import annotations
 
+import logging
+import sys
 import tkinter as tk
+from pathlib import Path
 
 import jarvis_theme
 import jarvis_ui_kit as kit
@@ -25,7 +28,7 @@ GRUPOS = (
     ("pantallas", "P", "Pantallas", "Monitores y barra de tareas",
      "Cómo están ubicadas tus pantallas y qué hace Jarvis con ellas."),
     ("apariencia", "A", "Apariencia", "Tema, animaciones y avisos",
-     "Colores de Jarvis y cómo te avisa. También: «cambia al tema rojo»."),
+     "Colores de Jarvis, tema de inicio y cómo te avisa. También: «cambia al tema rojo»."),
     ("juego", "J", "Juegos y rendimiento", "Modo juego y GPU", "Qué hace Jarvis cuando abrís un juego."),
     ("conexiones", "C", "Conexiones", "Celular, tele e internet",
      "Dispositivos y servicios con los que Jarvis se comunica."),
@@ -238,3 +241,81 @@ def _ajustar(etiquetas: list, ancho: int) -> None:
                           if int(w.grid_info()["column"]) != columna)
         etiqueta.configure(wraplength=max(200, ancho - ocupado - 70))
 
+
+# --- Tema de inicio (2026-12-31, pedido del usuario) ------------------------------------------------------------
+
+ANCHO_MUESTRA, ALTO_MUESTRA = 168, 177
+
+
+def carpeta_muestras() -> Path:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / "temas_inicio"
+
+
+def construir_tema_inicio(app, cuerpo: tk.Frame, despues: tk.Misc) -> None:
+    """Una muestra por tema (``temas_inicio/<clave>.png``); un clic lo pone."""
+    import jarvis_ui_inicio_temas as temas
+
+    t = jarvis_theme
+    e = kit.escala(cuerpo)
+    marco = tk.Frame(cuerpo, bg=t.PANEL, padx=18, pady=14, highlightthickness=1, highlightbackground=t.BORDER)
+    marco.pack(fill="x", pady=(0, 10), after=despues)
+    tk.Label(marco, text="Tema de inicio", bg=t.PANEL, fg=t.TEXT, font=("Segoe UI", 11, "bold"), anchor="w").pack(fill="x")
+    kit.ajustar_renglones(tk.Label(marco, text="Cómo se ve la pantalla de Inicio. Cambia en el momento; las demás secciones siguen con el tema de arriba.",
+                                   bg=t.PANEL, fg=t.MUTED, font=("Segoe UI", 9), anchor="w", justify="left")).pack(fill="x", pady=(2, 10))
+    rejilla = tk.Frame(marco, bg=t.PANEL)
+    rejilla.pack(fill="x")
+    app._temas_inicio = {}
+    app._temas_inicio_fotos = []
+    for clave, (nombre, resumen, _clase) in temas.TEMAS.items():
+        tarjeta = tk.Frame(rejilla, bg=t.PANEL_LIGHT, padx=round(6 * e), pady=round(6 * e), cursor="hand2", takefocus=1,
+                           highlightthickness=2, highlightbackground=t.BORDER, highlightcolor=t.CYAN,
+                           width=round((ANCHO_MUESTRA + 12) * e) + 4, height=round((ALTO_MUESTRA + 62) * e) + 4)
+        tarjeta.pack_propagate(False)  # todas iguales, diga lo que diga el texto
+        partes = [tarjeta]
+        foto = _muestra(cuerpo, clave, round(ANCHO_MUESTRA * e), round(ALTO_MUESTRA * e))
+        if foto is not None:
+            app._temas_inicio_fotos.append(foto)
+            imagen = tk.Label(tarjeta, image=foto, bg=t.PANEL_LIGHT, bd=0)
+            imagen.pack()
+            partes.append(imagen)
+        titulo = tk.Label(tarjeta, text=nombre, bg=t.PANEL_LIGHT, fg=t.TEXT, font=("Segoe UI", 10, "bold"), anchor="w")
+        titulo.pack(fill="x", pady=(round(6 * e), 0))
+        detalle = tk.Label(tarjeta, text=resumen, bg=t.PANEL_LIGHT, fg=t.MUTED, font=("Segoe UI", 8), anchor="w")
+        detalle.pack(fill="x")
+        for parte in [*partes, titulo, detalle]:
+            parte.bind("<Button-1>", lambda _e, c=clave: app._elegir_tema_inicio(c))
+        for tecla in ("<Return>", "<space>"):
+            tarjeta.bind(tecla, lambda _e, c=clave: app._elegir_tema_inicio(c))
+        app._temas_inicio[clave] = (tarjeta, titulo, nombre)
+
+    def acomodar(ancho: int) -> None:
+        columnas = max(1, min(4, (ancho + round(10 * e)) // (round((ANCHO_MUESTRA + 22) * e) + 4)))
+        for i, (tarjeta, _titulo, _nombre) in enumerate(app._temas_inicio.values()):
+            tarjeta.grid(row=i // columnas, column=i % columnas, sticky="nw", padx=(0, round(10 * e)), pady=(0, round(10 * e)))
+
+    acomodar(round(800 * e))
+    rejilla.bind("<Configure>", lambda ev: kit.postergar(rejilla, lambda: acomodar(ev.width), clave="temas"), add="+")
+    marcar_tema_inicio(app, temas.elegido())
+
+
+def _muestra(raiz: tk.Misc, clave: str, ancho: int, alto: int):
+    try:
+        from PIL import Image, ImageTk
+
+        with Image.open(carpeta_muestras() / f"{clave}.png") as imagen:
+            return ImageTk.PhotoImage(imagen.convert("RGB").resize((ancho, alto), Image.LANCZOS), master=raiz)
+    except (OSError, ImportError):
+        logging.warning("Ajustes: falta la muestra del tema de inicio «%s».", clave)
+        return None
+
+
+def marcar_tema_inicio(app, elegido: str) -> None:
+    """El borde y la tilde del que está puesto."""
+    t = jarvis_theme
+    for clave, (tarjeta, titulo, nombre) in (app.__dict__.get("_temas_inicio") or {}).items():
+        if not tarjeta.winfo_exists():
+            continue
+        es = clave == elegido
+        tarjeta.configure(highlightbackground=t.CYAN if es else t.BORDER)
+        titulo.configure(text=f"✓  {nombre}" if es else nombre, fg=t.CYAN if es else t.TEXT)

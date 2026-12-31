@@ -495,16 +495,7 @@ class JarvisUIMixin(OrbeMixin):
                 elif nombre == "inicio":
                     # 2026-12-07: con la tele (300 %) como monitor principal Jarvis arranca a 288 DPI y pasa
                     # a su monitor: Inicio quedaba con las medidas de la tele (reloj encima del saludo).
-                    pagina = self.__dict__.get("_pages", {}).get("inicio")
-                    anterior = self.__dict__.get("_vista_inicio")
-                    if pagina is not None and anterior is not None:
-                        datos = getattr(anterior, "_datos", None)
-                        anterior.retirada = True  # su reloj deja de andar
-                        for hijo in pagina.winfo_children():
-                            hijo.destroy()
-                        self._build_home_page(pagina)
-                        if datos is not None:
-                            self._vista_inicio.pintar(datos)
+                    self._rehacer_inicio()
                 elif nombre == "tele":
                     pagina = self.__dict__.get("_pages", {}).get("tele")
                     if pagina is not None and self.__dict__.get("_render_tv_apps") is not None:
@@ -1392,6 +1383,7 @@ class JarvisUIMixin(OrbeMixin):
                 boton.pack(side="left", padx=(6, 0))
                 self._theme_buttons[nombre] = boton
             self._refresh_theme_buttons()
+            jarvis_ui_ajustes.construir_tema_inicio(self, cuerpo, despues=marco)
 
             self.settings_info = tk.Label(
                 self._ajustes_pie, text="", bg=BG, fg=MUTED, justify="left", anchor="w",
@@ -1526,10 +1518,43 @@ class JarvisUIMixin(OrbeMixin):
             self._start_direct_tool_action("launch_game", {"name": nombre}, f"abre {nombre}")
 
         def _build_home_page(self, page: tk.Frame) -> None:
-            """Inicio «Puente de mando» (2026-12-04, diseño elegido por el usuario): ``jarvis_ui_inicio``."""
-            import jarvis_ui_inicio
+            """El Inicio con el tema elegido en Ajustes (2026-12-31): ``jarvis_ui_inicio_temas``."""
+            import jarvis_ui_inicio_temas
 
-            jarvis_ui_inicio.construir(self, page)
+            jarvis_ui_inicio_temas.construir(self, page)
+
+        def _rehacer_inicio(self) -> None:
+            """De nuevo, con los datos que ya tenía: otra escala u otro tema."""
+            pagina, anterior = self.__dict__.get("_pages", {}).get("inicio"), self.__dict__.get("_vista_inicio")
+            if pagina is None or anterior is None:
+                return
+            datos = getattr(anterior, "_datos", None)
+            anterior.retirada = True  # su reloj deja de andar
+            caja = self.__dict__.get("_caja_notificaciones")
+            if caja is not None:
+                caja.cerrar()
+            for hijo in pagina.winfo_children():
+                hijo.destroy()
+            self._build_home_page(pagina)
+            if datos is not None:
+                self._vista_inicio.pintar(datos)
+
+        def _elegir_tema_inicio(self, nombre: str) -> None:
+            """Ajustes → Apariencia → Tema de inicio: se guarda y el Inicio cambia en el momento."""
+            import jarvis_core
+            import jarvis_ui_ajustes
+            import jarvis_ui_inicio_temas as temas
+
+            nombre = temas.nombre_valido(nombre)
+            try:
+                jarvis_core.guardar_preferencia(temas.PREFERENCIA, nombre)
+            except Exception:
+                logging.exception("No se pudo guardar el tema de inicio.")
+                self._set_status("NO PUDE GUARDAR EL TEMA DE INICIO", ERROR)
+                return
+            self._rehacer_inicio()
+            jarvis_ui_ajustes.marcar_tema_inicio(self, nombre)
+            logging.info("Tema de inicio: %s.", nombre)
 
         def _render_home(self, datos) -> None:
             vista = self.__dict__.get("_vista_inicio")

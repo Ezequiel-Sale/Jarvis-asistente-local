@@ -138,6 +138,12 @@ class DpiTests(unittest.TestCase):
     def test_home_is_rebuilt_with_the_new_scale(self) -> None:
         """2026-12-07: con la tele como monitor principal Jarvis arranca a 288 DPI y pasa a su monitor; Inicio
         quedaba con las medidas de la tele (el reloj encima del saludo)."""
+        import jarvis_ui_inicio_temas
+
+        parche = patch.object(jarvis_ui_inicio_temas, "elegido", return_value="puente")  # los demás: test_inicio_temas
+        parche.start()
+        self.addCleanup(parche.stop)
+        self.vista._rehacer_inicio()
         self.vista._show_page("inicio")
         vieja = self.vista._vista_inicio
         self.assertAlmostEqual(vieja.e, 1, places=1)

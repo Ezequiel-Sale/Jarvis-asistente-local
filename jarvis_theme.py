@@ -140,6 +140,9 @@ def recolorear(raiz: tk.Misc, mapa: dict[str, str]) -> int:
     while pendientes:
         widget = pendientes.pop()
         pendientes.extend(widget.winfo_children())
+        if getattr(widget, "jarvis_tema_propio", False):  # los temas del Inicio (2026-12-31): sus colores son de ellos
+            pendientes = [w for w in pendientes if w.master is not widget]
+            continue
         if isinstance(widget, ttk.Widget):
             continue  # los ttk se recolorean con sus estilos
         for opcion in _OPCIONES:

@@ -114,6 +114,7 @@ class ClicsTests(unittest.TestCase):
         return lambda: any(f"Carpeta de {unidad[0]}" in x for x in self.textos(self.app._pages["discos"]))
 
     def test_tocar_cada_disco_en_inicio(self):
+        self.app._elegir_tema_inicio("puente")
         inicio = self.app._vista_inicio
         inicio._pintar_discos(DISCOS_INICIO)
         for d in reversed(DISCOS):  # el primer clic, con la vista todavía vacía
@@ -126,6 +127,7 @@ class ClicsTests(unittest.TestCase):
 
     def test_las_tarjetas_de_inicio_vuelven_a_su_alto_solas(self):
         """2026-12-26: al arrancar y mover la ventana quedaban estiradas hasta girar la rueda del mouse."""
+        self.app._elegir_tema_inicio("puente")
         self.app._show_page("inicio")
         inicio = self.app._vista_inicio
         lienzo = inicio.cuerpo.jarvis_scroll
@@ -148,6 +150,49 @@ class ClicsTests(unittest.TestCase):
             estirada = cuerpo.winfo_height()
             bloque.destroy()
             self.assertTrue(self.hasta(lambda: justo() and cuerpo.winfo_height() < estirada - 200), medidas())
+
+    def test_elegir_el_tema_de_inicio(self):
+        """2026-12-31: cada tema se elige con un clic en su muestra, y en cada uno andan los discos y las secciones."""
+        import jarvis_ui_inicio_temas as temas
+
+        self.app._refresh_tv_views = lambda *_a: None  # la tele no está en la prueba
+        self.app._refresh_home_now = lambda *_a: None
+        self.app._show_page("ajustes")
+        grupo = self.app._ajustes_nav["apariencia"][0]  # Ajustes → Apariencia
+        self.assertTrue(self.hasta(grupo.winfo_viewable))
+        grupo.event_generate("<Button-1>", x=3, y=3)
+        self.assertTrue(self.hasta(self.app._temas_inicio["orbita"][1].winfo_viewable))
+        for clave, (_nombre, _resumen, clase) in temas.TEMAS.items():
+            with self.subTest(tema=clave):
+                self.app._show_page("ajustes")
+                _tarjeta, titulo, _n = self.app._temas_inicio[clave]
+                self.assertTrue(self.hasta(titulo.winfo_viewable))
+                titulo.event_generate("<Button-1>", x=3, y=3)
+                self.assertEqual(core.obtener_preferencia(temas.PREFERENCIA), clave)
+                self.assertTrue(titulo.cget("text").startswith("✓"))
+                self.assertEqual(sum(t.cget("text").startswith("✓") for _t, t, _n in self.app._temas_inicio.values()), 1)
+                self.app._show_page("inicio")
+                vista = self.app._vista_inicio
+                self.assertIs(type(vista), clase or type(vista))
+                if clase is None:
+                    continue
+                import jarvis_dashboard
+
+                vista.pintar(jarvis_dashboard.DatosPanel(discos=DISCOS_INICIO))
+                self.assertTrue(self.hasta(lambda: "disco E:" in vista.zonas), vista.zonas.keys())
+
+                def tocar(nombre):
+                    z = vista.zonas[nombre]
+                    x, y = round(z.x + z.w / 2), round(z.y + z.h / 2 - vista.lienzo.canvasy(0))
+                    vista.lienzo.event_generate("<Button-1>", x=x, y=y)
+                    vista.lienzo.event_generate("<ButtonRelease-1>", x=x, y=y)
+                    self.root.update()
+                tocar("disco E:")
+                self.assertEqual(self.app._current_page, "discos")
+                self.app._show_page("inicio")
+                tocar("tareas")
+                self.assertEqual(self.app._current_page, "tareas")
+        self.assertEqual("\n".join(self.fallas), "")
 
     def test_activar_los_gestos_por_voz_no_deja_el_cartel(self):
         """2026-12-26: quedaba «GENERANDO RESPUESTA…» aunque ya estaba hecho; y el puntero, sin monitor con la tele apagada."""
