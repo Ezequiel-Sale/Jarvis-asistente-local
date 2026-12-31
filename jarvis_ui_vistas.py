@@ -316,21 +316,95 @@ class VistasMixin:
             return
         {"sistema": self._render_sistema, "programas": self._render_programas, "mensajeria": self._render_mensajeria,
          "tareas": self._render_tareas, "red": self._render_red}[nombre](cuerpo, datos)
+        pregunta = self.__dict__.get("_pregunta_vista")
+        if pregunta is not None and pregunta["vista"] == nombre and not pregunta["marco"].winfo_exists():
+            self._dibujar_pregunta_vista()  # se actualizó la vista con la pregunta sin contestar
 
-    def _accion_vista(self, herramienta: str, argumentos: dict, comando: str) -> None:
-        """Un botón: la misma herramienta que por voz (con su tarjeta si es de riesgo alto)."""
+    def _accion_vista(self, herramienta: str, argumentos: dict, comando: str, ancla: tk.Frame | None = None) -> None:
+        """Un botón: la misma herramienta que por voz. Si pide autorización, se pregunta en ``ancla`` (la tarjeta del botón) o,
+        sin ella, en una barra al pie de la vista."""
         if self.busy:
             self._set_status("ESPERÁ A QUE TERMINE LO ANTERIOR", MUTED)
             return
         self._vista_pendiente = self._current_page
+        self._vista_accion = (herramienta, dict(argumentos), comando, ancla)
         self._start_direct_tool_action(herramienta, argumentos, comando)
 
     def _refrescar_tras_accion(self) -> None:
         """Tras una acción lanzada desde una vista, se vuelve a leer esa vista."""
         nombre = getattr(self, "_vista_pendiente", None)
-        self._vista_pendiente = None
+        self._vista_pendiente = self._vista_accion = None
         if nombre in VISTAS:
             self.root.after(800, lambda: self._cargar_vista(nombre, forzar=True))
+
+    # Autorizar en la misma vista (2026-12-31, pedido del usuario: «sin tener que ir a chat para autorizar») ----------
+    def _pregunta_va_en_vista(self, herramienta: str, argumentos) -> bool:
+        """Solo si lo que se autoriza es lo que se acaba de tocar en la vista que se está mirando."""
+        accion = self.__dict__.get("_vista_accion")
+        if accion is None or accion[:2] != (herramienta, dict(argumentos)) or self._current_page != self.__dict__.get("_vista_pendiente"):
+            return False
+        try:
+            return self.root.state() in ("normal", "zoomed")
+        except tk.TclError:
+            return False
+
+    def _mostrar_pregunta_vista(self, detalle: str, reply) -> None:
+        """La misma confirmación de la tarjeta del chat, con sus dos botones; la voz, el celular y el chat siguen valiendo."""
+        _herramienta, _argumentos, comando, ancla = self._vista_accion
+        self._pregunta_vista = {"reply": reply, "comando": comando, "detalle": detalle, "ancla": ancla, "vista": self._current_page, "marco": None}
+        self._dibujar_pregunta_vista()
+
+    def _dibujar_pregunta_vista(self) -> None:
+        import jarvis_ui_kit as kit
+
+        datos = self._pregunta_vista
+        ancla = datos["ancla"]
+        if ancla is not None and not ancla.winfo_exists():  # la vista se volvió a dibujar con la pregunta abierta
+            ancla = datos["ancla"] = None
+        pie = ancla is None
+        caja = pie or getattr(ancla, "jarvis_suelta", False)  # con su propio recuadro; en la tarjeta de un programa ya lo tiene
+        marco = datos["marco"] = tk.Frame(self._vista_cuerpos[datos["vista"]].jarvis_scroll.master if pie else ancla, bg=PANEL_LIGHT,
+                                          padx=16 if caja else 0, pady=12 if caja else 0, highlightthickness=2 if caja else 0,
+                                          highlightbackground=ERROR, highlightcolor=ERROR, takefocus=1)
+        decidir = lambda valor: lambda *_e: (self._decidir_pregunta_vista(datos["reply"], valor), "break")[-1]  # noqa: E731
+        pregunta = tk.Label(marco, text=f"¿{datos['comando']}?", bg=PANEL_LIGHT, fg=TEXT, font=("Segoe UI", 10, "bold"), anchor="w")
+        kit.ajustar_renglones(pregunta).pack(fill="x")
+        nota = tk.Label(marco, text=datos["detalle"], bg=PANEL_LIGHT, fg=MUTED, font=("Segoe UI", 9), anchor="w")
+        kit.ajustar_renglones(nota).pack(fill="x", pady=(2, 8))
+        botones = tk.Frame(marco, bg=PANEL_LIGHT)
+        botones.pack(fill="x")
+        si = kit.boton(botones, "SÍ, AUTORIZAR", decidir(True), primario=True)
+        si.pack(side="left", fill="x", expand=not caja, padx=(0, 8))
+        no = kit.boton(botones, "NO", decidir(False), fondo="PANEL")
+        no.pack(side="left", fill="x", expand=not caja)
+        for widget in (marco, si, no):
+            widget.bind("<Escape>", decidir(False))
+        si.bind("<Return>", decidir(True))
+        no.bind("<Return>", decidir(False))
+        if pie:
+            marco.place(relx=0, rely=1, relwidth=1, anchor="sw")
+        else:
+            for oculto in getattr(ancla, "jarvis_se_oculta", ()):
+                oculto.pack_forget()
+            marco.pack(fill="x", pady=(10, 0))
+        si.focus_set()
+
+    def _decidir_pregunta_vista(self, reply, valor: bool) -> None:
+        if self.__dict__.get("_pending_plan_reply") is reply:  # una pregunta vieja nunca contesta la que vino después
+            self._resolve_plan_approval(valor)
+
+    def _quitar_pregunta_vista(self, aprobado: bool) -> None:
+        datos, self._pregunta_vista = self._pregunta_vista, None
+        ancla = datos["ancla"]
+        if datos["marco"] is not None and datos["marco"].winfo_exists():
+            datos["marco"].destroy()
+        if ancla is None or not ancla.winfo_exists():
+            return
+        if aprobado:
+            tk.Label(ancla, text="En curso…", bg=ancla.cget("bg"), fg=CYAN, font=("Segoe UI", 9, "bold"), anchor="w").pack(fill="x", pady=(10, 0))
+        else:
+            for oculto, opciones in getattr(ancla, "jarvis_se_oculta", {}).items():
+                oculto.pack(**opciones)
 
     # SISTEMA ------------------------------------------------------------------------------------
     def _render_sistema(self, cuerpo: tk.Frame, datos: dict) -> None:
@@ -678,15 +752,22 @@ class VistasMixin:
             tk.Label(caja, text=texto, bg=PANEL, fg=MUTED, font=("Segoe UI", 9), anchor="w").pack(anchor="w")
 
         marco = self._seccion(cuerpo, f"ACTUALIZACIONES DISPONIBLES ({len(actualizaciones)})",
-                              "Con winget. Cada actualización te pide aprobación; cerrá el programa antes.")
+                              "Con winget. Cada una te pide autorización acá mismo (o decí «sí»); cerrá el programa antes.")
         if datos["error_winget"]:
             self._texto(marco, f"No pude consultar winget: {datos['error_winget']}", ERROR)
         elif not actualizaciones:
             self._texto(marco, "Tus programas están al día.", CYAN)
         else:
-            kit.boton(marco, "ACTUALIZAR TODO", lambda: self._accion_vista(
-                "update_programs", {"name": "all"}, "Actualizar todos los programas"), primario=True).pack(
-                anchor="e", pady=(0, 10))
+            todos = kit.tarjeta(marco, fondo="PANEL_LIGHT", padx=12, pady=0)
+            todos.configure(highlightthickness=0, bg=PANEL, padx=0)
+            todos.jarvis_suelta = True
+            todos.pack(fill="x", pady=(0, 10))
+            boton = kit.boton(todos, "ACTUALIZAR TODO", lambda: self._accion_vista(
+                "update_programs", {"name": "all"}, f"Actualizar los {len(actualizaciones)} programas", todos), primario=True)
+            todos.jarvis_se_oculta = {boton: {"anchor": "e"}}
+            boton.pack(anchor="e")
+            self._cajas_programa = {}
+            fallas = self.__dict__.setdefault("_fallas_programa", {})
             tarjetas = kit.Rejilla(marco, 260, max_columnas=3, fondo="PANEL")
             tarjetas.pack(fill="x")
             for nombre, identificador, version, disponible in actualizaciones:
@@ -701,8 +782,15 @@ class VistasMixin:
                          anchor="w").pack(fill="x")
                 tk.Label(textos, text=f"{version} → {disponible}", bg=PANEL_LIGHT, fg=CYAN, font=("Consolas", 9),
                          anchor="w").pack(fill="x")
-                kit.boton(caja, "ACTUALIZAR", lambda i=identificador, n=nombre: self._accion_vista(
-                    "update_programs", {"name": i}, f"Actualizar {n}"), fondo="PANEL").pack(fill="x", pady=(10, 0))
+                if nombre in fallas:
+                    falla = tk.Label(caja, text=fallas[nombre], bg=PANEL_LIGHT, fg=ERROR, font=("Segoe UI", 9), anchor="w")
+                    kit.ajustar_renglones(falla).pack(fill="x", pady=(8, 0))
+                boton = kit.boton(caja, "PROBAR DE NUEVO" if nombre in fallas else "ACTUALIZAR",
+                                  lambda i=identificador, n=nombre, v=disponible, c=caja: self._accion_vista(
+                                      "update_programs", {"name": i}, f"Actualizar {n} a la {v}", c), fondo="PANEL")
+                caja.jarvis_se_oculta = {boton: {"fill": "x", "pady": (10, 0)}}
+                boton.pack(fill="x", pady=(10, 0))
+                self._cajas_programa[nombre] = caja
                 tarjetas.agregar(caja)
 
         marco = self._seccion(cuerpo, f"ARRANCAN CON WINDOWS ({activos} de {len(inicio)})",
@@ -877,12 +965,27 @@ class VistasMixin:
         marco = getattr(self, "_progreso_marco", None)
         if marco is None:
             return
+        import jarvis_ui_kit as kit
+
         paquete = evento.get("paquete") or "programa"
+        if evento.get("fase") == "error":
+            self.__dict__.setdefault("_fallas_programa", {})[paquete] = evento.get("detalle") or "No se pudo actualizar."
+        else:
+            self.__dict__.get("_fallas_programa", {}).pop(paquete, None)
+        if paquete in self._progresos and not self._progresos[paquete][0].winfo_exists():
+            del self._progresos[paquete]  # la vista se volvió a dibujar en el medio
         if paquete not in self._progresos:
-            fila = tk.Frame(marco, bg=PANEL, padx=14, pady=10, highlightthickness=1, highlightbackground=BORDER)
-            fila.pack(fill="x", pady=(0, 8))
+            caja = self.__dict__.get("_cajas_programa", {}).get(paquete)
+            if caja is not None and caja.winfo_exists():  # en la tarjeta del programa (2026-12-31)
+                fila = tk.Frame(caja, bg=PANEL, padx=10, pady=8)
+                for hijo in caja.winfo_children()[1:]:  # queda el nombre con sus versiones
+                    hijo.pack_forget()
+                fila.pack(fill="x", pady=(10, 0))
+            else:
+                fila = tk.Frame(marco, bg=PANEL, padx=14, pady=10, highlightthickness=1, highlightbackground=BORDER)
+                fila.pack(fill="x", pady=(0, 8))
             texto = tk.Label(fila, text="", bg=PANEL, fg=TEXT, font=("Segoe UI", 10), anchor="w")
-            texto.pack(fill="x")
+            kit.ajustar_renglones(texto).pack(fill="x")
             barra = ttk.Progressbar(fila, style="Jarvis.Horizontal.TProgressbar", mode="determinate", maximum=100)
             barra.pack(fill="x", pady=(6, 0))
             self._progresos[paquete] = (fila, texto, barra)
@@ -891,7 +994,12 @@ class VistasMixin:
         prefijo = f"[{evento.get('indice')} de {cantidad}] " if cantidad > 1 else ""
         fase = {"preparando": "preparando", "descargando": "descargando", "verificando": "verificando",
                 "instalando": "instalando", "terminado": "listo", "error": "no se pudo"}.get(evento.get("fase"), "")
-        texto.configure(text=f"{prefijo}{paquete} — {fase}: {evento.get('detalle', '')}",
+        # En la tarjeta del programa el nombre ya está; un error ya viene explicado.
+        nombre = f"{paquete} — " if fila.master is marco else ""
+        detalle = evento.get("detalle", "")
+        if not nombre and evento.get("fase") != "error" and fase and fase[:7] not in detalle.casefold():
+            detalle = f"{fase.capitalize()}: {detalle}"  # «Descargando: 12 MB de 45 MB»; «Instalando…» ya lo dice
+        texto.configure(text=detalle if evento.get("fase") == "error" else f"{prefijo}{nombre}{fase}: {detalle}" if nombre else f"{prefijo}{detalle}",
                         fg=ERROR if evento.get("fase") == "error" else (CYAN if evento.get("fase") == "terminado" else TEXT))
         fraccion = evento.get("fraccion")
         if fraccion is None and evento.get("fase") != "error":

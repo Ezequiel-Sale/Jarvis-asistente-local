@@ -130,6 +130,7 @@ class ConfirmacionesMixin:
             return reply.get(timeout=120)
         except queue.Empty:
             logging.warning("Expiró la confirmación de la herramienta %s.", tool.name)
+            self.events.put(("plan_confirmation_timeout", reply))
             return False
 
     def _request_power_countdown(self, routine_name: str, action: str) -> bool:
@@ -205,6 +206,8 @@ class ConfirmacionesMixin:
         self._plan_voice_button = None
         self._plan_approve_button = None
         self._plan_reject_button = None
+        if self.__dict__.get("_pregunta_vista") is not None:
+            self._quitar_pregunta_vista(approved)
         try:
             reply.put_nowait(approved)
         except queue.Full:
@@ -400,10 +403,13 @@ class ConfirmacionesMixin:
         """«¿Autorizas esta acción?» de una herramienta que pidió el modelo."""
         self._pending_plan_reply = reply
         self._pending_approval_kind = "tool"
+        # 2026-12-31 (pedido del usuario): si salió de un botón de una vista, se autoriza ahí mismo, sin ir al chat.
+        en_vista = self._pregunta_va_en_vista(name, arguments)
         tarjeta, cuerpo = self._confirmation_card(
             titulo="¿AUTORIZAS ESTA ACCIÓN?", color=ERROR if risk == "high" else CYAN,
             aprobar="AUTORIZAR", rechazar="NO",
             pista="Di «sí», «autorizar» o «no», sin «Hey Jarvis». ENTER autoriza · ESC rechaza.",
+            al_frente=not en_vista, foco=not en_vista,
         )
         self._plan_dialog = tarjeta
         # En lenguaje llano: qué se va a hacer y qué implica (sin la descripción
@@ -420,6 +426,8 @@ class ConfirmacionesMixin:
         tk.Label(cuerpo, text=jarvis_cards.aviso(name, risk), bg=PANEL_LIGHT, fg=MUTED,
                  font=("Segoe UI", 9), wraplength=620, justify="left").pack(anchor="w", pady=(6, 0))
         self._set_plan_voice_controls(recording=False)
+        if en_vista:
+            self._mostrar_pregunta_vista(jarvis_cards.aviso(name, risk), reply)
         self._set_status(self._approval_hint("tool"), CYAN)
 
     def _show_power_confirmation(self, action: str, reply: queue.Queue[bool]) -> None:

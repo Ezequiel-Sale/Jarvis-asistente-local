@@ -180,9 +180,18 @@ class Paginas(_Dock):
         self.abierta = True
         self.lienzo.yview_moveto(0)
         self._cambiar(grupo=grupo, agregando="", palabras=tarjeta == "palabras", resaltada=tarjeta)
+        if self._apagar is not None:  # el de la vez anterior apagaría esta marca antes de tiempo
+            self.lienzo.after_cancel(self._apagar)
+            self._apagar = None
         if tarjeta:
             self.lienzo.after(60, lambda: self._hasta(tarjeta))
-            self.lienzo.after(1800, lambda: self.m.resaltada == tarjeta and self._cambiar(resaltada=""))
+            self._apagar = self.lienzo.after(1800, self._sin_marca)
+
+    _apagar = None  # el reloj que saca la marca
+
+    def _sin_marca(self) -> None:
+        self._apagar = None
+        self._cambiar(resaltada="")
 
     def _hasta(self, tarjeta: str) -> None:
         if tarjeta not in self._lugares or self.lienzo.winfo_height() < 50:

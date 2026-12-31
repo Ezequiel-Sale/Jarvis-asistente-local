@@ -171,3 +171,23 @@ class MotivosTests(unittest.TestCase):
         self.assertIn("otro tipo de instalador", texto)
         self.assertIn("desde su propio programa", texto)
         self.assertIn("código 5", w.motivo_fallo("X", 5, "algo raro"))
+
+    def test_quien_lo_esta_usando(self):
+        """2026-12-31: Git no se actualizó y el aviso era la ruta de un archivo; adentro decía qué había que cerrar."""
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as carpeta:
+            registro = Path(carpeta) / "Git.Git.log"
+            registro.write_text("2026-12-31 13:52:22.649   Defaulting to Cancel for suppressed message box (Retry/Cancel):\n"
+                                "                          The following process(es) use Git for Windows:\n\n"
+                                "                          bash.exe (PID 26928)\n                          sleep.exe (PID 27976)\n"
+                                "                          bash.exe (PID 3)\n", encoding="utf-8")
+            texto = f"Error\nEl registro del instalador está disponible en: {registro}"
+            self.assertEqual(w.quien_lo_usa(texto), ["bash.exe", "sleep.exe"])
+            self.assertEqual(w.motivo_fallo("Git", 2316632070, texto), "No pude actualizar Git: lo están usando bash.exe y sleep.exe. Cerralos y probá de nuevo.")
+            registro.write_text("nada", encoding="utf-8")
+            otro = w.motivo_fallo("Git", 2316632070, texto)
+        self.assertIn("su instalador falló", otro)
+        self.assertNotIn("Git.Git.log", otro)
+        self.assertEqual(w.quien_lo_usa(texto), [])  # el registro ya no está

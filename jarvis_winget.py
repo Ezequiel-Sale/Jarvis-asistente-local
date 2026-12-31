@@ -120,7 +120,7 @@ def _correr_con_progreso(argumentos: list[str], tiempo: int, paquete: str, indic
             proceso.kill()
     texto = limpiar(crudo.decode("utf-8", "replace"))
     avisar("terminado" if proceso.returncode == 0 else "error", 1.0 if proceso.returncode == 0 else None,
-           "Listo" if proceso.returncode == 0 else _ultima_linea(texto) or "No se pudo completar.")
+           "Listo" if proceso.returncode == 0 else motivo_fallo(paquete, proceso.returncode, texto))
     return proceso.returncode, texto
 
 
@@ -311,9 +311,40 @@ def motivo_fallo(nombre: str, codigo: int, texto: str) -> str:
         # 2026-11-20: Epic Online Services: la versión nueva usa otro tipo de instalador.
         return (f"{nombre} no se puede actualizar con winget: la versión nueva usa otro tipo de instalador. "
                 "Actualizalo desde su propio programa (o desinstalalo e instalalo de nuevo).")
+    if abiertos := quien_lo_usa(texto):
+        return f"No pude actualizar {nombre}: lo está{'n' if len(abiertos) > 1 else ''} usando {_y(abiertos)}. Cerralo{'s' if len(abiertos) > 1 else ''} y probá de nuevo."
     if "en uso" in minuscula or "in use" in minuscula or "cerr" in minuscula and "aplicaci" in minuscula:
         return f"No pude actualizar {nombre}: está abierto. Cerralo y probá de nuevo."
+    if _REGISTRO.search(texto):  # la ruta del registro no le dice nada a nadie: queda en el log
+        logging.warning("winget: falló el instalador de %s (código %s). %s", nombre, codigo, _ultima_linea(texto))
+        return f"No pude actualizar {nombre}: su instalador falló (código {codigo}). Puede que esté abierto: cerralo y probá de nuevo."
     return f"winget no pudo actualizar {nombre} (código {codigo}). {_ultima_linea(texto)}"
+
+
+_REGISTRO = re.compile(r"(?:registro del instalador[^:]*|installer log[^:]*):\s*(?P<ruta>[A-Za-z]:\\.+?\.log)", re.IGNORECASE)
+
+
+def quien_lo_usa(texto: str, tope: int = 64_000) -> list[str]:
+    """Los programas que el instalador pidió cerrar, según su propio registro (2026-12-31: Git decía solo «el registro del
+    instalador está disponible en…» y adentro nombraba a ``bash.exe``)."""
+    encontrado = _REGISTRO.search(texto)
+    if encontrado is None:
+        return []
+    try:
+        with open(encontrado["ruta"], "rb") as archivo:
+            archivo.seek(0, 2)
+            archivo.seek(max(0, archivo.tell() - tope))
+            crudo = archivo.read()
+    except OSError:
+        return []
+    registro = crudo.replace(b"\0", b"").decode("utf-8", "replace")
+    nombres = re.findall(r"^\s*([\w .+()-]+\.exe) \(PID \d+\)", registro, re.MULTILINE)
+    nombres += re.findall(r"RestartManager found an application using one of our files: (.+)", registro)
+    return list(dict.fromkeys(n.strip() for n in nombres))[:4]
+
+
+def _y(nombres: list[str]) -> str:
+    return nombres[0] if len(nombres) == 1 else ", ".join(nombres[:-1]) + " y " + nombres[-1]
 
 
 def _ultima_linea(texto: str) -> str:

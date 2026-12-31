@@ -166,6 +166,19 @@ class VistaTests(unittest.TestCase):
                         for otro, (a0, b0, a1, b1) in textos[i + 1:]:
                             self.assertFalse(min(x1, a1) - max(x0, a0) > 1 and min(y1, b1) - max(y0, b0) > 6 * max(1, paginas.s), (texto, otro))
 
+    def test_la_marca_dura_lo_mismo_al_abrirla_dos_veces(self):
+        """El reloj de la primera vez apagaba la marca de la segunda (2026-12-31)."""
+        paginas = self.vista.paginas
+        self.addCleanup(self.vista.volver)
+        self.vista.abrir("juego", "camaras")
+        primero = paginas._apagar
+        self.vista.abrir("juego", "camaras")
+        self.assertNotEqual(paginas._apagar, primero)
+        self.assertNotIn(primero, self.root.tk.splitlist(self.root.tk.call("after", "info")))
+        self.assertEqual(paginas.m.resaltada, "camaras")
+        paginas._sin_marca()
+        self.assertEqual(paginas.m.resaltada, "")
+
     def test_cada_ajuste_del_buscador_tiene_su_tarjeta(self):
         """Un ajuste nuevo en la página de siempre que no esté en las tarjetas no se vería en ningún lado."""
         tarjetas = {n for filas in p.PAGINAS.values() for fila in filas for n in fila}

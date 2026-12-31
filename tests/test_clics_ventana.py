@@ -557,6 +557,102 @@ class ClicsTests(unittest.TestCase):
         self.assertTrue(self.hasta(lambda: "Para revisar" in self.textos(self.app._vista_discos.contenido)), self.fallas)
         self.assertEqual("\n".join(self.fallas), "")
 
+    PROGRAMAS = {"actualizaciones": [("Git", "Git.Git", "2.56.1", "2.56.1.2"), ("Docker Desktop", "Docker.DockerDesktop", "4.102.0", "4.103.0")],
+                 "inicio": [("Steam", True)], "error_winget": ""}
+
+    def _vista_programas(self):
+        """PROGRAMAS a la vista, con winget de mentira: (página, órdenes ejecutadas)."""
+        app, hechas = self.app, []
+        app.conversation_id, app.audio_enabled, app._closing = "prueba", False, False
+        app._spoken_audio, app._pending_plan_reply, app._live_row, app._gesture = set(), None, None, None
+        app._last_action_cards, app._recording_for_plan_approval, app.recorder = {}, False, None
+        app._mobile_question = lambda *_a, **_k: None
+        app._floating_active = lambda: False
+        app.floating = Mock()
+
+        def ejecutar(nombre, argumentos, **_k):
+            hechas.append((nombre, argumentos))
+            return "Actualicé Git a la 2.56.1.2."
+        for parche in (patch.object(jarvis_ui_vistas, "datos_programas", return_value=self.PROGRAMAS), patch.object(core, "guardar_turno"),
+                       patch.object(app.tool_registry, "execute", side_effect=ejecutar), patch.object(app, "_listening_status", return_value="LISTO")):
+            parche.start()
+            self.addCleanup(parche.stop)
+        app._show_page("programas")
+        pagina = app._pages["programas"]
+        self.assertTrue(self.hasta(lambda: self.boton(pagina, "ACTUALIZAR TODO") is not None), self.fallas)
+        return pagina, hechas
+
+    def test_autorizar_una_actualizacion_en_programas(self):
+        """2026-12-31, pedido del usuario: autorizar en la misma vista, sin pasar por el chat."""
+        app = self.app
+        pagina, hechas = self._vista_programas()
+        caja = lambda nombre="Git": app._cajas_programa[nombre]  # noqa: E731
+        esperando = lambda padre: lambda: self.boton(padre(), "SÍ, AUTORIZAR") is not None  # noqa: E731
+        # «NO»: no hace nada y el botón vuelve.
+        self.boton(caja(), "ACTUALIZAR").invoke()
+        self.assertTrue(self.hasta(esperando(caja)), self.fallas)
+        self.assertEqual(app._current_page, "programas")  # no se fue al chat
+        self.assertIn("¿Actualizar Git a la 2.56.1.2?", self.textos(caja()))
+        self.assertFalse(any(w.winfo_manager() for w in caja().jarvis_se_oculta))
+        self.assertIsNone(self.boton(caja("Docker Desktop"), "SÍ, AUTORIZAR"))
+        self.assertEqual(hechas, [])
+        self.boton(caja(), "NO").invoke()
+        self.assertTrue(self.hasta(lambda: not app.busy), self.fallas)
+        self.assertEqual((hechas, app._pending_plan_reply), ([], None))
+        # «SÍ, AUTORIZAR» en la tarjeta: se ejecuta, y en el chat queda resuelta.
+        self.hasta(lambda: False, 1.0)  # la vista se vuelve a leer
+        self.boton(caja(), "ACTUALIZAR").invoke()
+        self.assertTrue(self.hasta(esperando(caja)), self.fallas)
+        self.boton(caja(), "SÍ, AUTORIZAR").invoke()
+        self.assertTrue(self.hasta(lambda: hechas and not app.busy), self.fallas)
+        self.assertEqual(hechas, [("update_programs", {"name": "Git.Git"})])
+        self.assertEqual(app._current_page, "programas")
+        self.assertIsNone(self.boton(app._pages["chat"], "AUTORIZAR"))
+        # Todas; con un «sí» (la voz, el celular o el chat): la pregunta de la vista también se va.
+        self.hasta(lambda: False, 1.0)
+        hechas.clear()
+        self.boton(pagina, "ACTUALIZAR TODO").invoke()
+        self.assertTrue(self.hasta(esperando(lambda: pagina)), self.fallas)
+        self.assertIn("¿Actualizar los 2 programas?", self.textos(pagina))
+        app._cargar_vista("programas", forzar=True)  # «⟳ ACTUALIZAR» con la pregunta abierta: no se pierde
+        self.assertTrue(self.hasta(lambda: app._pregunta_vista["ancla"] is None), self.fallas)
+        self.assertIsNotNone(self.boton(pagina, "SÍ, AUTORIZAR"))
+        app._resolve_plan_approval(True)
+        self.assertTrue(self.hasta(lambda: hechas and not app.busy), self.fallas)
+        self.assertEqual(hechas, [("update_programs", {"name": "all"})])
+        self.assertIsNone(self.boton(pagina, "SÍ, AUTORIZAR"))
+        # Mirando otra sección cuando llega la pregunta: al chat, como siempre.
+        self.hasta(lambda: False, 1.0)
+        self.boton(caja(), "ACTUALIZAR").invoke()
+        app._show_page("tareas")
+        self.assertTrue(self.hasta(lambda: app._current_page == "chat" and self.boton(app._pages["chat"], "AUTORIZAR") is not None), self.fallas)
+        self.boton(app._pages["chat"], "NO").invoke()
+        self.assertTrue(self.hasta(lambda: not app.busy))
+        self.assertEqual("\n".join(self.fallas), "")
+
+    def test_el_avance_y_la_falla_en_la_tarjeta_del_programa(self):
+        """2026-12-31: el motivo salía arriba, cortado, y se iba solo a los seis segundos."""
+        app = self.app
+        self._vista_programas()
+        progreso = lambda fase, fraccion, detalle: app._progreso_winget(  # noqa: E731
+            {"paquete": "Git", "fase": fase, "fraccion": fraccion, "detalle": detalle, "indice": 1, "cantidad": 1})
+        progreso("descargando", 0.4, "12 MB de 30 MB")
+        fila = app._progresos["Git"][0]
+        self.assertIs(fila.master, app._cajas_programa["Git"])
+        self.assertEqual(app._progresos["Git"][1].cget("text"), "Descargando: 12 MB de 30 MB")
+        self.assertTrue(self.hasta(fila.winfo_ismapped))
+        motivo = "No pude actualizar Git: lo está usando bash.exe. Cerralo y probá de nuevo."
+        progreso("error", None, motivo)
+        app._render_vista("programas", self.PROGRAMAS)  # se vuelve a leer la vista
+        self.root.update()
+        self.assertIn(motivo, self.textos(app._cajas_programa["Git"]))
+        self.assertIsNotNone(self.boton(app._cajas_programa["Git"], "PROBAR DE NUEVO"))
+        progreso("descargando", 0.1, "3 MB de 30 MB")  # otro intento: el motivo viejo se va
+        app._render_vista("programas", self.PROGRAMAS)
+        self.assertNotIn(motivo, self.textos(app._cajas_programa["Git"]))
+        app._quitar_progreso("Git")
+        self.assertEqual("\n".join(self.fallas), "")
+
     def test_escribir_en_la_barra_de_tareas(self):
         """Prenderlo en Ajustes, escribir y Enter: la orden entra como en el chat (2026-12-24)."""
         import jarvis_barra

@@ -2399,6 +2399,7 @@ class JarvisUIMixin(OrbeMixin):
             alto_riesgo: bool | None = None,
             pasos=(),
             foco: bool = True,
+            al_frente: bool = True,
         ) -> tuple[tk.Frame, tk.Frame]:
             """Confirmación como tarjeta dentro del chat (antes eran ventanas aparte).
 
@@ -2409,6 +2410,7 @@ class JarvisUIMixin(OrbeMixin):
 
             ``alto_riesgo`` (por defecto: las tarjetas rojas) hace que el celular pida
             huella antes de aprobar. ``foco=False``: la tarjeta no toma el teclado (hay otra esperando ENTER).
+            ``al_frente=False``: no lleva al chat (la pregunta se muestra en la vista donde se tocó el botón).
             """
             if alto_riesgo is None:
                 alto_riesgo = color == ERROR
@@ -2433,7 +2435,7 @@ class JarvisUIMixin(OrbeMixin):
                 # En la bandeja: la pregunta va al aviso flotante y no se roba el foco.
                 self.floating.pregunta(resumen or titulo.capitalize(), aprobar_cb, rechazar_cb,
                                        pasos=pasos, si=aprobar, no=rechazar, clave=clave)
-            else:
+            elif al_frente:
                 self._bring_chat_forward()
             fila = tk.Frame(self.messages, bg=PANEL)
             fila.pack(fill="x", padx=14, pady=8)
