@@ -30,6 +30,7 @@ from ctypes import wintypes
 
 import jarvis_theme
 from jarvis_floating import fuente
+from jarvis_ui_fantasma import Fantasma
 from jarvis_widget_juegos import area_de_trabajo, dpi_en
 
 REVISAR_MS = 50  # ¿la barra tapó el campo? (microsegundos)
@@ -254,6 +255,8 @@ class _Campo:
         self.entrada.bind("<Return>", self._enviar)
         self.entrada.bind("<KP_Enter>", self._enviar)
         self.entrada.bind("<Escape>", self._cancelar)
+        self.fantasma = Fantasma(self.entrada, dueno.adivinar, lambda: COLORES[dueno.lector.claro][3],
+                                 activo=lambda: not self.con_ayuda, al_entrar=dueno.al_entrar)  # Tab completa
         v.update_idletasks()
         self.hwnd = dueno.windows.raiz(v)
         dueno.windows.preparar(self.hwnd)
@@ -376,8 +379,9 @@ class _Campo:
 class CamposBarra:
     """Un campo por barra de tareas. ``al_enviar(texto, punto)`` devuelve False si no pudo recibirlo."""
 
-    def __init__(self, root: tk.Tk, al_enviar, icono=None, windows=None, lector=None) -> None:
+    def __init__(self, root: tk.Tk, al_enviar, icono=None, windows=None, lector=None, adivinar=None, al_entrar=None) -> None:
         self.root, self.al_enviar = root, al_enviar
+        self.adivinar, self.al_entrar = adivinar or (lambda _texto: ""), al_entrar  # lo que falta de lo escrito (jarvis_adivinar)
         self.windows = windows or Windows()
         self.lector = lector or Lector(self.windows)
         self.campos: dict[int, _Campo] = {}

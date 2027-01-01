@@ -93,6 +93,7 @@ from jarvis_app_rutinas import RutinasMixin
 from jarvis_app_monitores import MonitoresMixin
 from jarvis_app_pantalla import PantallaMixin
 from jarvis_app_movil import MovilMixin
+from jarvis_app_adivinar import AdivinarMixin
 from jarvis_app_ajustes import AjustesMixin
 from jarvis_app_barra import BarraMixin
 from jarvis_app_juego import JuegoMixin
@@ -127,6 +128,7 @@ ORIGENES_SIN_TARJETA = ("celular", "gestos", "control", "vigilante")
 class JarvisApp(
     OrdenesMixin,
     VozMixin,
+    AdivinarMixin,
     ConfirmacionesMixin,
     RutinasMixin,
     MonitoresMixin,
@@ -415,6 +417,7 @@ class JarvisApp(
         self.global_hotkey_listener = GlobalHotkeyListener(self.events)
         self.global_hotkey_listener.start()
         self.root.after(1_500, self._iniciar_campo_barra)  # jarvis_app_barra
+        self.root.after(3_000, self._iniciar_adivino)  # jarvis_app_adivinar
         self.headphones_watcher = HeadphonesWatcher(self.events)
         self.headphones_watcher.start()
         # Rutinas «al conectar un pendrive», «al abrir Spotify», «al quedarme sin internet».

@@ -32,7 +32,8 @@ class BarraMixin:
             return
         try:
             self.campo_barra = jarvis_barra.CamposBarra(
-                self.root, self._on_texto_barra, icono=getattr(self, "_icon_path", None))
+                self.root, self._on_texto_barra, icono=getattr(self, "_icon_path", None),
+                adivinar=lambda texto: self._adivinar(texto), al_entrar=lambda: self._refrescar_adivino())
             self.campo_barra.iniciar()
         except Exception:
             logging.exception("No se pudo abrir el campo de la barra de tareas.")

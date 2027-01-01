@@ -709,6 +709,8 @@ class OrdenesMixin:
                 self._resolver_correccion(*decision)
                 return
         exacto = self.__dict__.get("_texto_exacto") is True
+        if not exacto and self.__dict__.get("_adivino") is not None:
+            self._aprender_escrito(text)
         if not exacto:
             text = OrdenesMixin._corregir_palabras(self, text)
         pensar, pedido = jarvis_guia_ordenes.separar_pensar(text)

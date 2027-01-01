@@ -6,6 +6,7 @@ import jarvis_gestos
 from jarvis_orbe import OrbeMixin
 import jarvis_theme
 from jarvis_actions import CancellationToken
+from jarvis_ui_fantasma import Fantasma
 from jarvis_ui_vistas import BOTONES as BOTONES_VISTAS, TITULOS as TITULOS_VISTAS, VISTAS
 from jarvis_theme import (
     ACCENT_ACTIVE, BG, BORDER, BORDER_STRONG, CYAN, CYAN_DARK, ERROR, HOVER, MUTED, PANEL, PANEL_LIGHT, TEXT, VIOLET,
@@ -1084,6 +1085,9 @@ class JarvisUIMixin(OrbeMixin):
             self.input.bind("<Shift-Return>", self._on_shift_enter)
             # Precarga el modelo de lenguaje mientras escribes (como al decir «Hey Jarvis»).
             self.input.bind("<KeyPress>", lambda _e: self._preload_llm("escribiendo"), add="+")
+            # Lo que falta, en gris; Tab lo escribe (jarvis_app_adivinar).
+            self._fantasma_chat = Fantasma(self.input, lambda texto: self._adivinar(texto), lambda: MUTED,
+                                           al_entrar=lambda: self._refrescar_adivino())
             actions = tk.Frame(input_panel, bg=PANEL, padx=10, pady=8)
             actions.grid(row=0, column=1, sticky="se")
             self.cancel_button = tk.Button(

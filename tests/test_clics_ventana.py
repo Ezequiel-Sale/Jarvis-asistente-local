@@ -746,6 +746,57 @@ class ClicsTests(unittest.TestCase):
         self.assertNotIn("instalar VideoLAN.VLC", vista.zonas)
         self.assertEqual("\n".join(self.fallas), "")
 
+    def test_tab_completa_en_el_chat_y_en_la_barra(self):
+        """2026-12-31, pedido del usuario: al escribir «acomo…», lo que falta en gris, y Tab lo escribe."""
+        import jarvis_barra
+        from test_campo_barra import _Windows
+
+        app = self.app
+        with core.conexion_db() as connection:
+            connection.execute("INSERT INTO conversaciones (id) VALUES ('c')")
+            for _ in range(2):
+                connection.execute("INSERT INTO mensajes (conversacion_id, rol, contenido) VALUES ('c', 'user', 'Acomodá las ventanas')")
+        app._adivino = None
+        app._iniciar_adivino()
+        self.assertTrue(self.hasta(lambda: app._adivino.completar("acomo") == "dá las ventanas"))
+        app._send_text = Mock()
+        app._show_page("chat")
+        campo, gris = app.input, app._fantasma_chat
+        with patch.object(campo, "focus_get", return_value=campo):  # el escritorio de los tests no da el teclado
+            campo.insert("end", "Acomo")
+            self.assertTrue(self.hasta(gris.cartel.winfo_ismapped), self.fallas)
+            self.assertEqual((gris.cartel.cget("text"), campo.get("1.0", "end-1c")), ("dá las ventanas", "Acomo"))
+            self.root.focus_force()  # las teclas van adonde Tk tiene el foco
+            campo.focus_force()
+            self.assertTrue(self.hasta(lambda: gris.falta), self.fallas)
+            campo.event_generate("<Tab>")
+            self.assertEqual(campo.get("1.0", "end-1c"), "Acomodá las ventanas")
+            self.assertTrue(self.hasta(lambda: not gris.cartel.winfo_ismapped()))
+            app._send_text.assert_not_called()  # Tab completa; mandarlo es con Enter
+
+        w = _Windows()
+        lector = Mock(medidas={h: w.medida(h) for h in w.lista}, claro=False, ultima=float("inf"))
+        for parche in (patch.object(jarvis_barra, "Windows", return_value=w), patch.object(jarvis_barra, "Lector", return_value=lector)):
+            parche.start()
+            self.addCleanup(parche.stop)
+        app.campo_barra, app._closing = None, False
+        self.addCleanup(app._cerrar_campo_barra)
+        app._abrir_campo_barra()
+        self.assertTrue(self.hasta(lambda: app.campo_barra.campos), self.fallas)
+        barra = app.campo_barra.campos[102]
+        with patch.object(barra.entrada, "focus_get", return_value=barra.entrada):
+            self.hasta(lambda: False, 0.1)
+            self.assertFalse(barra.fantasma.falta)  # la ayuda («Escribile a Jarvis…») no se completa
+            barra.escribir("acomo")
+            barra.enfocar()
+            barra.entrada.icursor("end")
+            self.assertTrue(self.hasta(barra.fantasma.cartel.winfo_ismapped), self.fallas)
+            barra.entrada.focus_force()
+            self.assertTrue(self.hasta(lambda: barra.fantasma.falta), self.fallas)
+            barra.entrada.event_generate("<Tab>")
+            self.assertEqual(barra.texto(), "acomodá las ventanas")
+        self.assertEqual("\n".join(self.fallas), "")
+
     def test_escribir_en_la_barra_de_tareas(self):
         """Prenderlo en Ajustes, escribir y Enter: la orden entra como en el chat (2026-12-24)."""
         import jarvis_barra
