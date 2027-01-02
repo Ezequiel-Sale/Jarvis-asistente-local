@@ -1,7 +1,8 @@
 """PROGRAMAS en tarjetas (2026-12-31, pedido del usuario: el diseño «A · Tarjetas» del lienzo «Programas de Jarvis: cinco diseños»).
 
-Los mismos colores, letras y dock que Ajustes. Arriba, lo que tiene actualización: una tarjeta por programa, y en ella misma se
-autoriza, se ve cuánto falta y por qué falló. Abajo, lo que arranca con Windows. El campo de arriba busca en winget para instalar.
+Los mismos colores y letras que Ajustes, con la barra lateral a la vista: el orbe, la respuesta de Jarvis y el menú (2027-01-02,
+pedido del usuario). Arriba, lo que tiene actualización: una tarjeta por programa, y en ella misma se autoriza, se ve cuánto falta y
+por qué falló. Abajo, lo que arranca con Windows. El campo de arriba busca en winget para instalar.
 
 La vista no ejecuta nada: cada botón lanza la misma herramienta que por voz (``VistasMixin._accion_vista``), y la pregunta es la
 misma confirmación del chat. ``jarvis_ui_vistas`` lee los datos en otro hilo y le pasa:
@@ -22,11 +23,9 @@ import tkinter as tk
 from dataclasses import dataclass, field
 
 import jarvis_core
-import jarvis_theme
 from jarvis_iconos_programas import nombre_de_inicio, sin_version
-from jarvis_ui_ajustes_paginas import ANCHO_DOS, Piezas
-from jarvis_ui_ajustes_tarjetas import (ALTO_C, BORDE, CADA_MS, FONDO, HIELO, LINEA, NARANJA, TENUE, TINTA, _Dock, _texto)
-from jarvis_ui_inicio_base import en_minusculas
+from jarvis_ui_ajustes_paginas import ConBarra
+from jarvis_ui_ajustes_tarjetas import ALTO_C, BORDE, FONDO, HIELO, LINEA, NARANJA, TENUE, TINTA
 
 VERDE, ROJO = "#7FD6A8", "#FF9C8F"
 FRASES = ("Actualizá Git", "Actualizá todos los programas", "Instalá VLC", "Sacá Discord del inicio")
@@ -88,24 +87,14 @@ class Estado:
     busqueda: str = ""
     resultados: tuple | None = None  # (nombre, id, versión, ya lo tenés); None: buscando
     error_busqueda: str = ""
-    estado: str = ""
-    error_estado: bool = False
 
 
-class _DockProgramas(_Dock):
-    ACA = "programas"
-
-    def _volver(self) -> None:
-        self.app._vista_programas.lienzo.yview_moveto(0)
-
-
-class Programas(Piezas):
+class Programas(ConBarra):
     def _preparar(self) -> None:
         self.m = Estado()
         self.iconos: dict[str, object] = {}
         self._lugares: dict[str, tuple[float, float]] = {}
         self._reply = None
-        self._reloj = None
         self.texto = tk.StringVar(master=self.lienzo)
         self.entrada = self._campo(self.buscar)
         self.entrada.configure(textvariable=self.texto)
@@ -127,26 +116,6 @@ class Programas(Piezas):
             setattr(self.m, clave, valor)
         self._dibujado = None
         self.refrescar()
-
-    def entrar(self) -> None:
-        """Al mostrarse la sección."""
-        if self._reloj is not None:
-            self.lienzo.after_cancel(self._reloj)
-        self.mirar()
-
-    def mirar(self) -> None:
-        """El estado de Jarvis («Esperá a que termine lo anterior»…), mientras la vista está a la vista."""
-        self._reloj = None
-        if self.retirada or not self.lienzo.winfo_exists() or self.app.__dict__.get("_current_page") != "programas":
-            return
-        estado = en_minusculas(_texto(self.app, "status"))
-        try:
-            error = str(self.app.status.cget("fg")).upper() == jarvis_theme.ERROR.upper()
-        except (AttributeError, tk.TclError):
-            error = False
-        if (estado, error) != (self.m.estado, self.m.error_estado):
-            self._cambiar(estado=estado, error_estado=error)
-        self._reloj = self.lienzo.after(CADA_MS, self.mirar)
 
     def leyendo(self) -> None:
         self._cambiar(leyendo=True)
@@ -267,23 +236,20 @@ class Programas(Piezas):
     # --- Dibujo ------------------------------------------------------------------------------------------
 
     def dibujar(self, m: Estado) -> None:
-        M, W = 24, self.W
+        M, W = 18, self.W
         self._lugares, self._preguntada = {}, False
         self._cabecera(m, M, W)
         y, w = 76, W - 2 * M
         if m.pregunta is not None and not self._tiene_lugar(m.pregunta[0]):
             y = self._caja(self._t_pregunta, M, y, w, borde=NARANJA) + 10
-        if W >= ANCHO_DOS - 1:  # ancha: las actualizaciones a la izquierda y el inicio de Windows a la derecha
+        if self.ancha:  # ancha: las actualizaciones a la izquierda y el inicio de Windows a la derecha
             izquierda = round((w - 12) * 0.58)
             abajo = self._caja(self._t_principal, M, y, izquierda)
             x2, w2 = M + izquierda + 12, w - izquierda - 12
             abajo = max(abajo, self._caja(self._t_frases, x2, self._caja(self._t_inicio, x2, y, w2) + 10, w2))
         else:
             y = self._caja(self._t_principal, M, y, w) + 10
-            if self._al_dia(m):
-                abajo = self._caja(self._t_frases, M, self._caja(self._t_inicio, M, y, w) + 10, w)
-            else:
-                abajo = max(self._caja(self._t_inicio, M, y, w - 286), self._caja(self._t_frases, M + w - 276, y, 276))
+            abajo = self._caja(self._t_frases, M, self._caja(self._t_inicio, M, y, w) + 10, w)
         self.H = max(self.H, abajo + 12)
 
     @staticmethod
@@ -297,15 +263,12 @@ class Programas(Piezas):
         return any(clave == f"programa {a[1]}" for a in self.m.actualizaciones)
 
     def _cabecera(self, m: Estado, M: float, W: float) -> None:
-        w = self.t(M, 42, "J.A.R.V.I.S.", 21, b=True)
-        self.zona("marca", M - 4, 20, w + 8, 44, lambda: self.app._show_page("inicio"))
-        x = M + w + 16
-        x += self.t(x, 42, "Programas", 21, HIELO) + 20
+        self.t(M, 42, "Programas", 26, HIELO, b=True)
         texto = "Revisando…" if m.leyendo else "Revisar"
         bw = self._medida("Revisando…", "actualizar")
         bx = W - M - bw
         self._boton("revisar", bx, 20, bw, texto, lambda: self.app._cargar_vista("programas", forzar=True), "actualizar", activo=not m.leyendo)
-        cw = 270
+        cw = min(320, bx - 12 - M - 170)
         cx = bx - 12 - cw
         self.r(cx, 20, cw, 44, FONDO, BORDE)
         self.icono("lupa", cx + 24, 42, 19, TENUE)
@@ -313,8 +276,6 @@ class Programas(Piezas):
         self._poner(self.entrada, "campo", cx + 44, 42, cw - 58)
         self.pista.configure(font=self.letra(16))
         self._acomodar_pista()
-        if cx - 14 - x > 60:
-            self.t(x, 43, m.estado, 14, NARANJA if m.error_estado else TENUE, ancho=cx - 14 - x)
 
     # --- Las tarjetas ------------------------------------------------------------------------------------
 
@@ -601,17 +562,8 @@ class Programas(Piezas):
 
 
 def construir(app, page: tk.Frame) -> Programas:
-    """La vista y, abajo, el dock aparte: queda quieto si la lista se desplaza."""
-    from jarvis_ui_kit import escala
-
-    pie = tk.Frame(page, bg=FONDO, height=round(74 * escala(page)))
-    pie.pack(side="bottom", fill="x")
-    pie.pack_propagate(False)
+    page.configure(bg=FONDO)
     cuerpo = tk.Frame(page, bg=FONDO)
     cuerpo.pack(fill="both", expand=True)
-    for marco in (pie, cuerpo):
-        marco.jarvis_tema_propio = True  # al cambiar el tema de Jarvis no se le tocan los colores
-    vista = Programas(app, cuerpo)
-    vista.dock = _DockProgramas(app, pie)
-    vista.pie = pie
-    return vista
+    cuerpo.jarvis_tema_propio = True  # al cambiar el tema de Jarvis no se le tocan los colores
+    return Programas(app, cuerpo)

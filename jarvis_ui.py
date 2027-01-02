@@ -306,12 +306,20 @@ class JarvisUIMixin(OrbeMixin):
             sidebar.bind("<Configure>", lambda _e: jarvis_ui_kit.postergar(lienzo, ajustar, 60, clave="barra"),
                          add="+")
 
-            marca = tk.Frame(sidebar, bg=PANEL, padx=22, pady=18)
+            marca = tk.Frame(sidebar, bg=PANEL, pady=18)
             marca.pack(fill="x")
-            tk.Label(marca, text="J.A.R.V.I.S.", bg=PANEL, fg=CYAN,
+            nombre_jarvis = tk.Frame(marca, bg=PANEL)
+            nombre_jarvis.pack(side="left", padx=(22, 0))
+            tk.Label(nombre_jarvis, text="J.A.R.V.I.S.", bg=PANEL, fg=CYAN,
                      font=("Segoe UI", 17, "bold")).pack(anchor="w")
-            tk.Label(marca, text="ASISTENTE LOCAL", bg=PANEL, fg=MUTED,
+            tk.Label(nombre_jarvis, text="ASISTENTE LOCAL", bg=PANEL, fg=MUTED,
                      font=("Consolas", 8)).pack(anchor="w")
+            # AURA al lado del nombre en las secciones sin la cabecera común, que es donde está la otra insignia
+            # (2027-01-02, pedido del usuario en Rutinas). La muestra ``_mostrar_marco``.
+            import jarvis_ui_aura
+
+            self._aura_lateral = jarvis_ui_aura.Insignia(marca, self, fuente=("Segoe UI", 13, "bold"), fondo=PANEL,
+                                                         chica=True)
 
             self.orb_canvas = tk.Canvas(
                 sidebar, bg=PANEL, highlightthickness=0, bd=0, cursor="hand2", height=210,
@@ -425,6 +433,9 @@ class JarvisUIMixin(OrbeMixin):
             lienzo = self.__dict__.get("orb_canvas")
             if lienzo is not None:
                 lienzo.configure(height=round(210 * escala))
+            for insignia in self.__dict__.get("_aura_insignias") or ():
+                if isinstance(insignia, tk.Frame) and insignia.winfo_exists():  # los temas de Inicio se rehacen solos
+                    insignia.pintar(*insignia.datos)  # la bombita, al tamaño del monitor nuevo
             widget = self.__dict__.get("_games_widget")
             if widget is not None and getattr(widget, "visible", False):
                 widget._ajustar_escala()
@@ -449,7 +460,7 @@ class JarvisUIMixin(OrbeMixin):
             if anterior is not None:
                 logging.info("DPI de la ventana: %s → %s (fuentes y barra lateral reajustadas).", anterior, dpi)
 
-        SECCIONES_A_REHACER = ("inicio", "chat", "juegos", "rutinas", "luces", "enchufes", "energia", "discos", "tele", "camaras", "sonido")
+        SECCIONES_A_REHACER = ("inicio", "chat", "juegos", "rutinas", "programas", "luces", "enchufes", "energia", "discos", "tele", "camaras", "sonido")
 
         def _rehacer_por_dpi(self) -> None:
             """Lo que se mide en píxeles al armarse, de nuevo con la escala nueva (2026-12-03: al 300 % las
@@ -487,8 +498,8 @@ class JarvisUIMixin(OrbeMixin):
                         if self.__dict__.get("_games") is not None:
                             jarvis_ui_juegos.render(self)
                         self._reacomodar_lienzo(lienzo)
-                elif nombre == "rutinas":
-                    vista = self.__dict__.get("_vista_rutinas")
+                elif nombre in ("rutinas", "programas"):
+                    vista = self.__dict__.get(f"_vista_{nombre}")
                     if vista is not None:
                         vista.rehacer()  # de nuevo: íconos y medidas con la escala nueva
                 elif nombre == "inicio":
@@ -814,7 +825,7 @@ class JarvisUIMixin(OrbeMixin):
             self.root.grid_columnconfigure(1, weight=1, minsize=0)
             self.root.grid_rowconfigure(0, weight=1, minsize=0)
 
-        SIN_BARRA = ("inicio", "ajustes", "programas")  # tienen su propio dock (2026-12-04; Ajustes y Programas, 2026-12-31)
+        SIN_BARRA = ("inicio", "ajustes")  # tienen su propio dock (2026-12-04; Ajustes, 2026-12-31)
         SIN_CABECERA = ("inicio", "claude", "ajustes", "programas", "rutinas")  # tienen su propia cabecera (2026-12-04)
 
         def _mostrar_marco(self, nombre: str) -> None:
@@ -829,6 +840,11 @@ class JarvisUIMixin(OrbeMixin):
                     widget.grid()
                 elif not visible:
                     widget.grid_remove()
+            if (aura := self.__dict__.get("_aura_lateral")) is not None:
+                if nombre in self.SIN_CABECERA:
+                    aura.pack(side="left", fill="x", expand=True, padx=(7, 4))
+                else:
+                    aura.pack_forget()
 
         def _acomodar_cabecera(self) -> None:
             """AURA y el título a la izquierda; los botones a la derecha o, si no entran ni abreviados, abajo."""
@@ -931,8 +947,6 @@ class JarvisUIMixin(OrbeMixin):
                 self._vista_sonido.entrar()  # lee el ajuste actual (pudo cambiar en el Editor de Equalizer APO)
             if nombre in VISTAS:
                 self._cargar_vista(nombre)
-            if nombre == "programas" and self.__dict__.get("_vista_programas") is not None:
-                self._vista_programas.entrar()
 
         def _build_chat_page(self, page: tk.Frame) -> None:
             content = tk.Frame(page, bg=BG, padx=28, pady=16)

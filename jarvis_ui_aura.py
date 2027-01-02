@@ -80,24 +80,32 @@ def _mezclar(a: str, b: str, cuanto: float) -> str:
 
 class Insignia(tk.Frame):
     """«AURA» siempre a la vista: bombita con el halo del color de las luces, el nombre y cuántas están prendidas.
-    Un clic abre AURA. ``app._aura_insignias`` las guarda a todas para pintarlas juntas (``pintar_insignias``)."""
+    Un clic abre AURA. ``app._aura_insignias`` las guarda a todas para pintarlas juntas (``pintar_insignias``).
+    ``chica``: la de la barra lateral, al lado de «J.A.R.V.I.S.» (2027-01-02): ocupa el lugar que le
+    dan y, si el texto no entra, se desliza como el título de «Sonando ahora» (pedido del usuario)."""
 
-    def __init__(self, padre: tk.Misc, app, *, fuente: tuple = ("Segoe UI", 15, "bold"), fondo: str | None = None) -> None:
+    def __init__(self, padre: tk.Misc, app, *, fuente: tuple = ("Segoe UI", 15, "bold"), fondo: str | None = None,
+                 chica: bool = False) -> None:
         self.fondo = fondo or t.BG
         super().__init__(padre, bg=self.fondo, cursor="hand2")
         self.app = app
+        self.chica = chica
         e = kit.escala(padre)
-        self.lado = round(34 * e)
+        self.lado = round((24 if chica else 34) * e)
         self.bombita = tk.Canvas(self, width=self.lado, height=self.lado, bg=self.fondo, highlightthickness=0)
         self.bombita.jarvis_colores_propios = True  # el halo lleva el color real de las luces
         self.bombita.pack(side="left")
         textos = tk.Frame(self, bg=self.fondo)
-        textos.pack(side="left", padx=(round(6 * e), 0))
+        textos.pack(side="left", fill="x", expand=chica, padx=(round((3 if chica else 6) * e), 0))
         self.nombre = tk.Label(textos, text="AURA", bg=self.fondo, fg=t.VIOLET, font=fuente, anchor="w")
         self.nombre.pack(anchor="w")
-        self.detalle = tk.Label(textos, text="LUCES", bg=self.fondo, fg=t.MUTED, font=("Consolas", 7, "bold"),
-                                anchor="w")
-        self.detalle.pack(anchor="w")
+        if chica:  # la letra como texto: así la reconoce ``_refrescar_fuentes`` al cambiar de monitor
+            self.detalle = kit.TextoDeslizante(textos, text="LUCES", bg=self.fondo, fg=t.MUTED, font="Consolas 7 bold")
+            self.detalle.pack(fill="x")
+        else:
+            self.detalle = tk.Label(textos, text="LUCES", bg=self.fondo, fg=t.MUTED, font=("Consolas", 7, "bold"),
+                                    anchor="w")
+            self.detalle.pack(anchor="w")
         for widget in (self, self.bombita, textos, self.nombre, self.detalle):
             widget.bind("<Button-1>", lambda _e: app._show_page("aura"))
             widget.bind("<Enter>", lambda _e: self.nombre.configure(fg=t.ORB_BRIGHT_ALT), add="+")
@@ -119,7 +127,10 @@ class Insignia(tk.Frame):
         if not self.winfo_exists():
             return
         self.datos = (prendidas, total, color)
-        c, lado = self.bombita, self.lado
+        c, lado = self.bombita, round((24 if self.chica else 34) * kit.escala(self))
+        if lado != self.lado:  # la ventana pasó a un monitor con otra escala
+            self.lado = lado
+            c.configure(width=lado, height=lado)
         c.delete("all")
         if prendidas and color:
             for i in range(7, 0, -1):
@@ -136,7 +147,8 @@ class Insignia(tk.Frame):
             texto = f"{prendidas} LUZ PRENDIDA" if prendidas == 1 else f"{prendidas} LUCES PRENDIDAS"
         else:
             texto = "LUCES APAGADAS"
-        self.detalle.configure(text=texto)
+        if texto != self.detalle.cget("text"):  # igual: que no vuelva a empezar el deslizamiento
+            self.detalle.configure(text=texto)
 
 
 def pintar_insignias(app, focos: list[dict]) -> None:

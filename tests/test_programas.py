@@ -107,7 +107,7 @@ class VistaTests(unittest.TestCase):
             cls.root = tk.Tk()
         except tk.TclError as error:
             raise unittest.SkipTest(f"Sin Tk: {error}")
-        cls.root.geometry("960x1010+0+0")
+        cls.root.geometry("710x1010+0+0")
         cls.app = Mock(busy=False)
         pagina = tk.Frame(cls.root)
         pagina.pack(fill="both", expand=True)
@@ -118,7 +118,7 @@ class VistaTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.root.destroy()
 
-    TAMANOS = (960, 936), (940, 560), (1200, 820), (1366, 630), (1900, 930), (2560, 1300), (1000, 1700), (3800, 1900)
+    TAMANOS = (710, 936), (690, 560), (950, 820), (1116, 630), (1650, 930), (2310, 1300), (750, 1700), (3500, 1900)  # sin la barra lateral
 
     def revisar(self, nombre):
         v, c = self.vista, self.vista.lienzo

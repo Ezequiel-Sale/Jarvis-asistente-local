@@ -710,7 +710,9 @@ class ClicsTests(unittest.TestCase):
         self.tocar_en(vista, "inicio Steam")
         self.assertTrue(self.hasta(lambda: len(hechas) == 2 and not self.app.busy), self.fallas)
         self.assertEqual(hechas[-1], ("startup_apps", {"action": "disable", "name": "Steam"}))
-        self.tocar_en(vista.dock, "ajustes")
+        self.assertTrue(self.app.orb_canvas.winfo_ismapped() and self.app.status.winfo_ismapped())  # 2027-01-02: el orbe y la respuesta
+        self.app._nav_buttons["ajustes"].invoke()
+        self.root.update()
         self.assertEqual(self.app._current_page, "ajustes")
         self.assertEqual("\n".join(self.fallas), "")
 
@@ -1101,6 +1103,44 @@ class ClicsTests(unittest.TestCase):
         cambios = []
         self.assertFalse(self.hasta(lambda: cambios.append(esta()) or any(cambios), 2), "volvió atrás")
         self.assertFalse(falsos["cargador"].dps["1"])
+        self.assertEqual("\n".join(self.fallas), "")
+
+    def test_aura_al_lado_de_jarvis_en_las_secciones_sin_cabecera(self):
+        """2027-01-02: Rutinas y Programas no tienen la cabecera común, y con ella se había ido la insignia de AURA."""
+        import jarvis_enchufes
+        import jarvis_ui_aura
+        from test_enchufes import EnchufeFalso
+
+        app, insignia = self.app, self.app._aura_lateral
+        self._casa(jarvis_enchufes, "enchufes.json", [jarvis_enchufes.Enchufe("Cargador", "cargador", "10.0.0.1", "k")],
+                   {"cargador": EnchufeFalso()})
+        app._show_page("enchufes")
+        self.assertTrue(self.hasta(lambda: "cargador" in app._vista_enchufes.filas, 15), self.fallas)
+        luces = lambda n, de=12: [{"estado": {"encendida": i < n, "modo": "color", "color": "#a020f0"}} for i in range(de)]
+        for alto in (1000, 640):  # con la ventana baja aparece la barra de desplazamiento y hay menos lugar
+            self.root.geometry(f"960x{alto}")
+            for seccion in ("rutinas", "programas"):
+                app._show_page(seccion)
+                self.assertTrue(self.hasta(insignia.winfo_ismapped))
+                for focos, texto in (([], "LUCES · TELE · CÁMARAS"), (luces(0), "LUCES APAGADAS"), (luces(1), "1 LUZ PRENDIDA"),
+                                     (luces(12), "12 LUCES PRENDIDAS")):
+                    jarvis_ui_aura.pintar_insignias(app, focos)
+                    self.root.update()
+                    self.assertEqual(insignia.detalle.cget("text"), texto)
+                    self.assertGreaterEqual(insignia.nombre.winfo_width(), insignia.nombre.winfo_reqwidth())
+                with patch.object(type(insignia.detalle), "PAUSA_MS", 50):  # el largo no entra: se desliza, como «Sonando ahora»
+                    jarvis_ui_aura.pintar_insignias(app, [])
+                    self.assertTrue(insignia.detalle.desborda())
+                    self.assertTrue(self.hasta(lambda: insignia.detalle._desplazado > 2), (alto, seccion))
+                    jarvis_ui_aura.pintar_insignias(app, [])  # la lectura de cada rato no lo vuelve a empezar
+                    self.assertGreater(insignia.detalle._desplazado, 2)
+            app._show_page("chat")  # acá está la de la cabecera: una sola
+            self.assertTrue(self.hasta(lambda: not insignia.winfo_ismapped()))
+        app._show_page("rutinas")
+        self.assertTrue(self.hasta(insignia.winfo_ismapped))
+        insignia.nombre.event_generate("<Button-1>", x=3, y=3)
+        self.root.update()
+        self.assertEqual(app._current_page, "enchufes")  # AURA, en la última pestaña que se vio
         self.assertEqual("\n".join(self.fallas), "")
 
     def test_elegir_una_escena_tocando_su_ventilador(self):

@@ -18,16 +18,12 @@ from dataclasses import dataclass, field
 import jarvis_costumbres
 import jarvis_routines
 import jarvis_rutinas_textos as textos
-import jarvis_ui_kit
 from jarvis_tool_registry import ToolError
-from jarvis_ui_ajustes_paginas import ESCALA_LEGIBLE, Piezas
+from jarvis_ui_ajustes_paginas import ConBarra
 from jarvis_ui_ajustes_tarjetas import ALTO_C, BORDE, FONDO, HIELO, LINEA, TENUE, TINTA
-from jarvis_ui_inicio_base import ANCHO_MAXIMO
 from jarvis_ui_rutinas_ficha import Ficha
 
 VERDE, ROJO = "#7FD6A8", "#FF9C8F"
-ANCHO_BASE, ALTO_BASE = 700, 1010  # la sección, sin la barra lateral, en la ventana en la que se diseñó
-ANCHA = 1150  # desde acá, la ficha va al lado de la lista
 M = 18
 
 
@@ -61,7 +57,7 @@ class Estado:
     aviso: str = ""
 
 
-class Rutinas(Ficha, Piezas):
+class Rutinas(Ficha, ConBarra):
     def _preparar(self) -> None:
         self.m = Estado()
         self.registry = self.app.tool_registry
@@ -107,26 +103,9 @@ class Rutinas(Ficha, Piezas):
                 m.borrador = self._original.copia()
         self._cambiar()
 
-    def rehacer(self) -> None:
-        """Cambió la escala del monitor."""
-        self.e = jarvis_ui_kit.escala(self.lienzo)
-        self._cambiar()
-
     def _guardada(self):
         b = self.m.borrador
         return next((r for r in self.m.rutinas if b is not None and r.identifier == b.identifier), None)
-
-    # --- Medidas -----------------------------------------------------------------------------------------
-
-    def _medidas(self, ancho, alto):
-        s = min(ancho / ANCHO_BASE, alto / ALTO_BASE)
-        if s < ESCALA_LEGIBLE * self.e:  # chica: se lee bien y se desplaza
-            s = max(0.2, min(ancho / ANCHO_BASE, ESCALA_LEGIBLE * self.e))
-        return s, min(ANCHO_MAXIMO, max(ANCHO_BASE, ancho / s)), alto / s
-
-    @property
-    def ancha(self) -> bool:
-        return self.W >= ANCHA
 
     # --- Campos de texto ----------------------------------------------------------------------------------
 

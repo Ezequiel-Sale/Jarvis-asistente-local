@@ -279,6 +279,31 @@ class Piezas(_Dock):
         self.t(x, cy, texto, tam, color, b=negrita, ancho=w)
 
 
+class ConBarra(Piezas):
+    """Las secciones en tarjetas que dejan a la vista la barra lateral (el orbe, la respuesta de Jarvis y el menú): RUTINAS y
+    PROGRAMAS. Son más angostas que la ventana y no llevan dock."""
+
+    ANCHO_BASE, ALTO_BASE = 700, 1010  # la sección, sin la barra, en la ventana en la que se diseñaron
+    ANCHA = 1150  # desde acá, dos partes una al lado de la otra
+
+    def _medidas(self, ancho, alto):
+        s = min(ancho / self.ANCHO_BASE, alto / self.ALTO_BASE)
+        if s < ESCALA_LEGIBLE * self.e:  # chica: se lee bien y se desplaza
+            s = max(0.2, min(ancho / self.ANCHO_BASE, ESCALA_LEGIBLE * self.e))
+        return s, min(ANCHO_MAXIMO, max(self.ANCHO_BASE, ancho / s)), alto / s
+
+    @property
+    def ancha(self) -> bool:
+        return self.W >= self.ANCHA
+
+    def rehacer(self) -> None:
+        """Cambió la escala del monitor."""
+        from jarvis_ui_kit import escala
+
+        self.e = escala(self.lienzo)
+        self.dibujar_todo()
+
+
 class Paginas(Piezas):
     def _preparar(self) -> None:
         self.m = Pagina()
