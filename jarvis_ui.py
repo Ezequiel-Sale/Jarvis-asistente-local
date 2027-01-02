@@ -488,11 +488,9 @@ class JarvisUIMixin(OrbeMixin):
                             jarvis_ui_juegos.render(self)
                         self._reacomodar_lienzo(lienzo)
                 elif nombre == "rutinas":
-                    panel = self.__dict__.get("_routines_panel")
-                    if panel is not None and panel.canvas.winfo_exists():
-                        panel._columnas = 0
-                        panel._dibujar()  # de nuevo: íconos y medidas con la escala nueva
-                        self._reacomodar_lienzo(panel.canvas)
+                    vista = self.__dict__.get("_vista_rutinas")
+                    if vista is not None:
+                        vista.rehacer()  # de nuevo: íconos y medidas con la escala nueva
                 elif nombre == "inicio":
                     # 2026-12-07: con la tele (300 %) como monitor principal Jarvis arranca a 288 DPI y pasa
                     # a su monitor: Inicio quedaba con las medidas de la tele (reloj encima del saludo).
@@ -817,7 +815,7 @@ class JarvisUIMixin(OrbeMixin):
             self.root.grid_rowconfigure(0, weight=1, minsize=0)
 
         SIN_BARRA = ("inicio", "ajustes", "programas")  # tienen su propio dock (2026-12-04; Ajustes y Programas, 2026-12-31)
-        SIN_CABECERA = ("inicio", "claude", "ajustes", "programas")  # tienen su propia cabecera (2026-12-04)
+        SIN_CABECERA = ("inicio", "claude", "ajustes", "programas", "rutinas")  # tienen su propia cabecera (2026-12-04)
 
         def _mostrar_marco(self, nombre: str) -> None:
             """Barra lateral y cabecera de la sección, salvo en las que tienen las suyas."""

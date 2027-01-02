@@ -356,10 +356,6 @@ class PantallaMixin:
         """Oculta Jarvis (para que el clic no caiga sobre su ventana), actúa y vuelve."""
         ocultas = []
         candidatas = [self.root, self.chat_window]
-        if self._routines_panel is not None and self._routines_panel.is_open():
-            # Incrustado en la ventana principal: se oculta con ella.
-            if isinstance(self._routines_panel.window, tk.Toplevel):
-                candidatas.append(self._routines_panel.window)
         for ventana in candidatas:
             try:
                 if ventana.winfo_exists() and ventana.state() != "withdrawn":
@@ -478,10 +474,6 @@ class PantallaMixin:
         candidatas = [self.root, self.chat_window]
         if isinstance(self._plan_dialog, tk.Toplevel):
             candidatas.append(self._plan_dialog)
-        if self._routines_panel is not None and self._routines_panel.is_open():
-            # Incrustado en la ventana principal: se oculta con ella.
-            if isinstance(self._routines_panel.window, tk.Toplevel):
-                candidatas.append(self._routines_panel.window)
         visibles = []
         for ventana in candidatas:
             try:

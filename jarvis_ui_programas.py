@@ -25,7 +25,7 @@ import jarvis_core
 import jarvis_theme
 from jarvis_iconos_programas import nombre_de_inicio, sin_version
 from jarvis_ui_ajustes_paginas import ANCHO_DOS, Piezas
-from jarvis_ui_ajustes_tarjetas import (ALTO_C, BORDE, CADA_MS, FONDO, HIELO, LINEA, NARANJA, PANEL, TENUE, TINTA, _Dock, _texto)
+from jarvis_ui_ajustes_tarjetas import (ALTO_C, BORDE, CADA_MS, FONDO, HIELO, LINEA, NARANJA, TENUE, TINTA, _Dock, _texto)
 from jarvis_ui_inicio_base import en_minusculas
 
 VERDE, ROJO = "#7FD6A8", "#FF9C8F"
@@ -296,19 +296,6 @@ class Programas(Piezas):
             return any(clave == f"instalar {r[1]}" for r in self.m.resultados or ())
         return any(clave == f"programa {a[1]}" for a in self.m.actualizaciones)
 
-    def _alto(self, pintar, w: float) -> float:
-        previo, self._mudo = self._mudo, True
-        try:
-            return pintar(18, 10, w - 36) + 16
-        finally:
-            self._mudo = previo
-
-    def _caja(self, pintar, x, y, w, borde: str = LINEA) -> float:
-        h = self._alto(pintar, w)
-        self.r(x, y, w, h, PANEL, borde, 2 if borde == NARANJA else 1)
-        pintar(x + 18, y + 10, w - 36)
-        return y + h
-
     def _cabecera(self, m: Estado, M: float, W: float) -> None:
         w = self.t(M, 42, "J.A.R.V.I.S.", 21, b=True)
         self.zona("marca", M - 4, 20, w + 8, 44, lambda: self.app._show_page("inicio"))
@@ -556,12 +543,6 @@ class Programas(Piezas):
         if cantidad > 1:
             detalle = f"{evento.get('indice')} de {cantidad}: {detalle[:1].lower() + detalle[1:]}"
         self._una_linea(detalle, x, y + 23, w - self.medir(derecha, 15, negrita=True) - (8 if derecha else 0), 15, color=VERDE if listo else TENUE)
-
-    def _una_linea(self, texto: str, x, cy, w, tam: float, negrita: bool = False, color: str = TINTA) -> None:
-        """Más chica si no entra; recién a los 12 se corta."""
-        while tam > 12 and self.medir(texto, tam, negrita=negrita) > w:
-            tam -= 1
-        self.t(x, cy, texto, tam, color, b=negrita, ancho=w)
 
     def _nombre(self, texto: str, x, y, w) -> float:
         """El nombre desde ``y``: una línea o, si es largo, dos más chicas. Devuelve dónde termina."""

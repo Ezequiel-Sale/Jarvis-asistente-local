@@ -77,7 +77,6 @@ from jarvis_integraciones import cargar_integraciones
 from jarvis_mcp import GestorMCP, HerramientaMCP
 from jarvis_plugins import GestorPlugins
 from jarvis_hotkeys import GlobalHotkeyListener
-from jarvis_routines_panel import RoutinesPanel
 from jarvis_logging import capturar_errores_tk, configurar_registro
 from jarvis_single_instance import SingleInstance
 from jarvis_theme import BG, CYAN, ERROR, MUTED
@@ -534,7 +533,6 @@ class JarvisApp(
         if jarvis_autostart.arrancado_con_windows():
             # Al encender la PC: directo a la bandeja, sin abrir ventanas.
             self._hide_to_tray()
-        self._routines_panel: RoutinesPanel | None = None
         self._vision: dict | None = None
         self.root.after(100, self._poll_events)
         self.root.after(5000, self._check_scheduled_routines)
@@ -1121,9 +1119,7 @@ class JarvisApp(
                     elif event[0] == "router2_aviso":  # 2026-12-26: se cayó o volvió el segundo router
                         self._announce(event[1], movil_jugando=True, campana=True)
                     elif event[0] == "routines_changed":  # se activó o pausó una desde el celular
-                        panel = self._routines_panel
-                        if panel is not None and panel.is_open():
-                            panel.refresh()
+                        self._refresh_routines_page()
                     elif event[0] == "mobile_run_routine":
                         self._run_routine_from_mobile(event[1])
                     elif event[0] == "routine_say":
@@ -1549,7 +1545,7 @@ class JarvisApp(
                     elif event[0] == "rutina_sugerida":
                         self._on_suggested_routine(event[1])
                     elif event[0] == "rutinas_cambiaron":
-                        self._refresh_routines_panel()
+                        self._refresh_routines_page()
                     elif event[0] == "action_result":
                         self._after_action(event[1])
                         if event[1].origen in ORIGENES_SIN_TARJETA and event[1].exitosa:
@@ -1669,8 +1665,6 @@ class JarvisApp(
         if getattr(self, "floating", None) is not None:
             de_la_ventana("el aviso flotante", self.floating.destruir)
         de_la_ventana("el campo de la barra de tareas", self._cerrar_campo_barra)
-        if self._routines_panel is not None:
-            de_la_ventana("el panel de rutinas", self._routines_panel.close)
         self._set_status("DETENIENDO SERVICIOS DOCKER…", CYAN)
         de_la_ventana("la escucha", self._stop_wakeword)
         de_la_ventana("los gestos", self._stop_gestures)

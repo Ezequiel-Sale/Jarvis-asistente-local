@@ -160,6 +160,34 @@ DISPARADORES_CORTOS = {
     "plug_on_for": "Lleva mucho rato prendido",
 }
 
+# El campo de texto de cada disparador: (etiqueta, ejemplo). Los que no están son los de programas.
+TEXTOS_CAMPO = {
+    "frase": ("Frases que lo activan (separadas por comas):",
+              "Ej.: modo juego, empieza a jugar. Funciona con «Hey Jarvis…», F9 o escribiéndola."),
+    "camera_detection": ("Cámara (opcional: frente, salón o su número):",
+                         "Vacío = cualquier cámara. Avisa como mucho cada 2 minutos por cámara."),
+    "tv_app_opened": ("App de la tele (opcional: YouTube, Twitch, Netflix…):",
+                      "Vacío = cualquier app (no cuentan el inicio, el protector ni las entradas HDMI)."),
+    "tv_app_closed": ("App de la tele (opcional: YouTube, Twitch, Netflix…):",
+                      "Vacío = cualquier app. También cuenta si apagás la tele con la app abierta."),
+    "tv_input": ("Entrada (opcional: HDMI 1, 2, 3 o 4):",
+                 "Vacío = cualquier entrada. Saber cuál necesita ADB en la tele (⚙ Ajustes → Televisor)."),
+    "plug_power_below": ("Enchufe, vatios y minutos (p. ej.: cargador, 2 W, 3 min):",
+                         "Salta una vez cuando consume menos que eso todo ese rato, estando prendido. «Terminó de "
+                         "cargar» suele ser menos de 2 W durante 3 min."),
+    "plug_power_above": ("Enchufe, vatios y minutos (p. ej.: ventilador, 100 W, 2 min):",
+                         "Salta una vez cuando consume más que eso todo ese rato."),
+    "plug_on_for": ("Enchufe y tiempo (p. ej.: ventilador, 2 horas):",
+                    "Salta una vez cuando lleva prendido todo ese rato. Jarvis lo mira una vez por minuto."),
+    "after_action": ("Después de qué acción:", "La pidas vos, otra rutina o el celular. Lo que haga esta rutina "
+                     "no dispara otras de este tipo."),
+    "tv_left_input": ("Entrada que deja (opcional: HDMI 1, 2, 3 o 4):",
+                      "Salta a los 10 s de apagar la tele, abrir una app, ir al inicio o pasar a otra entrada; y "
+                      "al abrir Jarvis si la tele ya estaba en otra cosa."),
+}
+TEXTOS_PROGRAMA = ("Programa (su nombre, p. ej. Spotify, Discord, chrome):",
+                   "Uno por rutina. Vale el nombre del programa o de su .exe.")
+
 
 def _estilo_barra(widget: tk.Misc) -> str:
     """La barra con los colores de Jarvis si está definida (en la ventana principal); si no, la común."""
@@ -703,31 +731,7 @@ class RoutineForm:
         if self.disparador.get() in DISPARADORES_CON_TEXTO:
             # En los de programa, el mismo campo guarda el nombre del programa (2026-11-19); en el de
             # cámaras, cuál (2026-12-05).
-            textos = {
-                "frase": ("Frases que lo activan (separadas por comas):",
-                          "Ej.: modo juego, empieza a jugar. Funciona con «Hey Jarvis…», F9 o escribiéndola."),
-                "camera_detection": ("Cámara (opcional: frente, salón o su número):",
-                                     "Vacío = cualquier cámara. Avisa como mucho cada 2 minutos por cámara."),
-                "tv_app_opened": ("App de la tele (opcional: YouTube, Twitch, Netflix…):",
-                                  "Vacío = cualquier app (no cuentan el inicio, el protector ni las entradas HDMI)."),
-                "tv_app_closed": ("App de la tele (opcional: YouTube, Twitch, Netflix…):",
-                                  "Vacío = cualquier app. También cuenta si apagás la tele con la app abierta."),
-                "tv_input": ("Entrada (opcional: HDMI 1, 2, 3 o 4):",
-                             "Vacío = cualquier entrada. Saber cuál necesita ADB en la tele (⚙ Ajustes → Televisor)."),
-                "plug_power_below": ("Enchufe, vatios y minutos (p. ej.: cargador, 2 W, 3 min):",
-                                     "Salta una vez cuando consume menos que eso todo ese rato, estando prendido. «Terminó de "
-                                     "cargar» suele ser menos de 2 W durante 3 min."),
-                "plug_power_above": ("Enchufe, vatios y minutos (p. ej.: ventilador, 100 W, 2 min):",
-                                     "Salta una vez cuando consume más que eso todo ese rato."),
-                "plug_on_for": ("Enchufe y tiempo (p. ej.: ventilador, 2 horas):",
-                                "Salta una vez cuando lleva prendido todo ese rato. Jarvis lo mira una vez por minuto."),
-                "after_action": ("Después de qué acción:", "La pidas vos, otra rutina o el celular. Lo que haga esta rutina "
-                                 "no dispara otras de este tipo."),
-                "tv_left_input": ("Entrada que deja (opcional: HDMI 1, 2, 3 o 4):",
-                                  "Salta a los 10 s de apagar la tele, abrir una app, ir al inicio o pasar a otra entrada; y "
-                                  "al abrir Jarvis si la tele ya estaba en otra cosa."),
-            }.get(self.disparador.get(), ("Programa (su nombre, p. ej. Spotify, Discord, chrome):",
-                                          "Varios separados por comas. Vale el nombre del programa o de su .exe."))
+            textos = TEXTOS_CAMPO.get(self.disparador.get(), TEXTOS_PROGRAMA)
             self.etiqueta_frase.configure(text=textos[0])
             self.ejemplo_frase.configure(text=textos[1])
             de_lista = self.disparador.get() == "after_action"

@@ -841,45 +841,112 @@ class ClicsTests(unittest.TestCase):
                 for herramienta, argumentos in acciones:
                     jarvis_costumbres._guardar(connection, momento + timedelta(seconds=40), "accion", herramienta, argumentos, True)
 
+    def _vista_rutinas(self):
+        self.app._nav_buttons["rutinas"].invoke()
+        self.root.update()
+        return self.app._vista_rutinas
+
     def test_rutinas_sugeridas(self):
         self._costumbres(("tv_control", {"action": "power_on"}), ("lights_control", {"action": "on"}),
                          ("set_system_volume", {"percentage": 30}))
-        self.app._nav_buttons["rutinas"].invoke()
-        pagina = self.app._pages["rutinas"]
-        self.assertTrue(self.hasta(lambda: self.boton(pagina, "✓ CREAR") is not None), self.fallas)
-        self.assertIn("1 DE 3", " ".join(self.textos(pagina)))
-        self.boton(pagina, "✓ CREAR").invoke()
-        self.assertTrue(self.hasta(lambda: "ACTIVA" in self.textos(pagina)), self.fallas)
-        self.assertIn("1 DE 2", " ".join(self.textos(pagina)))
-        self.boton(pagina, "AHORA NO").invoke()
-        self.root.update()
-        self.assertIn("💡  RUTINA SUGERIDA", self.textos(pagina))
-        self.boton(pagina, "NUNCA").invoke()
-        self.root.update()
-        self.assertIsNone(self.boton(pagina, "✓ CREAR"))
+        vista = self._vista_rutinas()
+        self.assertTrue(self.hasta(lambda: "sugerida crear" in vista.zonas), self.fallas)
+        self.assertEqual(len(vista.m.sugerencias), 3)
+        self.tocar_en(vista, "sugerida crear")
+        [creada] = vista.m.rutinas
+        self.assertTrue(creada.active)
+        self.assertIn(f"rutina {creada.identifier}", vista.zonas)
+        self.assertEqual(len(vista.m.sugerencias), 2)
+        self.tocar_en(vista, "sugerida ahora no")
+        self.assertEqual(len(vista.m.sugerencias), 1)
+        self.tocar_en(vista, "sugerida nunca")
+        self.assertNotIn("sugerida crear", vista.zonas)
         self.assertEqual(len(jarvis_costumbres.rutinas.listar_automatizaciones()), 1)
         self.assertEqual("\n".join(self.fallas), "")
 
     def test_el_aviso_de_una_sugerida_llega_con_rutinas_abierta(self):
-        self.app._nav_buttons["rutinas"].invoke()
-        self.root.update()
+        vista = self._vista_rutinas()
         self._costumbres(("tv_control", {"action": "power_on"}))
         avisos = []
         self.app._announce = avisos.append
         [sugerencia] = jarvis_costumbres.sugerencias(self.app.tool_registry)
         self.app.events.put(("rutina_sugerida", sugerencia))
-        self.assertTrue(self.hasta(lambda: self.boton(self.app._pages["rutinas"], "✓ CREAR") is not None), self.fallas)
+        self.assertTrue(self.hasta(lambda: "sugerida crear" in vista.zonas), self.fallas)
         self.assertIn("prender la tele", avisos[0])
         self.assertEqual("\n".join(self.fallas), "")
 
+    def escribir_en(self, vista, campo, texto):
+        """Lo escrito en un campo de la vista, con el teclado puesto ahí."""
+        entrada = vista._entradas[campo][1]
+        self.assertTrue(self.hasta(entrada.winfo_ismapped), (campo, self.fallas))
+        entrada.delete(0, "end")
+        entrada.insert(0, texto)
+        self.root.update()
+
+    def test_crear_cambiar_y_eliminar_una_rutina(self):
+        """2027-01-02, pedido del usuario: tarjetas con su ficha, sin perder el orbe ni la respuesta. De punta a punta, con clics, en
+        una ventana angosta y en una ancha."""
+        listar = jarvis_costumbres.rutinas.listar_automatizaciones
+        for tamano in ("960x1000+0+0", "1800x950+0+0"):
+            with self.subTest(tamano=tamano):
+                self.root.geometry(tamano)
+                vista = self._vista_rutinas()
+                self.hasta(lambda: False, 0.3)
+                self.assertTrue(self.app.orb_canvas.winfo_ismapped() and self.app.status.winfo_ismapped())  # el orbe y la respuesta
+                tocar = lambda *zonas: [self.tocar_en(vista, z) for z in zonas]  # noqa: B023, E731
+                tocar("nueva", "guardar")
+                self.assertIn("cuándo", vista.m.error)
+                tocar("cuando frase")
+                self.escribir_en(vista, "frases", "modo prueba, probando")
+                tocar("categoria Luces", "accion lights_control", "valor action brightness", "accion lista")
+                self.assertIn("Nivel", vista.m.accion.error)  # falta cuánto
+                self.escribir_en(vista, "dato level", "20")
+                tocar("accion lista", "agregar")
+                self.escribir_en(vista, "buscar_accion", "bloquear")
+                tocar("accion lock_computer")  # no lleva datos
+                self.assertIn("Al decir «modo prueba» o «probando»: poner las luces al 20 %", self.dibujado(vista))
+                tocar("guardar")
+                [r] = listar()
+                self.assertEqual((r.name, r.phrases, [s.tool for s in r.steps]), ("Modo prueba", ("modo prueba", "probando"), ["lights_control", "lock_computer"]))
+                # La tarjeta: el interruptor la pausa sin abrirla; tocarla abre la ficha.
+                tocar(f"llave {r.identifier}")
+                self.assertEqual((listar()[0].active, vista.m.borrador), (False, None))
+                tocar(f"llave {r.identifier}", f"rutina {r.identifier}")
+                self.assertTrue(listar()[0].active)
+                # Cambiar cuándo, el nombre y los pasos, ahí mismo.
+                tocar("cambiar cuando", "cuando hora")
+                self.escribir_en(vista, "hora", "07:45")
+                tocar("dia 6", "dia 7", "cambiar cuando", "sacar 1", "paso 0")
+                self.escribir_en(vista, "dato level", "35")
+                tocar("accion lista", "sola")
+                self.escribir_en(vista, "nombre", "Despertar")
+                self.assertEqual(listar()[0].name, "Modo prueba")  # todavía no
+                tocar("guardar")
+                [r] = listar()
+                self.assertEqual((r.name, r.trigger, r.time, r.days, r.permission), ("Despertar", "hora", "07:45", (1, 2, 3, 4, 5), "automatica"))
+                self.assertEqual([dict(s.arguments) for s in r.steps], [{"action": "brightness", "level": 35}])
+                # Probar la hace de verdad, y eliminar pregunta.
+                self.app.busy = False
+                with patch.object(self.app, "_run_routine_from_mobile", create=True) as probar:
+                    tocar("probar")
+                probar.assert_called_once_with(r.identifier, desde="desde Rutinas")
+                tocar("eliminar", "no eliminar")
+                self.assertEqual(len(listar()), 1)
+                tocar("eliminar", "si eliminar")
+                self.assertEqual((listar(), vista.m.borrador), ([], None))
+        self.assertEqual("\n".join(self.fallas), "")
+
     def test_nueva_rutina_despues_de_una_accion(self):
-        self.app._nav_buttons["rutinas"].invoke()
-        self.boton(self.app._pages["rutinas"], "NUEVA RUTINA").invoke()
-        self.root.update()
-        opcion = next(w for w in self._todos(self.root) if isinstance(w, tk.Radiobutton) and "Después de una" in str(w.cget("text")))
-        opcion.invoke()
-        self.root.update()
-        self.assertIn("extender un monitor", self.textos(self.root))
+        vista = self._vista_rutinas()
+        for zona in ("nueva", "cuando accion"):
+            self.tocar_en(vista, zona)
+        self.assertIn("previa extender un monitor", vista.zonas)
+        self.assertEqual(vista.m.borrador.cuando(), "Después de extender un monitor")
+        vista.lienzo.focus_force()
+        vista.lienzo.event_generate("<Escape>")
+        self.assertIsNotNone(vista.m.salir)  # había algo elegido: pregunta
+        self.tocar_en(vista, "salir descartar")
+        self.assertIsNone(vista.m.borrador)
         self.assertEqual("\n".join(self.fallas), "")
 
     def test_elegir_que_luces_siguen_la_musica(self):

@@ -21,7 +21,6 @@ import psutil
 
 from jarvis_actions import CancellationToken
 from jarvis_agent import PlannedAction, plan_cubre
-from jarvis_routines_panel import RoutinesPanel
 from jarvis_theme import CYAN
 from jarvis_tool_registry import (
     ToolCancelledError,
@@ -275,12 +274,12 @@ class RutinasMixin:
 
     def _on_suggested_routine(self, sugerencia) -> None:
         self._announce(f"{sugerencia.texto} Decí «creá la rutina sugerida», o contestala en Rutinas.")
-        self._refresh_routines_panel()
+        self._refresh_routines_page()
 
-    def _refresh_routines_panel(self) -> None:
-        panel = self.__dict__.get("_routines_panel")
-        if panel is not None and panel.is_open():
-            panel.refresh()
+    def _refresh_routines_page(self) -> None:
+        vista = self.__dict__.get("_vista_rutinas")
+        if vista is not None:
+            vista.leer()
 
     def _tool_suggested_routines(self) -> str:
         return jarvis_costumbres.resumen(jarvis_costumbres.sugerencias(self.tool_registry))
@@ -662,20 +661,14 @@ class RutinasMixin:
                 logging.exception("No se pudo generar el audio del comando personalizado.")
         self.events.put(("answer", respuesta, audio, time.perf_counter() - started))
 
-    def _show_routines_panel(self) -> None:
-        """Muestra la sección Rutinas de la ventana principal."""
-        self.root.deiconify()
-        self.root.lift()
-        self._show_page("rutinas")
-
     def _load_routines_page(self) -> None:
         """La sección Rutinas se crea la primera vez y se refresca al volver."""
-        if self._routines_panel is not None and self._routines_panel.is_open():
-            self._routines_panel.refresh()
+        if self.__dict__.get("_vista_rutinas") is not None:
+            self._vista_rutinas.leer()
             return
-        self._routines_panel = RoutinesPanel(
-            self._pages["rutinas"], self.tool_registry, incrustado=True
-        )
+        import jarvis_ui_rutinas
+
+        self._vista_rutinas = jarvis_ui_rutinas.construir(self, self._pages["rutinas"])
 
     def _check_scheduled_routines(self) -> None:
         if self._closing:

@@ -7,9 +7,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import jarvis_core as core
-import jarvis_routine_form as form
+import jarvis_ui_rutinas
 from jarvis_player import AudioPlayerMixin
-from jarvis_routines_panel import RoutinesPanel
 from jarvis_tools import crear_registro_herramientas
 from jarvis_ui import JarvisUIMixin
 
@@ -19,10 +18,10 @@ class _Vista(JarvisUIMixin, AudioPlayerMixin):
 
     def __init__(self, root: tk.Tk, registry) -> None:
         self.root = root
-        self.registry = registry
+        self.registry = self.tool_registry = registry
         self._orb_mode, self._orb_phase, self._orb_pulse_started = "idle", 0.0, 0.0
         self.recorder, self.busy, self._chat_following, self._closing = None, False, True, False
-        self._routines_panel = None
+        self._vista_rutinas = None
         self._configure_styles()
         self._build_layout()
 
@@ -32,8 +31,8 @@ class _Vista(JarvisUIMixin, AudioPlayerMixin):
         raise AttributeError(nombre)
 
     def _load_routines_page(self) -> None:
-        if self._routines_panel is None:
-            self._routines_panel = RoutinesPanel(self._pages["rutinas"], self.registry, incrustado=True)
+        if self._vista_rutinas is None:
+            self._vista_rutinas = jarvis_ui_rutinas.construir(self, self._pages["rutinas"])
 
 
 class SingleWindowTests(unittest.TestCase):
@@ -64,7 +63,7 @@ class SingleWindowTests(unittest.TestCase):
         antes = set(self.root.winfo_children())
         self.vista._show_page("rutinas")
         self.assertEqual(self.vista.page_title.cget("text"), "RUTINAS Y AUTOMATIZACIONES")
-        self.assertIsInstance(self.vista._routines_panel.window, tk.Frame)
+        self.assertIsInstance(self.vista._vista_rutinas.lienzo, tk.Canvas)
         self.vista._show_page("ajustes")
         nuevas = set(self.root.winfo_children()) - antes
         self.assertFalse([w for w in nuevas if isinstance(w, tk.Toplevel)])
@@ -72,15 +71,13 @@ class SingleWindowTests(unittest.TestCase):
         for boton in ("audio_toggle_button", "wakeword_button", "autostart_button"):
             self.assertTrue(str(getattr(self.vista, boton)).startswith(str(self.vista._pages["ajustes"])))
 
-    def test_routine_form_covers_the_section_and_goes_back(self) -> None:
+    def test_a_new_routine_covers_the_section_and_goes_back(self) -> None:
         self.vista._show_page("rutinas")
-        panel = self.vista._routines_panel
-        with patch.object(form.RoutineForm, "_actualizar_lista"):
-            formulario = form.RoutineForm(panel.window, panel.registry, Mock(), incrustado=True)
-        self.assertIsInstance(formulario.window, tk.Frame)
-        self.assertEqual(formulario.window.place_info().get("relwidth"), "1")
-        formulario.window.destroy()  # «← VOLVER»
-        self.assertTrue(panel.is_open())
+        vista = self.vista._vista_rutinas
+        vista.crear()
+        self.assertIsNotNone(vista.m.borrador)
+        vista.cerrar()  # «Cancelar», sin nada escrito: no pregunta
+        self.assertIsNone(vista.m.borrador)
 
 
 if __name__ == "__main__":

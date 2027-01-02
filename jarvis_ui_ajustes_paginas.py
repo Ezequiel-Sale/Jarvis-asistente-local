@@ -259,6 +259,25 @@ class Piezas(_Dock):
         alto = letra.metrics("linespace") + 4
         self._colocar(clave, campo, x, cy - alto / self.s / 2, w * self.s, alto)
 
+    def _alto(self, pintar, w: float) -> float:
+        previo, self._mudo = self._mudo, True
+        try:
+            return pintar(18, 10, w - 36) + 16
+        finally:
+            self._mudo = previo
+
+    def _caja(self, pintar, x, y, w, borde: str = LINEA) -> float:
+        h = self._alto(pintar, w)
+        self.r(x, y, w, h, PANEL, borde, 2 if borde == NARANJA else 1)
+        pintar(x + 18, y + 10, w - 36)
+        return y + h
+
+    def _una_linea(self, texto: str, x, cy, w, tam: float, negrita: bool = False, color: str = TINTA) -> None:
+        """Más chica si no entra; recién a los 12 se corta."""
+        while tam > 12 and self.medir(texto, tam, negrita=negrita) > w:
+            tam -= 1
+        self.t(x, cy, texto, tam, color, b=negrita, ancho=w)
+
 
 class Paginas(Piezas):
     def _preparar(self) -> None:
